@@ -7,7 +7,7 @@
 - one driven by Jayden's Claude session, with Jayden not touching the keyboard or mouse;
 - one by Jayden with Wi-Fi off, recorded.
 
-Every step matched this script in all three. Before those, the terminal half was rehearsed twice from an empty database on 2026-11-16, and the whole script, dashboard included, on 2026-11-17 (dev server) and 2026-11-21 (production build), with the frontend in live mode. The terminal outputs quoted below are from those earlier runs. The rehearsal log at the end has every run, and what was and was not checked on the dashboard.
+Every step's outcome matched this script in all three; run 3's row lists two small navigation differences. Before those, the terminal half was rehearsed twice from an empty database on 2026-11-16, and the whole script, dashboard included, on 2026-11-17 (dev server) and 2026-11-21 (production build), with the frontend in live mode. The terminal outputs quoted below are from those earlier runs. The rehearsal log at the end has every run, and what was and was not checked on the dashboard.
 
 The demo needs no network and no API key. The three agents call small fake services, and investigations run on `LLM_PROVIDER=rule_based`, which is deterministic code. No model is called at any point.
 
