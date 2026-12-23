@@ -1,4 +1,4 @@
-# Backend progress — updated 2026-12-23
+# Backend progress — updated 2026-12-24
 
 ## Status (v1, on `main`): every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
 
@@ -21,9 +21,10 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
 - `feature/jayden-mp-share`:
   - **Share links** on the main API: `POST`/`GET /executions/{id}/share-links` and `DELETE …/{link_id}`. A run has at most one active controller link, and the first person to open it takes its only seat.
   - **Share gateway** (`app.share_gateway:app`, port 8002): a separate process that serves only `/api/v1/share/*`. Joining takes the link token; everything else takes the participant's cookie. No route takes an execution id. `backend/tests/test_share.py` sweeps every route, the docs paths and every v1 path.
-  - **Live stream** (`GET /share/stream`, SSE driven by Postgres NOTIFY) with `GET /share/hint` as the polling fallback.
+  - **Live stream** (`GET /share/stream`, SSE driven by Postgres NOTIFY) with `GET /share/hint` as the polling fallback. Every frame, the 15 s `ping` included, carries all cursors.
+  - **Adit's review changes** (2026-12-24): migration 0003, `control_revision` and `held_before`; see "Contract change requests".
   - **Demo**: the scripted Refund Desk agent, `demo/share_demo.py` and `backend/scripts/share_stack.py`, on a `ghostwatch_demo` database of its own. The agent does not understand text: after any instruction it leaves every further refund of the run for approval and quotes what it was told.
-- Tested on the last of these branches (2026-12-23, macOS): 735 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo also ran twice with real timing: two people joined through links, and pause, instruct and resume were all confirmed. CI has not run on these branches.
+- Tested on the last of these branches (2026-12-24, macOS): 747 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo ran twice with real timing on 2026-12-23, before the review changes: two people joined through links, and pause, instruct and resume were all confirmed. CI has not run on these branches.
 - Not built or not tested: the `/live` page behind the links and the forwarder to the gateway (frontend), any tunnel, the Ollama mode. Nothing has gone through a browser yet; the people in the tests are HTTP clients.
 - Changed for v1 runs too: the sweeper waits one interval (30 s) before its first pass after a start, and the two rule ids above end in `.v2`. Their results are the same for runs without control.
 - `docs/API.md` does not cover the new endpoints yet. `DRAFT_V1_3` in `backend/tests/test_openapi.py` lists them; empty it when the contract change merges.
@@ -105,7 +106,16 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
 - Tooling: tests use `httpx2`; pytest treats warnings as errors; long literal lines are allowed in tests.
 
 ## Contract change requests (open)
-- **v1.3, multiplayer M1**: drafted, waiting for both approvals. The draft was updated on 2026-12-23 with what building it showed. Jayden agrees with its suggested answers to Q1–Q4 (Q1: add `last_delivered_ordinal` to `StreamHint`; Q2: accept for M1; Q3: leave as is for M1; Q4: heartbeat as a real event); Adit has not answered yet:
+- **v1.3, multiplayer M1**: Adit reviewed the draft on 2026-12-24, is in, and asked for changes before approving. They are in version 4 of the draft and built on `feature/jayden-mp-share`; neither developer has approved that version yet.
+  - §13/§14 `StreamHint.control_revision` (Q1, instead of `last_delivered_ordinal`): goes up when anything in `RunControl` or an intervention changes, except `sdk_last_poll_at`. It never goes down. A controller link that expires shows with the stream's next frame, at most 15 s later.
+  - §13 `ping` (Q4): a real event with a `StreamHint`.
+  - §14 `RunControl.held_before`: set exactly while `paused_since` is.
+  - §14 after a run ends: `state` keeps its last value; clients decide by the execution's status.
+  - §13 forwarder: `X-Forwarded-Proto` comes from the scheme of `SHARE_PUBLIC_ORIGIN`.
+  - Settled without code: a shared trace may mention the agent's other runs in M1, as a known limit (Q2); a call refused with `SideEffectBlocked` counts as a failed call (Q3).
+  - Fixtures: the draft now has all of them as files, produced by this backend: 32 new and 11 changed, with a second controllable run (`exe_…6b`) that goes through every control state.
+  - To decide by both: the contract PR also carries Adit's types and our `test_openapi.py` and `docs/API.md`, because CI cannot be green otherwise. CONTRIBUTING.md allows only `contract/` there, so it needs a one-off OK.
+- Rules that building the first version added on 2026-12-23, all in the draft:
   - §5 rule 7: an event must also refer to the right kind of intervention (`control.paused` to a pause, and so on), otherwise 422.
   - §5 rule 8: a `control.paused` or `control.pause_expired` that arrives while a resume is waiting leaves the state at `resume_requested`.
   - §8 `stale_execution.v2`: polls count while the agent is really held (after `control.paused`, until the event that ends the hold), whatever has been requested since. For such a run the evidence also has `last_poll_at`.
@@ -115,12 +125,10 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - §13 links: making a new controller link sets `revoked_at` of an expired one to its `expires_at`.
   - §13 cookie: one per browser, so a second link replaces the first seat. `Secure` depends on `X-Forwarded-Proto` from the forwarder.
   - §13 bodies: more than 64 KB is `400 bad_request`; credentials are checked before the body is read.
-  - To decide (Q1), §13 `StreamHint`: no cursor moves when a command becomes `delivered`, so a page shows `sent` until the agent's next event.
-  - To decide (Q2), §13 `/share/trace`: the evidence of agent-level anomalies holds the ids and statuses of the same agent's earlier runs, and baseline rules quote its tool names and medians. No inputs, outputs or errors of other runs, and no share route takes an id. Hide it, or accept it?
-  - To decide (Q3), §8: a tool call refused with `SideEffectBlocked` counts as a failed call, so three in one run raise `repeated_tool_failure` and `excessive_retries`.
-  - To decide (Q4), §13 stream: the heartbeat is an SSE comment, which `EventSource` never shows to the page. The draft's rule "reconnect after 35 s of silence" would therefore reconnect every quiet run. Suggested: send it as `event: ping` with a `StreamHint`.
 
 ## Known issues / tech debt
+- A run that ends more than 24.8 days after it started cannot be stored: `duration_ms` is a 32-bit integer in the database, so the terminal event fails with "integer out of range". The sweeper hits this for a run left `running` while the backend was off that long: it logs the error on every pass and the run stays `running`. Found on 2026-12-24, in v1 as well, not fixed. The fix is a migration to BIGINT for both `duration_ms` columns.
+- Contract fixtures show token totals for the running run `exe_…4a`. The backend fills them in when a run ends (contract §5 rule 5), so a live answer has null until then.
 - Multiplayer: a pause can hold the agent right at a tool it has already decided to call. If someone sends an instruction and then resumes, that call runs before the agent reads the instruction. An agent narrows this by opening a step and calling `run.instructions()` right before it decides; the gap between that check and the tool remains.
 - Multiplayer: a controllable run gives up on recording at 10,000 waiting events; events still waiting are lost if the agent's process exits during an outage; a server without v1.3 refuses to record a controllable run (422); a pause holds the calling thread (the SDK has no async support).
 - Multiplayer: a controller who opens a second link in the same browser loses the controller's seat; the owner has to revoke the link and make a new one.

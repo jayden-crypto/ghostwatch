@@ -7,6 +7,7 @@
 - Multiplayer (Jayden's plan, 2026-12-21/22): share links with viewer/controller rights and unverified names; SSE + Postgres LISTEN/NOTIFY with polling as fallback; one controller link per run until leases exist (M2); demo data only; zero spend. v1 must keep working, so everything is additive.
 - 2026-12-23: Jayden said to do our side as far as possible without Adit. Feature branches only, stacked (`feature/jayden-mp-sdk` → `-mp-control` → `-mp-share`), pushed as backup, no PRs, nothing into `jayden/backend` or `main` until Adit approves contract v1.3.
 - Whether a run is still paused is decided in the SDK from the commands it received, never from the server's `control_state`, which follows the SDK's own late events. Lock order in the backend: execution, run_controls, interventions; the poll skips the first.
+- `poll_commands` must write `run_controls` only once per transaction: a second UPDATE re-checks the foreign key, waits for the execution row and deadlocks with ingestion.
 - The demo never touches the database (a test enforces it), so the script that creates one and starts the servers is `backend/scripts/share_stack.py`. The scripted agent holds every refund after an instruction, because it cannot tell what the text covers.
 ## Done / settled
 - v1 is finished and on `main`; #34 and every other issue are closed. History and evidence: backend/PROGRESS.md and DEMO_SCRIPT.md's log. v1 is preserved as tag `ghostwatch-v1` and `archive/*-v1`; never delete or rewrite them.
@@ -14,6 +15,6 @@
 ## Declined / not done
 - BOM tolerance in `.env`: not done. PROJECT_PLAN §11 step 3 not edited; the script follows what happens. Optional cleanup on Jayden's word only: the ghostwatch-run clone and its volume, the uv cache.
 ## Next step
-- Backend M1 without Adit is built on `feature/jayden-mp-share`: links, gateway, stream, scripted demo. The contract draft includes what building it showed, plus four open questions (Q1–Q4 in PROGRESS "Contract change requests"); Jayden agreed to all four suggested answers on 2026-12-23, Adit has not seen them yet. Build Q1 and Q4 (stream) only once Adit agrees. After approval: docs/API.md for the new endpoints, and empty `DRAFT_V1_3` in test_openapi.py.
+- Backend M1 is built on `feature/jayden-mp-share`, with the changes Adit asked for on 2026-12-24 (PROGRESS "Contract change requests"). Draft v4 and its fixture files are with Jayden, outside the repo. Verify that Adit AND Jayden approved v4, including its one-off exception to CONTRIBUTING (the contract PR also carries Adit's types and our test_openapi/API.md commit). Then follow the draft's "How it lands".
 - Needs Jayden's explicit yes first: the public tunnel test (Tailscale Funnel) and downloading an Ollama model.
 - Waits for Adit: everything in contract/, the `multiplayer` branch, ci.yml's `on:` block, CLAUDE.md/CONTRIBUTING.md edits, all of frontend/.
