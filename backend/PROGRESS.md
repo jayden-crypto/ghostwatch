@@ -1,6 +1,6 @@
-# Backend progress — updated 2026-12-02
+# Backend progress — updated 2026-12-23
 
-## Status: every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
+## Status (v1, on `main`): every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
 
 ## Live endpoints (implemented, tested against the contract, documented in docs/API.md)
 - GET /health
@@ -14,8 +14,13 @@
 
 Not implemented: nothing.
 
-## In progress
-- nothing
+## In progress: multiplayer M1 (feature branches only, nothing on `main`)
+v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract v1.3 is a draft that neither developer has approved in the repo yet, so this work stays on branches without a PR. Each branch is cut from the one before it:
+- `feature/jayden-mp-sdk`: `gw.execution(controllable=True)`. The SDK polls for commands and pauses at checkpoints. When a pause expires or Ghostwatch is unreachable, tools with side effects raise `SideEffectBlocked` until someone resumes the run; everything else goes on.
+- `feature/jayden-mp-control`: migration 0002 (`run_controls`, `share_links`, `participants`, `interventions`), `controllable` on `POST /executions`, `GET /executions/{id}/control`, `/interventions` and `/commands` 🔑, `control.*` events in ingestion, and the §8 changes (`duration_spike.v2`, `stale_execution.v2`, baselines without runs that have an intervention).
+- Tested on this branch: 686 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). CI has not run on these branches.
+- Changed for v1 runs too: the sweeper waits one interval (30 s) before its first pass after a start, and the two rule ids above end in `.v2`. Their results are the same for runs without control.
+- `docs/API.md` does not cover the new endpoints yet. `DRAFT_V1_3` in `backend/tests/test_openapi.py` lists them; empty it when the contract change merges.
 
 ## Next up
 - `docs/DEMO_SCRIPT.md` (shared, X4 #34) reached `main` with PR #40 (4ac9ad6, approved by Adit). On 2026-11-21 the whole script ran again on a production build of `main` (4ac9ad6) against a scratch backend: the terminal output of steps 2, 3, 5 and 7 and every screen checked matched; the trace, investigation and replay pages were often slow to start their API request (1–7 s) even with the pane displayed, while list pages took under 300 ms (details in the script's log). The rehearsal log is on `main` with PR #42 (c14d853). Adit suggested moving setup step 4 to a production build; Jayden and Adit decided to on 2026-11-22 (UTC), and the script now says `npm run build && npm run start` and to rebuild after changing `.env.local` (`/settings` says the same since Adit's PR #46, a0ba982, approved by Jayden, which also added the README's Dashboard section and CLAUDE.md's no-secrets-in-handoffs line). The same day Jayden closed issues #19–#27 and #29–#33 with evidence comments; #34 (X4) closed on 2026-12-02; Adit closed #28 (F12) on 2026-11-23 after #49. Its terminal half was rehearsed twice from an empty database on 2026-11-16 and quotes real output. On 2026-11-17 the whole script ran once with the frontend from `main` in live mode against a scratch backend (macOS, Node 26): every step matched after two corrections to the script, so the "not verified live" marks are gone. Pages were sometimes slow to render. On 2026-11-18 one stall was reproduced: a trace page waits for an animation frame to show its streamed content, a browser pane that is not on screen draws none, and the API request does not start until it is shown. This happened on the dev server and on a production build, and still after PR #39. Adit's PR #43 (847ad44, approved by Jayden) fixed it: those pages now read their id in the browser, and with a hidden pane all four detail pages fetched and showed their data within 61–136 ms (checked on macOS against a real backend, 2026-11-22). The 2026-11-17 case where the request had already answered is unexplained (see the script's setup step 5). The same run found that demo runs do report tokens (about 199 for a healthy research-assistant run); only cost is null. Found while rehearsing: a single failed run raises no anomaly (only the automatic investigation), so the plan's "anomaly + auto investigation appear" for the schema-change step is not what happens; the script says so.
@@ -86,8 +91,16 @@ Not implemented: nothing.
 - Tooling: tests use `httpx2`; pytest treats warnings as errors; long literal lines are allowed in tests.
 
 ## Contract change requests (open)
-- none
+- **v1.3, multiplayer M1**: drafted, waiting for both approvals. Building it showed that the draft needs these additions:
+  - §5 rule 7: an event must also refer to the right kind of intervention (`control.paused` to a pause, and so on), otherwise 422.
+  - §5 rule 8: a `control.paused` or `control.pause_expired` that arrives while a resume is waiting leaves the state at `resume_requested`.
+  - §8 `stale_execution.v2`: polls count while the agent is really held (after `control.paused`, until the event that ends the hold), whatever has been requested since. For such a run the evidence also has `last_poll_at`.
+  - §8 `duration_spike.v2`: when a run was paused, `observed` is `{duration_ms, paused_ms}` instead of a number.
+  - §14 `paused_ms`: a hold that is still open when the run ends counts up to the terminal event. `paused_since` is null once a run has ended.
+  - §14 `/commands`: a run that has ended still answers, so the SDK does not take it for an outage.
 
 ## Known issues / tech debt
+- Multiplayer: a pause can hold the agent right at a tool it has already decided to call. If someone sends an instruction and then resumes, that call runs before the agent reads the instruction. An agent narrows this by opening a step and calling `run.instructions()` right before it decides; the gap between that check and the tool remains.
+- Multiplayer: a controllable run gives up on recording at 10,000 waiting events; events still waiting are lost if the agent's process exits during an outage; a server without v1.3 refuses to record a controllable run (422); a pause holds the calling thread (the SDK has no async support).
 - The contract has no way for a worker to report that it could not start a replay. The worker instead opens the replay's execution and fails it with `ReplayNotPossible`, so the reason is visible. A replay that no worker ever claims stays `pending`.
 - `GHOSTWATCH_API_KEY` in `.env` is still the placeholder from `.env.example`.
