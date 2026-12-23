@@ -1,4 +1,4 @@
-"""The Alembic migration creates the schema in PROJECT_PLAN.md §3, and the ORM models agree with it."""
+"""The Alembic migrations create the schema in PROJECT_PLAN.md §3 plus run control; the ORM models agree."""
 
 import re
 from decimal import Decimal
@@ -15,11 +15,20 @@ from sqlalchemy.types import DateTime, Numeric
 
 from app import ids
 from app.db import get_engine
-from app.models import Agent, Anomaly, Base, Event, Execution, Step
+from app.models import Agent, Anomaly, Base, Event, Execution, RunControl, Step
 from tests.conftest import alembic_config
-from tests.factories import T0, make_agent, make_execution
+from tests.factories import (
+    T0,
+    make_agent,
+    make_controllable_execution,
+    make_execution,
+    make_intervention,
+    make_participant,
+    make_share_link,
+)
 
-TABLES = {"agents", "executions", "events", "steps", "anomalies", "investigations", "replays"}
+V1_TABLES = {"agents", "executions", "events", "steps", "anomalies", "investigations", "replays"}
+TABLES = V1_TABLES | {"run_controls", "share_links", "participants", "interventions"}
 TIMESTAMP_COLUMNS = {
     "agents": {"created_at"},
     "executions": {"started_at", "ended_at", "last_event_at", "created_at"},
@@ -28,6 +37,10 @@ TIMESTAMP_COLUMNS = {
     "anomalies": {"detected_at"},
     "investigations": {"created_at", "completed_at"},
     "replays": {"requested_at", "claimed_at", "completed_at"},
+    "run_controls": {"held_since", "sdk_last_poll_at"},
+    "share_links": {"created_at", "expires_at", "revoked_at"},
+    "participants": {"joined_at"},
+    "interventions": {"created_at", "delivered_at", "confirmed_at", "read_at"},
 }
 
 
@@ -96,7 +109,8 @@ def test_column_types(migrated_database: None) -> None:
                 table,
                 name,
             )
-        assert columns["id"]["type"].__class__.__name__ == "TEXT", table
+        key = "execution_id" if table == "run_controls" else "id"
+        assert columns[key]["type"].__class__.__name__ == "TEXT", table
 
     executions = {column["name"]: column for column in inspector.get_columns("executions")}
     for name in ("input", "output", "config", "error"):
@@ -229,6 +243,66 @@ def test_one_anomaly_of_each_type_per_execution(db_session: Session) -> None:
     assert_rejected(db_session, make_anomaly(agent, execution.id))
 
 
+def test_a_run_has_one_active_controller_link_and_any_number_of_viewer_links(db_session: Session) -> None:
+    run = make_controllable_execution(db_session)
+    first = make_share_link(db_session, run, role="controller")
+    make_share_link(db_session, run, role="viewer")
+    make_share_link(db_session, run, role="viewer")
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        make_share_link(db_session, run, role="controller")
+    make_share_link(db_session, make_controllable_execution(db_session), role="controller")  # another run
+    first.revoked_at = T0
+    db_session.flush()
+    make_share_link(db_session, run, role="controller")
+
+
+def test_a_controller_link_is_claimed_once_and_a_viewer_link_is_shared(db_session: Session) -> None:
+    run = make_controllable_execution(db_session)
+    controller, viewer = (make_share_link(db_session, run, role=role) for role in ("controller", "viewer"))
+    make_participant(db_session, controller)
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        make_participant(db_session, controller)
+    make_participant(db_session, viewer)
+    make_participant(db_session, viewer)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"ordinal": 1},  # already used in this execution
+        {"client_request_id": "first"},  # already used by this participant
+        {"action": "stop"},
+        {"status": "done"},
+        {"action": "instruct", "text": None},
+        {"action": "pause", "text": "please"},
+    ],
+    ids=lambda values: "-".join(values),
+)
+def test_interventions_are_checked(db_session: Session, broken: dict) -> None:
+    run = make_controllable_execution(db_session)
+    person = make_participant(db_session, make_share_link(db_session, run, role="controller"))
+    make_intervention(db_session, run, person, ordinal=1, client_request_id="first")
+    make_intervention(db_session, run, person, ordinal=2, client_request_id="second")
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        make_intervention(db_session, run, person, **{"ordinal": 3, "client_request_id": "third", **broken})
+
+
+def test_only_a_controllable_run_can_have_interventions(db_session: Session) -> None:
+    ordinary = make_execution(db_session, make_agent(db_session))
+    person = make_participant(db_session, make_share_link(db_session, ordinary))
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        make_intervention(db_session, ordinary, person)
+
+
+def test_run_control_defaults(db_session: Session) -> None:
+    execution = make_execution(db_session, make_agent(db_session))
+    db_session.execute(text("INSERT INTO run_controls (execution_id) VALUES (:id)"), {"id": execution.id})
+    control = db_session.get(RunControl, execution.id)
+    assert (control.state, control.paused_ms, control.held_since, control.sdk_last_poll_at) == (
+        "running", 0, None, None,
+    )  # fmt: skip
+
+
 def test_committed_rows_do_not_outlive_a_test_part_1(db_session: Session) -> None:
     make_agent(db_session, slug="leak-check")
     db_session.commit()
@@ -241,15 +315,22 @@ def test_committed_rows_do_not_outlive_a_test_part_2(db_session: Session) -> Non
 
 def test_downgrade_and_upgrade_round_trip(migrated_database: None) -> None:
     config = alembic_config()
+    command.downgrade(config, "0001")
+    assert set(inspect(get_engine()).get_table_names()) == V1_TABLES | {"alembic_version"}
     command.downgrade(config, "base")
     assert set(inspect(get_engine()).get_table_names()) == {"alembic_version"}
     command.upgrade(config, "head")
     assert set(inspect(get_engine()).get_table_names()) == TABLES | {"alembic_version"}
 
 
-@pytest.mark.parametrize(
-    "prefix", [ids.AGENT, ids.EXECUTION, ids.STEP, ids.EVENT, ids.ANOMALY, ids.INVESTIGATION, ids.REPLAY]
-)
+# The last three are in the draft contract v1.3, which is not approved yet.
+PREFIXES = {
+    ids.AGENT, ids.EXECUTION, ids.STEP, ids.EVENT, ids.ANOMALY, ids.INVESTIGATION, ids.REPLAY,
+    ids.SHARE_LINK, ids.PARTICIPANT, ids.INTERVENTION,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("prefix", sorted(PREFIXES))
 def test_ids_are_a_prefix_and_32_lowercase_hex(prefix: str) -> None:
     generated = {ids.new_id(prefix) for _ in range(200)}
     assert len(generated) == 200
@@ -257,5 +338,4 @@ def test_ids_are_a_prefix_and_32_lowercase_hex(prefix: str) -> None:
 
 
 def test_id_prefixes_match_the_contract() -> None:
-    prefixes = {ids.AGENT, ids.EXECUTION, ids.STEP, ids.EVENT, ids.ANOMALY, ids.INVESTIGATION, ids.REPLAY}
-    assert prefixes == {"agt", "exe", "stp", "evt", "anm", "inv", "rpl"}
+    assert set(PREFIXES) == {"agt", "exe", "stp", "evt", "anm", "inv", "rpl", "shr", "ptc", "ivn"}

@@ -9,6 +9,9 @@ EVENT = "evt"
 ANOMALY = "anm"
 INVESTIGATION = "inv"
 REPLAY = "rpl"
+SHARE_LINK = "shr"
+PARTICIPANT = "ptc"
+INTERVENTION = "ivn"
 
 
 def new_id(prefix: str) -> str:

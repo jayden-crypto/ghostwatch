@@ -74,6 +74,13 @@ class ExecutionCreate(ContractModel):
     started_at: InputTimestamp | None = None
     replay_of: ExecutionId | None = None
     replay_id: ReplayId | None = None
+    controllable: bool = False  # draft contract v1.3: the run accepts pause, resume and instruct
+
+    @model_validator(mode="after")
+    def _a_replay_is_never_controllable(self) -> Self:
+        if self.controllable and self.replay_of is not None:
+            raise ValueError("a replay cannot be controllable")
+        return self
 
     @model_validator(mode="after")
     def _replay_id_needs_replay_of(self) -> Self:

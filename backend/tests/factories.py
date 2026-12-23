@@ -1,12 +1,23 @@
 """Minimal valid rows for tests that need existing data."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app import ids
-from app.models import Agent, Anomaly, Execution, Investigation, Replay, Step
+from app.models import (
+    Agent,
+    Anomaly,
+    Execution,
+    Intervention,
+    Investigation,
+    Participant,
+    Replay,
+    RunControl,
+    ShareLink,
+    Step,
+)
 
 T0 = datetime(2026, 11, 14, 10, 0, 0, tzinfo=UTC)
 
@@ -119,3 +130,66 @@ def make_step(session: Session, execution: Execution, ordinal: int, **overrides:
     session.add(step)
     session.flush()
     return step
+
+
+def make_controllable_execution(session: Session, agent: Agent | None = None, **overrides: Any) -> Execution:
+    execution = make_execution(session, agent or make_agent(session), **overrides)
+    session.add(RunControl(execution_id=execution.id))
+    session.flush()
+    return execution
+
+
+def make_share_link(session: Session, execution: Execution, **overrides: Any) -> ShareLink:
+    link_id = ids.new_id(ids.SHARE_LINK)
+    values: dict[str, Any] = {
+        "id": link_id,
+        "execution_id": execution.id,
+        "role": "viewer",
+        "token_hash": f"token-{link_id}",
+        "created_at": T0,
+        "expires_at": datetime.now(UTC) + timedelta(hours=24),
+    }
+    values.update(overrides)
+    link = ShareLink(**values)
+    session.add(link)
+    session.flush()
+    return link
+
+
+def make_participant(session: Session, link: ShareLink, **overrides: Any) -> Participant:
+    participant_id = ids.new_id(ids.PARTICIPANT)
+    values: dict[str, Any] = {
+        "id": participant_id,
+        "share_link_id": link.id,
+        "role": link.role,
+        "display_name": "Dana",
+        "secret_hash": f"secret-{participant_id}",
+        "joined_at": T0,
+    }
+    values.update(overrides)
+    participant = Participant(**values)
+    session.add(participant)
+    session.flush()
+    return participant
+
+
+def make_intervention(
+    session: Session, execution: Execution, participant: Participant, **overrides: Any
+) -> Intervention:
+    intervention_id = ids.new_id(ids.INTERVENTION)
+    values: dict[str, Any] = {
+        "id": intervention_id,
+        "execution_id": execution.id,
+        "ordinal": 1,
+        "participant_id": participant.id,
+        "client_request_id": intervention_id,
+        "action": "pause",
+        "created_at": T0,
+        "control_state_before": "running",
+        "control_state_after": "pause_requested",
+    }
+    values.update(overrides)
+    intervention = Intervention(**values)
+    session.add(intervention)
+    session.flush()
+    return intervention
