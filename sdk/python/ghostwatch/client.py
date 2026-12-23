@@ -2,7 +2,8 @@
 
 Every network call happens on a daemon thread (or inside an explicit, time-bounded `flush`). When
 Ghostwatch is unreachable the events of a run are retried a few times and then dropped with a
-warning. Nothing here raises into the host program.
+warning. The events of a controllable run are retried for as long as the process lives, because they
+are the evidence of what a paused run did during an outage. Nothing here raises into the host program.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ logger = logging.getLogger("ghostwatch")
 
 MAX_EVENTS_PER_REQUEST = 500  # API limit per batch
 MAX_PENDING_PER_RUN = 10_000
-MAX_ATTEMPTS = 5
+MAX_ATTEMPTS = 5  # then the run is given up on, unless it is controllable
+MAX_RETRY_DELAY = 5.0  # seconds; only controllable runs retry often enough to reach it
 
 
 class _Rejected(Exception):
@@ -39,6 +41,7 @@ class _RunState:
         self.dead = False  # given up on: further events are dropped
         self.failures = 0
         self.next_attempt = 0.0
+        self.create_now = False  # create the execution even if no event is waiting
 
 
 class Transport:
@@ -69,13 +72,16 @@ class Transport:
 
     # -- called from the agent's threads: must be quick and must not raise ---------------------
 
+    def open(self, run: Any) -> None:
+        """Create the run in Ghostwatch now, not with its first event, so people can already join it."""
+        with self._buffer_lock:
+            self._state_of(run).create_now = True
+        self._ensure_thread()
+        self._wake.set()
+
     def enqueue(self, run: Any, event: dict[str, Any], *, terminal: bool = False) -> None:
         with self._buffer_lock:
-            state = self._by_run.get(id(run))
-            if state is None:
-                state = _RunState(run)
-                self._by_run[id(run)] = state
-                self._states.append(state)
+            state = self._state_of(run)
             if state.dead:
                 # Keep the state until the run ends, so its later events are still recognised and dropped.
                 state.closed = state.closed or terminal
@@ -89,6 +95,15 @@ class Transport:
         self._ensure_thread()
         if should_wake:
             self._wake.set()
+
+    def _state_of(self, run: Any) -> _RunState:
+        """Caller holds the buffer lock."""
+        state = self._by_run.get(id(run))
+        if state is None:
+            state = _RunState(run)
+            self._by_run[id(run)] = state
+            self._states.append(state)
+        return state
 
     def flush(self, timeout: float = 5.0) -> bool:
         """Send everything that is waiting. Returns True if nothing is left, False on timeout or failure."""
@@ -136,7 +151,8 @@ class Transport:
         for state in states:
             if deadline is not None and time.monotonic() >= deadline:
                 break
-            if state.pending and not state.dead and (force or time.monotonic() >= state.next_attempt):
+            waiting = state.pending or (state.create_now and state.run.id is None)
+            if waiting and not state.dead and (force or time.monotonic() >= state.next_attempt):
                 self._send_run(state, deadline)
         with self._buffer_lock:
             finished = [state for state in self._states if state.closed and not state.pending]
@@ -163,11 +179,12 @@ class Transport:
                 self._give_up(state, str(exc))
         except _Unavailable as exc:
             state.failures += 1
-            if state.failures >= MAX_ATTEMPTS:
+            if state.failures >= MAX_ATTEMPTS and not state.run.controllable:
                 with self._buffer_lock:
                     self._give_up(state, f"{exc} ({MAX_ATTEMPTS} attempts)")
             else:
-                state.next_attempt = time.monotonic() + 0.5 * 2 ** (state.failures - 1)
+                delay = 0.5 * 2 ** min(state.failures - 1, MAX_ATTEMPTS)
+                state.next_attempt = time.monotonic() + min(delay, MAX_RETRY_DELAY)
                 if state.failures == 1:
                     logger.warning(
                         "Ghostwatch is unreachable (%s); the agent continues, events will be retried", exc
@@ -187,15 +204,24 @@ class Transport:
             self._agent_id = self._post("/agents", self.agent.to_payload(), deadline)["id"]
         return self._post("/executions", {"agent_id": self._agent_id, **run.create_payload()}, deadline)["id"]
 
+    def get(self, path: str) -> dict[str, Any]:
+        """One GET on the calling thread. Raises when Ghostwatch is unreachable or refuses."""
+        return self._request("GET", path, None, None)
+
     def _post(self, path: str, body: dict[str, Any], deadline: float | None) -> dict[str, Any]:
+        return self._request("POST", path, body, deadline)
+
+    def _request(
+        self, method: str, path: str, body: dict[str, Any] | None, deadline: float | None
+    ) -> dict[str, Any]:
         timeout = self.timeout
         if deadline is not None:
             timeout = max(min(timeout, deadline - time.monotonic()), 0.1)
         request = urllib.request.Request(
             self.api_url + path,
-            data=json.dumps(body).encode("utf-8"),
+            data=json.dumps(body).encode("utf-8") if body is not None else None,
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
-            method="POST",
+            method=method,
         )
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:

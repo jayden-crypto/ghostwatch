@@ -43,24 +43,24 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             attempt=run._next_attempt(name),
             metadata=metadata,
         )
-        with step:
-            try:
+        try:
+            with step:  # raises SideEffectBlocked itself when a paused run may not make this call
                 if source == BLOCKED:
                     raise SandboxRecordingMissing(blocked_because)
                 if source == RECORDED and recording["error"] is not None:
                     raise recorded_exception(recording["error"], function)
                 result = recording["output"] if source == RECORDED else function(*args, **kwargs)
-            except BaseException:
-                run._record_tool_result(name, failed=True)
-                raise
-            run._record_tool_result(name, failed=False)
-            step.output = result
-            usage = result.get("usage") if isinstance(result, dict) else None
-            if not is_tool and isinstance(usage, dict) and source == EXECUTED:
-                # A served recording used no tokens in this run, so none are reported for it.
-                step.tokens_input = usage.get("input_tokens")
-                step.tokens_output = usage.get("output_tokens")
-            return result
+                step.output = result
+                usage = result.get("usage") if isinstance(result, dict) else None
+                if not is_tool and isinstance(usage, dict) and source == EXECUTED:
+                    # A served recording used no tokens in this run, so none are reported for it.
+                    step.tokens_input = usage.get("input_tokens")
+                    step.tokens_output = usage.get("output_tokens")
+        except BaseException:
+            run._record_tool_result(name, failed=True)
+            raise
+        run._record_tool_result(name, failed=False)
+        return result
 
     wrapper.__ghostwatch_tool__ = info  # type: ignore[attr-defined]
     return wrapper  # type: ignore[return-value]
@@ -79,7 +79,8 @@ def tool(func: Any = None, *, side_effects: bool = True, name: str | None = None
     to True: a tool that does not say otherwise is treated as unsafe. Declare `side_effects=False` for
     read-only tools. The flag is stored with every call and decides what a sandbox replay may do: a
     recorded call is always served from the recording, and a call with no recording runs only if the
-    tool is declared `side_effects=False`.
+    tool is declared `side_effects=False`. In a controllable run it also decides what happens when a
+    pause cannot be resolved: a tool with side effects then fails with SideEffectBlocked.
     Outside an execution the function runs exactly as if it were not decorated.
     """
 

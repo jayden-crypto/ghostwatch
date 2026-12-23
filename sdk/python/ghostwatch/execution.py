@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any
 
+from ghostwatch.control import ControlSession
 from ghostwatch.replay import EXECUTED, ReplaySession, take_pending
 
 _current_execution: contextvars.ContextVar[Execution | None] = contextvars.ContextVar(
@@ -85,6 +86,8 @@ class Step:
         self._token: contextvars.Token[Step | None] | None = None
 
     def __enter__(self) -> Step:
+        # Before anything is recorded, so time spent on hold is not part of the step.
+        blocked = self._execution._checkpoint(self)
         parent = _current_step.get()
         self._token = _current_step.set(self)
         self._execution._emit(
@@ -101,7 +104,18 @@ class Step:
                 "metadata": to_json(self._metadata_at_start()),
             },
         )
+        if blocked is not None:
+            # Raised as this step's own failure: the body of the `with` block never runs.
+            try:
+                raise blocked
+            except Exception as exc:
+                self.__exit__(type(exc), exc, exc.__traceback__)
+                raise
         return self
+
+    def _has_side_effects(self) -> bool:
+        """A tool call that does not declare `side_effects=False` counts as having them."""
+        return self.type == "tool_call" and self._start_metadata.get("side_effects") is not False
 
     def _metadata_at_start(self) -> dict[str, Any]:
         metadata = dict(self._start_metadata)
@@ -145,7 +159,12 @@ class Execution:
         tags: list[str] | None = None,
         replay_of: str | None = None,
         replay_id: str | None = None,
+        controllable: bool = False,
+        max_pause_s: float = 600.0,
+        unreachable_s: float = 30.0,
     ) -> None:
+        if not (max_pause_s > 0 and unreachable_s > 0):
+            raise ValueError("max_pause_s and unreachable_s must be positive")
         self.id: str | None = None  # assigned in the background once Ghostwatch has created it
         self.input = input
         self.config = config or {}
@@ -153,6 +172,9 @@ class Execution:
         self.replay_of = replay_of
         self.replay_id = replay_id
         self.replay: ReplaySession | None = None  # set when this execution is the run of a replay
+        self.controllable = controllable
+        self._limits = {"max_pause_s": max_pause_s, "unreachable_s": unreachable_s}
+        self._control: ControlSession | None = None
         self.output: Any = None
         self._sdk = sdk
         self._seq = 0
@@ -187,6 +209,14 @@ class Execution:
         step = _current_step.get()
         self._emit("log", {"level": level, "message": str(message), "step_id": step.id if step else None})
 
+    def instructions(self) -> list[str]:
+        """Instructions people have sent to this run since the last call, oldest first.
+
+        Ghostwatch records that the agent has read them. Acting on them is up to the agent. Always
+        empty for a run that is not controllable.
+        """
+        return self._control.take_instructions() if self._control is not None else []
+
     def create_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "input": to_json(self.input),
@@ -198,6 +228,8 @@ class Execution:
             payload["replay_of"] = self.replay_of
         if self.replay_id is not None:
             payload["replay_id"] = self.replay_id
+        if self.controllable:
+            payload["controllable"] = True
         return payload
 
     def __enter__(self) -> Execution:
@@ -209,6 +241,7 @@ class Execution:
             self.replay = session
             self.replay_of = session.original["id"]
             self.replay_id = session.replay_id
+        self._start_control()
         return self
 
     def __exit__(
@@ -216,6 +249,8 @@ class Execution:
     ) -> bool:
         if self._token is not None:
             _current_execution.reset(self._token)
+        if self._control is not None:
+            self._control.close()
         if exc is None:
             self._emit("execution.completed", {"output": to_json(self.output)}, terminal=True)
         else:
@@ -223,6 +258,28 @@ class Execution:
         return False
 
     # -- internals -----------------------------------------------------------------------------
+
+    def _start_control(self) -> None:
+        # A replay re-runs a recording, so nobody steers it. Without init() there is nothing to poll.
+        self.controllable = self.controllable and self.replay_of is None and self._sdk.initialised
+        if not self.controllable:
+            return
+        try:
+            control = ControlSession(self, **self._limits)
+            self._sdk.transport.open(self)
+            control.start()
+            self._control = control
+        except Exception:
+            self._sdk.warn_once("could not start run control; the agent continues and cannot be paused")
+
+    def _checkpoint(self, step: Step) -> Exception | None:
+        """Wait here while the run is paused. Returns the error to raise if `step` may not run."""
+        if self._control is None:
+            return None
+        reason = self._control.checkpoint(step.type, step.name)
+        if reason is None or not step._has_side_effects():
+            return None
+        return self._control.blocked(step.tool_name or step.name, reason)
 
     def _emit(self, type: str, payload: dict[str, Any], *, terminal: bool = False) -> None:
         """Queue one event. Recording must never break the agent, so every failure is swallowed."""

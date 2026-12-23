@@ -25,6 +25,10 @@ class StubApi:
     def __init__(self) -> None:
         self.requests: list[tuple[str, dict[str, Any], str | None]] = []
         self.replays: dict[str, dict[str, Any]] = {}  # replay id -> {"claim", "agent_slug", "status"}
+        self.commands: list[dict[str, Any]] = []  # what people have asked of the (single) controllable run
+        self.polls = 0
+        self.outage: int | None = None  # answer every request with this status instead
+        self.hang_s = 0.0  # wait this long before answering a poll
         self._failures: list[int] = []
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -45,8 +49,37 @@ class StubApi:
         """A replay request waiting for a worker, with the claim response it will be given."""
         self.replays[claim["replay"]["id"]] = {"claim": claim, "agent_slug": agent_slug, "status": status}
 
-    def _read(self, path: str) -> tuple[int, dict[str, Any]]:
+    def command(self, action: str, text: str | None = None) -> str:
+        """Someone pauses, resumes or instructs the run. Returns the intervention id."""
         with self._lock:
+            ordinal = len(self.commands) + 1
+            intervention_id = f"ivn_{ordinal:032x}"
+            self.commands.append(
+                {
+                    "intervention_id": intervention_id,
+                    "ordinal": ordinal,
+                    "action": action,
+                    "text": text,
+                    "created_at": "2026-12-23T10:00:00.000Z",
+                }
+            )
+            return intervention_id
+
+    def _read(self, path: str) -> tuple[int, dict[str, Any]]:
+        if "/commands?" in path:
+            time.sleep(self.hang_s)
+        with self._lock:
+            if self.outage is not None:
+                return self.outage, stub_error(self.outage)
+            if "/commands?after_ordinal=" in path:
+                self.polls += 1
+                after = int(path.rsplit("=", 1)[1])
+                commands = [command for command in self.commands if command["ordinal"] > after]
+                return 200, {
+                    "execution_id": path.split("/")[2],
+                    "control_state": "running",  # the SDK must not rely on this
+                    "commands": commands,
+                }
             if path.startswith("/replays?"):
                 pending = [r["claim"]["replay"] for r in self.replays.values() if r["status"] == "pending"]
                 return 200, {"items": pending, "total": len(pending), "limit": 50, "offset": 0}
@@ -114,11 +147,11 @@ class StubApi:
                         "details": None,
                     }
                 }
+            if self.outage is not None:
+                return self.outage, stub_error(self.outage)
             if path.endswith("/events") and self._failures:
                 status = self._failures.pop(0)
-                return status, {
-                    "error": {"code": "stub", "message": f"stub failure {status}", "details": None}
-                }
+                return status, stub_error(status)
             self.requests.append((path, body, authorization))
             if path.startswith("/replays/") and path.endswith("/claim"):
                 replay = self.replays.get(path.split("/")[2])
@@ -131,6 +164,10 @@ class StubApi:
             if path == "/executions":
                 return 201, {"id": f"exe_{uuid.uuid4().hex}"}
             return 202, {"accepted": len(body["events"]), "duplicates": 0, "execution_status": "running"}
+
+
+def stub_error(status: int) -> dict[str, Any]:
+    return {"error": {"code": "stub", "message": f"stub failure {status}", "details": None}}
 
 
 def wait_for(predicate: Callable[[], bool], timeout: float = 3.0) -> bool:
