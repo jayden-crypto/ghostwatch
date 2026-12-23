@@ -105,7 +105,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
 - Tooling: tests use `httpx2`; pytest treats warnings as errors; long literal lines are allowed in tests.
 
 ## Contract change requests (open)
-- **v1.3, multiplayer M1**: drafted, waiting for both approvals. The draft was updated on 2026-12-23 with what building it showed:
+- **v1.3, multiplayer M1**: drafted, waiting for both approvals. The draft was updated on 2026-12-23 with what building it showed. Jayden agrees with its suggested answers to Q1–Q4 (Q1: add `last_delivered_ordinal` to `StreamHint`; Q2: accept for M1; Q3: leave as is for M1; Q4: heartbeat as a real event); Adit has not answered yet:
   - §5 rule 7: an event must also refer to the right kind of intervention (`control.paused` to a pause, and so on), otherwise 422.
   - §5 rule 8: a `control.paused` or `control.pause_expired` that arrives while a resume is waiting leaves the state at `resume_requested`.
   - §8 `stale_execution.v2`: polls count while the agent is really held (after `control.paused`, until the event that ends the hold), whatever has been requested since. For such a run the evidence also has `last_poll_at`.
