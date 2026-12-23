@@ -24,7 +24,14 @@ from app.schemas.run_control import Intervention, InterventionCreate
 from app.services import control as service
 from app.timeutil import utcnow
 from tests.conftest import empty_tables, reset_sdk
-from tests.factories import make_agent, make_execution, make_participant, make_share_link
+from tests.factories import (
+    make_agent,
+    make_controllable_execution,
+    make_execution,
+    make_intervention,
+    make_participant,
+    make_share_link,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 FOREVER = 60.0  # a limit no test reaches
@@ -362,18 +369,25 @@ def test_many_quick_pauses_while_events_stream_in(live_api: str) -> None:
 
 def test_a_poll_does_not_wait_for_a_batch_that_is_being_ingested(live_api: str) -> None:
     """Otherwise a slow batch would look like an unreachable Ghostwatch to a paused agent."""
-    init_sdk(live_api)
-    stop = threading.Event()
-    agent = Agent(lambda run: stop.wait(10))
     with new_session() as session:
-        # What ingestion does first, for as long as its batch takes.
-        session.execute(select(Execution).where(Execution.id == agent.execution_id).with_for_update())
+        execution = make_controllable_execution(session, started_at=utcnow(), last_event_at=utcnow())
+        person = make_participant(session, make_share_link(session, execution, role="controller"))
+        pause = make_intervention(session, execution, person)
+        execution_id, pause_id = execution.id, pause.id
+        session.commit()
+
+    def poll() -> list[str]:
         response = httpx2.get(
-            f"{live_api}/executions/{agent.execution_id}/commands",
+            f"{live_api}/executions/{execution_id}/commands",
             headers={"Authorization": f"Bearer {get_settings().ghostwatch_api_key}"},
             timeout=3,
         )
+        assert response.status_code == 200, response.text
+        return [command["intervention_id"] for command in response.json()["commands"]]
+
+    with new_session() as session:
+        # What ingestion does first, for as long as its batch takes.
+        session.execute(select(Execution).where(Execution.id == execution_id).with_for_update())
+        assert poll() == [pause_id]  # the poll that delivers it writes more than the ones after it
+        assert poll() == [pause_id]
         session.rollback()
-    assert response.status_code == 200
-    stop.set()
-    agent.finish()

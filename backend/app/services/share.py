@@ -258,6 +258,8 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
         joined_at=utcnow(),
     )
     session.add(participant)
+    if link.role == "controller":
+        live.announce(session, link.execution_id)  # the run has a controller now
     session.commit()
     return Seat(participant, link), secret
 

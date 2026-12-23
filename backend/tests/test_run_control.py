@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.errors import ApiError
 from app.models import Anomaly, Execution, Participant, RunControl, Step
 from app.schemas.common import Page
+from app.schemas.events import Checkpoint
 from app.schemas.run_control import CommandBatch, Intervention, InterventionCreate
 from app.schemas.run_control import RunControl as RunControlSchema
 from app.services import control as service
@@ -105,6 +106,7 @@ def test_a_run_is_controllable_only_when_it_says_so(
         "state": "running",
         "paused_ms": 0,
         "paused_since": None,
+        "held_before": None,
         "sdk_last_poll_at": None,
         "controller": None,
         "last_intervention_ordinal": 0,
@@ -164,9 +166,10 @@ def test_the_whole_cycle_is_recorded(run: Run) -> None:
     control = run.control
     assert (control.state, control.paused_ms) == ("paused", 0)
     assert control.paused_since == T0 + timedelta(milliseconds=200)
+    assert control.held_before == Checkpoint(step_type="tool_call", name="send_reply")
 
     resume = run.ask("resume")
-    assert run.control.state == "resume_requested"
+    assert (run.control.state, run.control.held_before) == ("resume_requested", None)
     assert [command.intervention_id for command in run.poll(after=2).commands] == [resume.id]
     run.send(
         ev.control(3, "resumed", 5200, intervention_id=resume.id, paused_ms=5000),
@@ -174,6 +177,7 @@ def test_the_whole_cycle_is_recorded(run: Run) -> None:
     )
     control = run.control
     assert (control.state, control.paused_ms, control.paused_since) == ("running", 5000, None)
+    assert control.held_before is None
 
     trail = run.trail
     assert [
@@ -403,9 +407,30 @@ def test_the_end_of_a_run_closes_what_was_never_applied(run: Run) -> None:
     )
     assert [row.status for row in run.trail] == ["confirmed", "not_applied", "confirmed"]
     control = run.control
-    assert (control.paused_ms, control.paused_since) == (4000, None)
+    assert (control.paused_ms, control.paused_since, control.held_before) == (4000, None, None)
     late = run.send(ev.control_paused(4, pause.id, 6000), status=409)
     assert late["error"]["code"] == "execution_already_terminal"
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("end", [ev.execution_completed, ev.execution_failed])
+def test_the_state_stays_what_it_was_when_the_run_ended(run: Run, state: str, end) -> None:
+    """So `state` alone never says that a run is live: only the execution's status does."""
+    pause = run.ask("pause")
+    if state in ("paused", "pause_expired"):
+        run.send(ev.control_paused(1, pause.id, 100))
+    if state == "pause_expired":
+        run.send(ev.control(2, state, 200, intervention_id=pause.id, reason="max_pause", paused_ms=100))
+    if state in ("resume_requested", "running"):
+        resume = run.ask("resume")
+    if state == "running":
+        run.send(ev.control(1, "resumed", 100, intervention_id=resume.id, paused_ms=0))
+    assert run.control.state == state
+    run.send(end(3, 5000))
+    for action in ("pause", "resume"):
+        assert refused(run.ask, action) == (409, "execution_already_terminal")
+    run.poll()
+    assert (run.control.state, run.control.paused_since) == (state, None)
 
 
 # Contract §8 for runs a person stepped into

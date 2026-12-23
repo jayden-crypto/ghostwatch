@@ -119,6 +119,8 @@ def test_column_types(migrated_database: None) -> None:
     cost = executions["cost_usd"]["type"]
     assert isinstance(cost, Numeric) and (cost.precision, cost.scale) == (12, 6)
     assert isinstance(inspector.get_columns("events")[-1]["type"], JSONB)
+    run_controls = {column["name"]: column for column in inspector.get_columns("run_controls")}
+    assert isinstance(run_controls["held_before"]["type"], JSONB)
 
 
 def test_indexes_exist(migrated_database: None) -> None:
@@ -301,6 +303,7 @@ def test_run_control_defaults(db_session: Session) -> None:
     assert (control.state, control.paused_ms, control.held_since, control.sdk_last_poll_at) == (
         "running", 0, None, None,
     )  # fmt: skip
+    assert (control.revision, control.held_before) == (0, None)
 
 
 def test_committed_rows_do_not_outlive_a_test_part_1(db_session: Session) -> None:

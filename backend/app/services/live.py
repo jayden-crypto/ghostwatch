@@ -16,13 +16,14 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Iterator
 
 import psycopg
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.db import get_engine
-from app.models import Event, Execution, Intervention, RunControl
+from app.models import Event, Execution, Intervention, Participant, RunControl, ShareLink
 from app.schemas.run_control import StreamHint
+from app.timeutil import utcnow
 
 logger = logging.getLogger("ghostwatch")
 
@@ -42,8 +43,24 @@ def get_hint(session: Session, execution_id: str) -> StreamHint:
     """The run's cursors, read in one statement so that they belong together."""
     last_seq = select(func.max(Event.seq)).where(Event.execution_id == execution_id)
     last_ordinal = select(func.max(Intervention.ordinal)).where(Intervention.execution_id == execution_id)
-    status, state, seq, ordinal = session.execute(
-        select(Execution.status, RunControl.state, last_seq.scalar_subquery(), last_ordinal.scalar_subquery())
+    # Who the controller is depends on the links, and one that expires is not a write that could raise the
+    # stored revision. So the seats taken and the links ended are counted here: neither ever goes down.
+    ended = or_(ShareLink.revoked_at.is_not(None), ShareLink.expires_at <= utcnow())
+    controller_changes = (
+        select(func.count(Participant.id) + func.count().filter(ended))
+        .select_from(ShareLink)
+        .outerjoin(Participant, Participant.share_link_id == ShareLink.id)  # at most one per controller link
+        .where(ShareLink.execution_id == execution_id, ShareLink.role == "controller")
+    )
+    status, state, revision, changes, seq, ordinal = session.execute(
+        select(
+            Execution.status,
+            RunControl.state,
+            RunControl.revision,
+            controller_changes.scalar_subquery(),
+            last_seq.scalar_subquery(),
+            last_ordinal.scalar_subquery(),
+        )
         .outerjoin(RunControl, RunControl.execution_id == Execution.id)
         .where(Execution.id == execution_id)
     ).one()
@@ -52,6 +69,7 @@ def get_hint(session: Session, execution_id: str) -> StreamHint:
         execution_status=status,
         last_seq=seq or 0,
         last_intervention_ordinal=ordinal or 0,
+        control_revision=(revision or 0) + changes,
         control_state=state,
     )
 
@@ -133,7 +151,7 @@ async def stream(
                 yield _frame("changed", hint.model_dump_json())
                 ping_at = clock() + PING_INTERVAL
             elif clock() >= ping_at:
-                yield ": ping\n\n"
+                yield _frame("ping", hint.model_dump_json())  # an SSE comment would never reach the page
                 ping_at = clock() + PING_INTERVAL
             sent = hint
             await asyncio.sleep(MIN_INTERVAL)

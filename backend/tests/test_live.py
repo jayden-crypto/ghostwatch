@@ -65,8 +65,6 @@ class Stream:
                         event = line.removeprefix("event: ")
                     elif line.startswith("data: "):
                         self.frames.append(Frame(event, json.loads(line.removeprefix("data: "))))
-                    elif line == ": ping":
-                        self.frames.append(Frame("ping", None))
             self.ended.set()
         except (httpx2.HTTPError, httpx2.StreamError):
             assert self._closing, "the stream broke"
@@ -206,6 +204,36 @@ def test_a_quiet_stream_is_kept_open_with_pings(shared: Shared, monkeypatch: pyt
     stream = shared.watch(shared.join()[1])
     assert wait_for(lambda: stream.events.count("ping") >= 2, SOON)
     assert set(stream.events) == {"hello", "ping"}
+    # A real event with the whole snapshot: EventSource never shows a page an SSE comment.
+    assert all(frame.data == stream.frames[0].data for frame in stream.frames)
+
+
+def test_a_viewer_hears_at_once_who_took_control_and_what_was_delivered(shared: Shared) -> None:
+    """Neither comes with an event of the agent, so nothing else would wake the stream."""
+    stream = shared.watch(shared.join()[1])
+    _, cookie = shared.join("controller")
+    assert wait_for(lambda: stream.last.data["control_revision"] == 1, SOON)
+    httpx2.post(
+        f"{shared.gateway}/share/interventions",
+        json={"action": "pause", "client_request_id": "a"},
+        headers={"Cookie": f"{COOKIE}={cookie}"},
+    )
+    assert wait_for(lambda: stream.last.data["control_revision"] == 2, SOON)
+
+    def poll() -> None:
+        response = httpx2.get(
+            f"{shared.api}/executions/{shared.execution_id}/commands",
+            headers={"Authorization": f"Bearer {get_settings().ghostwatch_api_key}"},
+        )
+        assert response.status_code == 200, response.text
+
+    poll()
+    assert wait_for(lambda: stream.last.data["control_revision"] == 3, SOON)
+    frames = len(stream.frames)
+    for _ in range(3):
+        poll()  # as every second: nothing new, so nobody is woken
+    time.sleep(live.MIN_INTERVAL * 3)
+    assert len(stream.frames) == frames
 
 
 def test_a_burst_of_changes_becomes_few_frames(shared: Shared) -> None:

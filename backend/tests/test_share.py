@@ -274,6 +274,7 @@ def test_a_participant_sees_the_same_run_as_the_dashboard(
         "running",
     )
     assert (hint.last_seq, hint.last_intervention_ordinal) == (3, 1)
+    assert hint.control_revision == 3  # Dana took the seat, asked, and the agent confirmed
 
 
 def test_the_hint_of_an_ordinary_run_that_has_done_nothing_yet(
@@ -287,8 +288,96 @@ def test_the_hint_of_an_ordinary_run_that_has_done_nothing_yet(
         "execution_status": "running",
         "last_seq": 0,
         "last_intervention_ordinal": 0,
+        "control_revision": 0,
         "control_state": None,
     }
+
+
+def test_the_revision_moves_exactly_when_the_control_bar_or_the_audit_list_changes(
+    db_client: TestClient, db_session: Session, gateway: FastAPI, auth: dict, execution: Execution
+) -> None:
+    """A page that refetches both whenever `control_revision` goes up is never behind, and never busy."""
+    sam, dana, kim = (browser(gateway) for _ in range(3))
+    links: dict[str, ShareLinkCreated] = {"sam": mint(db_client, execution)}
+    join(sam, links["sam"].token, "Sam")
+    ids: dict[str, str] = {}
+    seq = itertools.count(1)
+
+    def ask(name: str, action: str, text: str | None = None) -> None:
+        response = dana.post(
+            "/share/interventions", json={"action": action, "text": text, "client_request_id": name}
+        )
+        assert response.status_code == 201, response.text
+        ids[name] = response.json()["id"]
+
+    def poll() -> None:
+        assert db_client.get(f"/api/v1/executions/{execution.id}/commands", headers=auth).status_code == 200
+
+    def send(event: dict) -> None:
+        response = post_events(db_client, auth, execution.id, [event])
+        assert response.status_code == 202, response.text
+
+    def control(name: str, **payload: Any) -> None:
+        send(ev.control(next(seq), name, 1000, **payload))
+
+    def link(name: str) -> None:
+        links[name] = mint(db_client, execution, "controller")
+
+    def expire(name: str) -> None:
+        db_session.get(ShareLink, links[name].link.id).expires_at = utcnow()
+        db_session.flush()
+
+    def revoke(name: str) -> None:
+        db_client.delete(f"/api/v1/executions/{execution.id}/share-links/{links[name].link.id}")
+
+    steps = [
+        ("another viewer joins", False, lambda: join(browser(gateway), links["sam"].token, "Lee")),
+        ("a controller link is made", False, lambda: link("dana")),
+        ("it is claimed", True, lambda: join(dana, links["dana"].token)),
+        ("the controller joins again", False, lambda: join(dana, links["dana"].token)),
+        ("the agent logs", False, lambda: send(ev.log(next(seq), 1))),
+        ("the agent starts a step", False, lambda: send(ev.step_started(next(seq), new_step_id(), 2))),
+        ("the SDK polls for nothing", False, poll),
+        ("instruct", True, lambda: ask("instruct", "instruct", "Be brief.")),
+        ("it is delivered", True, poll),
+        ("the SDK polls again", False, poll),
+        ("it is received", True, lambda: control("instruction_received", intervention_id=ids["instruct"])),
+        ("it is read", True, lambda: control("instruction_read", intervention_ids=[ids["instruct"]])),
+        ("pause", True, lambda: ask("pause", "pause")),
+        ("the agent holds", True, lambda: send(ev.control_paused(next(seq), ids["pause"], 1000))),
+        ("the pause expires", True, lambda: control(
+            "pause_expired", intervention_id=ids["pause"], reason="max_pause", paused_ms=5)),
+        ("resume", True, lambda: ask("resume", "resume")),
+        ("the agent goes on", True, lambda: control(
+            "resumed", intervention_id=ids["resume"], paused_ms=0)),
+        ("a second pause", True, lambda: ask("pause 2", "pause")),
+        ("a resume overtakes it", True, lambda: ask("resume 2", "resume")),
+        ("the pause is cancelled", True, lambda: control(
+            "resumed", intervention_id=ids["resume 2"], paused_ms=0)),
+        ("a last instruction", True, lambda: ask("late", "instruct", "Stop.")),
+        ("the controller's link expires", True, lambda: expire("dana")),
+        ("a new controller link is made", False, lambda: link("kim")),
+        ("it is claimed too", True, lambda: join(kim, links["kim"].token, "Kim")),
+        ("it is revoked", True, lambda: revoke("kim")),
+        ("it is revoked again", False, lambda: revoke("kim")),
+        ("the run ends", True, lambda: send(ev.execution_completed(next(seq), 9000))),
+    ]  # fmt: skip
+
+    def look() -> tuple[int, Any]:
+        shown = {**sam.get("/share/control").json(), "sdk_last_poll_at": None}
+        return sam.get("/share/hint").json()["control_revision"], (
+            shown,
+            sam.get("/share/interventions").json(),
+        )
+
+    revision, shown = look()
+    for what, moves, act in steps:
+        act()
+        before, shown_before = revision, shown
+        revision, shown = look()
+        assert (shown != shown_before) is moves, what  # what a person sees
+        assert (revision > before) is moves, what  # and what the hint says about it
+        assert revision >= before, what
 
 
 def test_only_the_controller_can_control(

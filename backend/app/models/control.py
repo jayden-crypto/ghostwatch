@@ -1,8 +1,10 @@
 """Human control of a run: who may join it, what they asked for, and the state that led to."""
 
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -29,6 +31,9 @@ class RunControl(Base):
     # Set while the agent is really being held at a checkpoint, whatever has been requested since.
     held_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sdk_last_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Raised by every write to this row or to the run's interventions, except a poll that delivers nothing.
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    held_before: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class ShareLink(Base):

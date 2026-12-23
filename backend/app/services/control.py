@@ -5,7 +5,8 @@ state. The SDK fetches it with the command poll, acts on it at a checkpoint and 
 `control.*` event. A request is only ever shown as done because of that event.
 
 Lock order, everywhere: the execution row, then its run_controls row, then its interventions. The
-command poll starts at run_controls, so it never waits for a batch that only touches the execution.
+command poll starts at run_controls, so it never waits for a batch that only touches the execution. It
+must therefore not touch the execution row either, not even through a foreign key check.
 """
 
 from collections.abc import Sequence
@@ -121,6 +122,7 @@ def _new_intervention(
             {"control_state": before},
         )
     control.state = REQUESTED_STATE.get(body.action, before)
+    control.revision += 1
     row = models.Intervention(
         id=ids.new_id(ids.INTERVENTION),
         execution_id=execution.id,
@@ -150,12 +152,14 @@ def get_control(session: Session, execution_id: str) -> RunControl:
             models.ShareLink.expires_at > utcnow(),
         )
     ).one_or_none()
+    held = control is not None and control.state == "paused"
     return RunControl(
         execution_id=execution_id,
         controllable=control is not None,
         state=control.state if control else None,
         paused_ms=control.paused_ms if control else 0,
-        paused_since=control.held_since if control and control.state == "paused" else None,
+        paused_since=control.held_since if held else None,
+        held_before=control.held_before if held else None,
         sdk_last_poll_at=control.sdk_last_poll_at if control else None,
         controller=participant_ref(controller) if controller else None,
         last_intervention_ordinal=_last_ordinal(session, execution_id),
@@ -192,18 +196,23 @@ def poll_commands(session: Session, execution_id: str, after_ordinal: int) -> Co
         get_execution(session, execution_id)  # 404 when there is no such run at all
         raise _not_controllable(execution_id)
     now = utcnow()
-    control.sdk_last_poll_at = now
     rows = session.scalars(
         select(models.Intervention)
         .where(models.Intervention.execution_id == execution_id, models.Intervention.ordinal > after_ordinal)
         .order_by(models.Intervention.ordinal)
         .execution_options(populate_existing=True)
     ).all()
-    for row in rows:
-        if row.delivered_at is None:
-            row.delivered_at = now
+    # Both changes to `control` go out in one UPDATE. For a row this transaction has already updated once,
+    # Postgres checks the foreign key again, and that waits for the execution row, against the lock order.
+    control.sdk_last_poll_at = now
+    new = [row for row in rows if row.delivered_at is None]
+    for row in new:
+        row.delivered_at = now
         if row.status == "sent":
             row.status = "delivered"
+    if new:  # an idle poll comes every second and must not wake anybody
+        control.revision += 1
+        live.announce(session, execution_id)
     session.commit()
     return CommandBatch(
         execution_id=execution_id,
@@ -269,6 +278,7 @@ def apply_event(
         if row.action != EVENT_ACTION[event.type]:
             raise _invalid(index, f"{event.type} cannot refer to {intervention_id}, which is {row.action}")
         rows.append(row)
+    control.revision += 1
 
     if isinstance(event, event_schemas.ControlInstructionRead):
         for row in rows:
@@ -284,6 +294,7 @@ def apply_event(
 
     if isinstance(event, event_schemas.ControlPaused):
         control.held_since = event.timestamp
+        control.held_before = event.payload.before.model_dump(mode="json")
         _follow(control, "paused")
     elif isinstance(event, event_schemas.ControlPauseExpired):
         _end_hold(control, event.payload.paused_ms)
@@ -305,7 +316,11 @@ def apply_event(
 
 
 def end_run(session: Session, control: models.RunControl, ended_at: datetime) -> None:
-    """The run has ended: count a hold that was still open, and close what was never applied."""
+    """The run has ended: count a hold that was still open, and close what was never applied.
+
+    The state stays what it was, for good: no request and no control event is accepted any more.
+    """
+    control.revision += 1
     if control.held_since is not None:
         _end_hold(control, milliseconds_between(control.held_since, ended_at))
     session.execute(
@@ -329,6 +344,7 @@ def _follow(control: models.RunControl, state: str) -> None:
 
 def _end_hold(control: models.RunControl, paused_ms: int) -> None:
     control.held_since = None
+    control.held_before = None
     control.paused_ms += paused_ms
 
 

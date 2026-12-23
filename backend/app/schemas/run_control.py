@@ -19,6 +19,7 @@ from app.schemas.enums import (
     InterventionStatus,
     ShareRole,
 )
+from app.schemas.events import Checkpoint
 
 HOUR_MS = 3_600_000
 
@@ -84,6 +85,7 @@ class StreamHint(ContractModel):
     execution_status: ExecutionStatus
     last_seq: int
     last_intervention_ordinal: int
+    control_revision: int
     control_state: ControlState | None
 
 
@@ -93,6 +95,7 @@ class RunControl(ContractModel):
     state: ControlState | None
     paused_ms: int
     paused_since: Timestamp | None
+    held_before: Checkpoint | None
     sdk_last_poll_at: Timestamp | None
     controller: ParticipantRef | None
     last_intervention_ordinal: int
