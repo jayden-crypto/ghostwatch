@@ -23,7 +23,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - **Share gateway** (`app.share_gateway:app`, port 8002): a separate process that serves only `/api/v1/share/*`. Joining takes the link token; everything else takes the participant's cookie. No route takes an execution id. `backend/tests/test_share.py` sweeps every route, the docs paths and every v1 path.
   - **Live stream** (`GET /share/stream`, SSE driven by Postgres NOTIFY) with `GET /share/hint` as the polling fallback.
   - **Demo**: the scripted Refund Desk agent, `demo/share_demo.py` and `backend/scripts/share_stack.py`, on a `ghostwatch_demo` database of its own. The agent does not understand text: after any instruction it leaves every further refund of the run for approval and quotes what it was told.
-- Tested on the last of these branches (2026-12-23, macOS): 735 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo also ran once with real timing: two people joined through links, and pause, instruct and resume were all confirmed. CI has not run on these branches.
+- Tested on the last of these branches (2026-12-23, macOS): 735 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo also ran twice with real timing: two people joined through links, and pause, instruct and resume were all confirmed. CI has not run on these branches.
 - Not built or not tested: the `/live` page behind the links and the forwarder to the gateway (frontend), any tunnel, the Ollama mode. Nothing has gone through a browser yet; the people in the tests are HTTP clients.
 - Changed for v1 runs too: the sweeper waits one interval (30 s) before its first pass after a start, and the two rule ids above end in `.v2`. Their results are the same for runs without control.
 - `docs/API.md` does not cover the new endpoints yet. `DRAFT_V1_3` in `backend/tests/test_openapi.py` lists them; empty it when the contract change merges.
@@ -105,7 +105,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
 - Tooling: tests use `httpx2`; pytest treats warnings as errors; long literal lines are allowed in tests.
 
 ## Contract change requests (open)
-- **v1.3, multiplayer M1**: drafted, waiting for both approvals. Building it showed that the draft needs these additions:
+- **v1.3, multiplayer M1**: drafted, waiting for both approvals. The draft was updated on 2026-12-23 with what building it showed:
   - §5 rule 7: an event must also refer to the right kind of intervention (`control.paused` to a pause, and so on), otherwise 422.
   - §5 rule 8: a `control.paused` or `control.pause_expired` that arrives while a resume is waiting leaves the state at `resume_requested`.
   - §8 `stale_execution.v2`: polls count while the agent is really held (after `control.paused`, until the event that ends the hold), whatever has been requested since. For such a run the evidence also has `last_poll_at`.
@@ -115,9 +115,10 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - §13 links: making a new controller link sets `revoked_at` of an expired one to its `expires_at`.
   - §13 cookie: one per browser, so a second link replaces the first seat. `Secure` depends on `X-Forwarded-Proto` from the forwarder.
   - §13 bodies: more than 64 KB is `400 bad_request`; credentials are checked before the body is read.
-  - To decide, §13 `StreamHint`: no cursor moves when a command becomes `delivered`, so a page shows `sent` until the agent's next event.
-  - To decide, §13 `/share/trace`: the evidence of agent-level anomalies holds the ids and statuses of the same agent's earlier runs, and baseline rules quote its tool names and medians. No inputs, outputs or errors of other runs, and no share route takes an id. Hide it, or accept it?
-  - To decide, §8: a tool call refused with `SideEffectBlocked` counts as a failed call, so three in one run raise `repeated_tool_failure` and `excessive_retries`.
+  - To decide (Q1), §13 `StreamHint`: no cursor moves when a command becomes `delivered`, so a page shows `sent` until the agent's next event.
+  - To decide (Q2), §13 `/share/trace`: the evidence of agent-level anomalies holds the ids and statuses of the same agent's earlier runs, and baseline rules quote its tool names and medians. No inputs, outputs or errors of other runs, and no share route takes an id. Hide it, or accept it?
+  - To decide (Q3), §8: a tool call refused with `SideEffectBlocked` counts as a failed call, so three in one run raise `repeated_tool_failure` and `excessive_retries`.
+  - To decide (Q4), §13 stream: the heartbeat is an SSE comment, which `EventSource` never shows to the page. The draft's rule "reconnect after 35 s of silence" would therefore reconnect every quiet run. Suggested: send it as `event: ping` with a `StreamHint`.
 
 ## Known issues / tech debt
 - Multiplayer: a pause can hold the agent right at a tool it has already decided to call. If someone sends an instruction and then resumes, that call runs before the agent reads the instruction. An agent narrows this by opening a step and calling `run.instructions()` right before it decides; the gap between that check and the tool remains.

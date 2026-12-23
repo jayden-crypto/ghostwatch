@@ -14,6 +14,6 @@
 ## Declined / not done
 - BOM tolerance in `.env`: not done. PROJECT_PLAN §11 step 3 not edited; the script follows what happens. Optional cleanup on Jayden's word only: the ghostwatch-run clone and its volume, the uv cache.
 ## Next step
-- Backend M1 without Adit is built on `feature/jayden-mp-share`: links, gateway, stream, scripted demo. What the contract draft still needs is in PROGRESS "Contract change requests"; put it into the draft before Adit approves it. Then: docs/API.md for the new endpoints, and empty `DRAFT_V1_3` in test_openapi.py.
+- Backend M1 without Adit is built on `feature/jayden-mp-share`: links, gateway, stream, scripted demo. The contract draft includes what building it showed, plus four open questions (Q1–Q4 in PROGRESS "Contract change requests"); Q1 and Q4 change the stream if Adit agrees. After approval: docs/API.md for the new endpoints, and empty `DRAFT_V1_3` in test_openapi.py.
 - Needs Jayden's explicit yes first: the public tunnel test (Tailscale Funnel) and downloading an Ollama model.
 - Waits for Adit: everything in contract/, the `multiplayer` branch, ci.yml's `on:` block, CLAUDE.md/CONTRIBUTING.md edits, all of frontend/.
