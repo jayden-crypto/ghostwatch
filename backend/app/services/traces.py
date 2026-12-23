@@ -84,18 +84,17 @@ def get_trace(session: Session, execution_id: str) -> Trace:
     )
 
 
-def list_events(session: Session, execution_id: str, *, limit: int, offset: int) -> Page[StoredEvent]:
+def list_events(
+    session: Session, execution_id: str, *, limit: int, offset: int, after_seq: int | None = None
+) -> Page[StoredEvent]:
     """The raw evidence view: events exactly as stored, in seq order."""
     get_execution(session, execution_id)
-    total = session.scalar(
-        select(func.count()).select_from(models.Event).where(models.Event.execution_id == execution_id)
-    )
+    wanted = [models.Event.execution_id == execution_id]
+    if after_seq is not None:
+        wanted.append(models.Event.seq > after_seq)
+    total = session.scalar(select(func.count()).select_from(models.Event).where(*wanted))
     events = session.scalars(
-        select(models.Event)
-        .where(models.Event.execution_id == execution_id)
-        .order_by(models.Event.seq)
-        .limit(limit)
-        .offset(offset)
+        select(models.Event).where(*wanted).order_by(models.Event.seq).limit(limit).offset(offset)
     ).all()
     items = [
         StoredEvent(

@@ -19,6 +19,9 @@ DRAFT_V1_3 = {
     ("GET", "/executions/{execution_id}/control"): False,
     ("GET", "/executions/{execution_id}/interventions"): False,
     ("GET", "/executions/{execution_id}/commands"): True,
+    ("POST", "/executions/{execution_id}/share-links"): False,
+    ("GET", "/executions/{execution_id}/share-links"): False,
+    ("DELETE", "/executions/{execution_id}/share-links/{link_id}"): False,
 }
 ROW = re.compile(r"^\| (GET|POST|PATCH|PUT|DELETE)( 🔑)? \| `(/[^`?]*)", re.MULTILINE)
 

@@ -16,7 +16,7 @@ from app.errors import ApiError, not_found
 from app.models import Event, Execution, RunControl, Step
 from app.schemas import events as schemas
 from app.services import control as control_service
-from app.services import pricing
+from app.services import live, pricing
 from app.services import replay as replay_service
 from app.services.anomaly import engine as anomaly_engine
 from app.services.anomaly.rules import StaleInfo
@@ -186,6 +186,7 @@ def _apply(
             investigation_id = _finalize(session, execution, event, payload, stale)
 
     execution.last_event_at = received_at
+    live.announce(session, execution.id)
     return investigation_id
 
 

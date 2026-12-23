@@ -24,6 +24,10 @@ class Settings(BaseSettings):
 
     sweeper_interval_seconds: float = 30
 
+    # Where people outside this machine reach the share pages, e.g. a tunnel's https address. Only used
+    # to write complete join links; empty means the links are given as a path.
+    share_public_origin: str = ""
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

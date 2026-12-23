@@ -26,6 +26,7 @@ from app.schemas.run_control import (
     ParticipantRef,
     RunControl,
 )
+from app.services import live
 from app.services.executions import get_execution
 from app.timeutil import milliseconds_between, utcnow
 
@@ -90,6 +91,7 @@ def create_intervention(
         created = row is None
         if created:
             row = _new_intervention(session, execution, participant, body)
+            live.announce(session, execution.id)
     session.commit()
     return _to_schema(row, participant), created
 
@@ -155,7 +157,7 @@ def get_control(session: Session, execution_id: str) -> RunControl:
         paused_ms=control.paused_ms if control else 0,
         paused_since=control.held_since if control and control.state == "paused" else None,
         sdk_last_poll_at=control.sdk_last_poll_at if control else None,
-        controller=_participant_ref(controller) if controller else None,
+        controller=participant_ref(controller) if controller else None,
         last_intervention_ordinal=_last_ordinal(session, execution_id),
     )
 
@@ -347,7 +349,7 @@ def _last_ordinal(session: Session, execution_id: str) -> int:
     )
 
 
-def _participant_ref(participant: models.Participant) -> ParticipantRef:
+def participant_ref(participant: models.Participant) -> ParticipantRef:
     return ParticipantRef(
         id=participant.id,
         display_name=participant.display_name,
@@ -363,7 +365,7 @@ def _to_schema(row: models.Intervention, participant: models.Participant) -> Int
         ordinal=row.ordinal,
         action=row.action,
         text=row.text,
-        actor=_participant_ref(participant),
+        actor=participant_ref(participant),
         created_at=row.created_at,
         control_state_before=row.control_state_before,
         control_state_after=row.control_state_after,
