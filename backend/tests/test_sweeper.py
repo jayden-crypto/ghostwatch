@@ -65,7 +65,7 @@ def test_a_stale_execution_is_timed_out_through_an_event(
     assert (anomaly.type, anomaly.severity, anomaly.rule_id) == (
         "stale_execution",
         "high",
-        "stale_execution.v1",
+        "stale_execution.v2",
     )
     assert anomaly.title == "No event for 312,450 ms; marked timed out"
     assert "Rule fires after config.timeout_ms = 300,000 ms without an event" in anomaly.explanation
@@ -184,6 +184,23 @@ def test_the_sweeper_loop_survives_a_failed_pass_and_stops_when_asked() -> None:
 
     asyncio.run(scenario())
     assert calls == [1, 2, 3]
+
+
+def test_the_first_sweep_waits_one_interval() -> None:
+    """After a restart, a run that is still alive gets the time to reconnect before it is judged."""
+
+    async def scenario() -> tuple[int, int]:
+        stop, calls = asyncio.Event(), []
+        loop = asyncio.create_task(run_sweeper(0.2, stop, lambda: calls.append(1)))
+        await asyncio.sleep(0.05)
+        before = len(calls)
+        await asyncio.sleep(0.3)
+        stop.set()
+        await loop
+        return before, len(calls)
+
+    before, after = asyncio.run(scenario())
+    assert before == 0 and after >= 1
 
 
 def test_the_sweeper_loop_stops_promptly_during_a_long_wait() -> None:

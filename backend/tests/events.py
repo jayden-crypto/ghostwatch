@@ -76,3 +76,13 @@ def post_events(
     client: TestClient, auth: dict[str, str], execution_id: str, events: list[dict[str, Any]]
 ) -> Response:
     return client.post(f"/api/v1/executions/{execution_id}/events", json={"events": events}, headers=auth)
+
+
+def control(seq: int, name: str, offset_ms: int = 0, **payload: Any) -> dict[str, Any]:
+    """`control("paused", ...)` is a `control.paused` event."""
+    return _event(seq, f"control.{name}", offset_ms, payload)
+
+
+def control_paused(seq: int, intervention_id: str, offset_ms: int = 0) -> dict[str, Any]:
+    before = {"step_type": "tool_call", "name": "send_reply"}
+    return control(seq, "paused", offset_ms, intervention_id=intervention_id, before=before)

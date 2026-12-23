@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from app import ids
 from app.errors import ApiError, not_found
-from app.models import Event, Execution, Step
+from app.models import Event, Execution, RunControl, Step
 from app.schemas import events as schemas
+from app.services import control as control_service
 from app.services import pricing
 from app.services import replay as replay_service
 from app.services.anomaly import engine as anomaly_engine
@@ -91,11 +92,11 @@ def stale_timeout_ms(config: dict[str, Any]) -> int:
 
 
 def time_out_if_stale(session: Session, execution_id: str, now: datetime) -> bool:
-    """Time out a running execution that has sent no event for its timeout. Used by the sweeper.
+    """Time out a running execution that has given no sign of life for its timeout. Used by the sweeper.
 
     State only ever changes through events, so this appends an `execution.timed_out` event and lets
     the normal terminal path run. The staleness check is repeated under the row lock, because an
-    event may have arrived since the sweeper looked.
+    event or a poll may have arrived since the sweeper looked.
     """
     with session.begin_nested():
         execution = session.scalars(
@@ -106,15 +107,24 @@ def time_out_if_stale(session: Session, execution_id: str, now: datetime) -> boo
         ).one_or_none()
         if execution is None or execution.status != "running":
             return False
+        control = control_service.lock_control(session, execution_id)
+        held_since, last_poll_at = (control.held_since, control.sdk_last_poll_at) if control else (None, None)
+        last_sign = control_service.last_sign_of_life(execution.last_event_at, held_since, last_poll_at)
         timeout_ms = stale_timeout_ms(execution.config)
-        idle_ms = milliseconds_between(execution.last_event_at, now)
+        idle_ms = milliseconds_between(last_sign, now)
         if idle_ms < timeout_ms:
             return False
         last_seq = session.scalar(select(func.max(Event.seq)).where(Event.execution_id == execution_id))
         event = schemas.ExecutionTimedOut(
             seq=(last_seq or 0) + 1, type="execution.timed_out", timestamp=now, payload={}
         )
-        stale = StaleInfo(last_event_at=execution.last_event_at, timeout_ms=timeout_ms, idle_ms=idle_ms)
+        stale = StaleInfo(
+            last_event_at=execution.last_event_at,
+            timeout_ms=timeout_ms,
+            idle_ms=idle_ms,
+            held=held_since is not None,
+            last_poll_at=last_poll_at,
+        )
         _apply(session, execution, [(0, event)], stale=stale)
     session.commit()
     return True
@@ -134,6 +144,15 @@ def _apply(
         event.payload.step_id for _, event in new_events if isinstance(event.payload, _STEP_PAYLOADS)
     }
     known_steps = {step.id: step for step in session.scalars(select(Step).where(Step.id.in_(referenced)))}
+    control_events = [event for _, event in new_events if isinstance(event, schemas.ControlEvent)]
+    control: RunControl | None = None
+    if control_events or any(event.type in TERMINAL_EVENT_STATUS for _, event in new_events):
+        control = control_service.lock_control(session, execution.id)
+    known_interventions = (
+        control_service.referenced_interventions(session, execution.id, control_events)
+        if control_events
+        else {}
+    )
 
     for index, event in new_events:
         if execution.status != "running" and event.type != "log":
@@ -159,7 +178,11 @@ def _apply(
             _start_step(session, execution, known_steps, index, event, payload)
         elif isinstance(event, schemas.StepCompleted | schemas.StepFailed):
             _end_step(execution, known_steps, index, event, payload)
+        elif isinstance(event, schemas.ControlEvent):
+            control_service.apply_event(session, control, known_interventions, index, event, received_at)
         elif event.type in TERMINAL_EVENT_STATUS:
+            if control is not None:
+                control_service.end_run(session, control, event.timestamp)
             investigation_id = _finalize(session, execution, event, payload, stale)
 
     execution.last_event_at = received_at

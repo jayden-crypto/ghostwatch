@@ -52,6 +52,7 @@ TAGS = [
     {"name": "agents", "description": "Register agents; read their stats and health."},
     {"name": "executions", "description": "Start executions; list and read them."},
     {"name": "events", "description": "Ingestion: the only way an execution's state changes."},
+    {"name": "control", "description": "Pause, resume and instruct a running agent, with an audit trail."},
     {"name": "traces", "description": "What happened in an execution: derived steps and the raw event log."},
     {"name": "stats", "description": "Aggregates for the overview."},
     {"name": "anomalies", "description": "What the deterministic rules flagged, with evidence."},

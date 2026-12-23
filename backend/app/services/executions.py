@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app import ids
 from app.errors import ApiError, not_found
-from app.models import Agent, Anomaly, Execution, Investigation, Replay
+from app.models import Agent, Anomaly, Execution, Investigation, Replay, RunControl
 from app.schemas.common import Page
 from app.schemas.enums import EXECUTION_STATUSES
 from app.schemas.executions import ExecutionConfig, ExecutionCreate, ExecutionDetail, ExecutionSummary
@@ -67,9 +67,11 @@ def create_execution(session: Session, body: ExecutionCreate) -> Execution:
         created_at=now,
     )
     session.add(execution)
+    session.flush()
     if replay is not None:
-        session.flush()
         replay.replay_execution_id = execution.id
+    if body.controllable:
+        session.add(RunControl(execution_id=execution.id))
     session.commit()
     return execution
 

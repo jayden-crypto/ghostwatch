@@ -140,7 +140,7 @@ def test_a_slow_run_is_flagged_when_it_finishes(
     (anomaly,) = trace["anomalies"]
     assert set(anomaly) == ANOMALY_KEYS and all(set(item) == EVIDENCE_KEYS for item in anomaly["evidence"])
     assert (anomaly["type"], anomaly["severity"], anomaly["status"], anomaly["rule_id"]) == (
-        "duration_spike", "medium", "open", "duration_spike.v1",
+        "duration_spike", "medium", "open", "duration_spike.v2",
     )  # fmt: skip
     assert (anomaly["agent_id"], anomaly["agent_name"], anomaly["execution_id"]) == (
         agent.id,
