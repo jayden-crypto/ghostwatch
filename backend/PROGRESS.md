@@ -18,7 +18,13 @@ Not implemented: nothing.
 v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract v1.3 is a draft that neither developer has approved in the repo yet, so this work stays on branches without a PR. Each branch is cut from the one before it:
 - `feature/jayden-mp-sdk`: `gw.execution(controllable=True)`. The SDK polls for commands and pauses at checkpoints. When a pause expires or Ghostwatch is unreachable, tools with side effects raise `SideEffectBlocked` until someone resumes the run; everything else goes on.
 - `feature/jayden-mp-control`: migration 0002 (`run_controls`, `share_links`, `participants`, `interventions`), `controllable` on `POST /executions`, `GET /executions/{id}/control`, `/interventions` and `/commands` 🔑, `control.*` events in ingestion, and the §8 changes (`duration_spike.v2`, `stale_execution.v2`, baselines without runs that have an intervention).
-- Tested on this branch: 686 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). CI has not run on these branches.
+- `feature/jayden-mp-share`:
+  - **Share links** on the main API: `POST`/`GET /executions/{id}/share-links` and `DELETE …/{link_id}`. A run has at most one active controller link, and the first person to open it takes its only seat.
+  - **Share gateway** (`app.share_gateway:app`, port 8002): a separate process that serves only `/api/v1/share/*`. Joining takes the link token; everything else takes the participant's cookie. No route takes an execution id. `backend/tests/test_share.py` sweeps every route, the docs paths and every v1 path.
+  - **Live stream** (`GET /share/stream`, SSE driven by Postgres NOTIFY) with `GET /share/hint` as the polling fallback.
+  - **Demo**: the scripted Refund Desk agent, `demo/share_demo.py` and `backend/scripts/share_stack.py`, on a `ghostwatch_demo` database of its own. The agent does not understand text: after any instruction it leaves every further refund of the run for approval and quotes what it was told.
+- Tested on the last of these branches (2026-12-23, macOS): 735 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo also ran once with real timing: two people joined through links, and pause, instruct and resume were all confirmed. CI has not run on these branches.
+- Not built or not tested: the `/live` page behind the links and the forwarder to the gateway (frontend), any tunnel, the Ollama mode. Nothing has gone through a browser yet; the people in the tests are HTTP clients.
 - Changed for v1 runs too: the sweeper waits one interval (30 s) before its first pass after a start, and the two rule ids above end in `.v2`. Their results are the same for runs without control.
 - `docs/API.md` does not cover the new endpoints yet. `DRAFT_V1_3` in `backend/tests/test_openapi.py` lists them; empty it when the contract change merges.
 
@@ -47,6 +53,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
 - Replay: `cd demo && uv run python replay.py worker --fixed` in one terminal (without `--fixed` the agents run as shipped), then `uv run python replay.py request <execution_id>` in another, or the dashboard's Replay button
 - Tests: `cd backend && uv run ruff check . && uv run pytest -q`; `cd sdk/python && uv run pytest -q`
 - Smoke test over real HTTP against a running server: `cd backend && uv run python -m scripts.smoke`
+- Shared-run demo (branch `feature/jayden-mp-share`): `cd backend && uv run python -m scripts.share_stack` in one terminal, then `cd demo && uv run python share_demo.py` in another
 - Regenerate docs/API.md from a seeded server with a replay worker running against it (`cd demo && uv run python replay.py worker --fixed`): `cd backend && uv run python -m scripts.api_docs`
 - On Jayden's machine `docker` is at `~/.docker/bin` and is not on PATH in non-login shells.
 - The local dev database holds smoke-test and demo runs left over from verification. Reset it with `docker compose down -v` (Jayden's call) before seeding for the demo.
@@ -68,6 +75,12 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
 - **`/health`**: `llm_configured` is true when the configured provider can run; `llm_model` is null for `rule_based`.
 - **Cost**: `cost_usd` is set when an execution ends, from each step's own `model` and tokens at Anthropic's published list prices (`backend/app/services/pricing.py`). It is null when no step reported tokens, and also when any step that reported tokens has an unpriced or missing model or reported only input or only output; a partial sum is never shown. It covers reported input and output tokens only: no prompt-cache, batch or fast-mode pricing. Executions that ended before B14 keep null.
 - **Demo data**: the fake LLM is `demo-llm-1`, which has no price, so `cost_usd` is null on every demo run. Label it as unknown, not as $0.
+- **Sharing (contract v1.3 draft, not approved; for the `/live` page and the forwarder)**:
+  - The forwarder sends `/api/v1/share/*` to `http://127.0.0.1:8002`, passes `Cookie`, `Authorization` and `Set-Cookie` through, does not buffer the stream, and closes its request to the gateway when the browser leaves.
+  - It must set `X-Forwarded-Proto` itself (`https` behind a tunnel). The cookie is `Secure` only then.
+  - There is one cookie per browser. Joining a second link replaces the first seat, so trying controller and viewer on one laptop takes two browser profiles.
+  - `EventSource` cannot read a 401. If the stream does not open, ask `GET /share/session`.
+  - A client that rejoins with its cookie keeps the name it first joined with.
 
 ## Decisions (backend-internal)
 - No paid API calls: `LLM_PROVIDER=rule_based` everywhere (config default, `.env.example`, the demo, tests, docs examples). Fable is an optional provider that needs `ANTHROPIC_API_KEY`; nothing may claim the demo used it.
@@ -98,6 +111,11 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - §8 `duration_spike.v2`: when a run was paused, `observed` is `{duration_ms, paused_ms}` instead of a number.
   - §14 `paused_ms`: a hold that is still open when the run ends counts up to the terminal event. `paused_since` is null once a run has ended.
   - §14 `/commands`: a run that has ended still answers, so the SDK does not take it for an outage.
+  - §13 links: making a new controller link sets `revoked_at` of an expired one to its `expires_at`.
+  - §13 cookie: one per browser, so a second link replaces the first seat. `Secure` depends on `X-Forwarded-Proto` from the forwarder.
+  - §13 bodies: more than 64 KB is `400 bad_request`; credentials are checked before the body is read.
+  - To decide, §13 `StreamHint`: no cursor moves when a command becomes `delivered`, so a page shows `sent` until the agent's next event.
+  - To decide, §8: a tool call refused with `SideEffectBlocked` counts as a failed call, so three in one run raise `repeated_tool_failure` and `excessive_retries`.
 
 ## Known issues / tech debt
 - Multiplayer: a pause can hold the agent right at a tool it has already decided to call. If someone sends an instruction and then resumes, that call runs before the agent reads the instruction. An agent narrows this by opening a step and calling `run.instructions()` right before it decides; the gap between that check and the tool remains.

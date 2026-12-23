@@ -5,8 +5,9 @@
 - Scratch rehearsal: database `ghostwatch_demo`, uvicorn on 8001, GHOSTWATCH_API_URL and the frontend's NEXT_PUBLIC_API_BASE_URL pointed at it; drop it afterwards. Never write in frontend/ (Adit's): build/run it in a temp worktree of origin/main, env vars inline.
 - Handoff per side (#41, merged 8d71898). This file is committed and the repo is public: no secrets or personal details. Never write handoff-frontend.md.
 - Multiplayer (Jayden's plan, 2026-12-21/22): share links with viewer/controller rights and unverified names; SSE + Postgres LISTEN/NOTIFY with polling as fallback; one controller link per run until leases exist (M2); demo data only; zero spend. v1 must keep working, so everything is additive.
-- 2026-12-23: Jayden said to do our side as far as possible without Adit. Feature branches only, stacked (`feature/jayden-mp-sdk` → `feature/jayden-mp-control` → …), pushed as backup, no PRs, nothing into `jayden/backend` or `main` until Adit approves contract v1.3.
+- 2026-12-23: Jayden said to do our side as far as possible without Adit. Feature branches only, stacked (`feature/jayden-mp-sdk` → `-mp-control` → `-mp-share`), pushed as backup, no PRs, nothing into `jayden/backend` or `main` until Adit approves contract v1.3.
 - Whether a run is still paused is decided in the SDK from the commands it received, never from the server's `control_state`, which follows the SDK's own late events. Lock order in the backend: execution, run_controls, interventions; the poll skips the first.
+- The demo never touches the database (a test enforces it), so the script that creates one and starts the servers is `backend/scripts/share_stack.py`. The scripted agent holds every refund after an instruction, because it cannot tell what the text covers.
 ## Done / settled
 - v1 is finished and on `main`; #34 and every other issue are closed. History and evidence: backend/PROGRESS.md and DEMO_SCRIPT.md's log. v1 is preserved as tag `ghostwatch-v1` and `archive/*-v1`; never delete or rewrite them.
 - Dev DB on 8000 (demo runs older than 7 days drop out of the window; reseed on demo day). Port 8000 may be held by an unrelated Docker app: never stop it.
@@ -14,6 +15,6 @@
 - BOM tolerance in `.env`: not done. PROJECT_PLAN §11 step 3 not edited; the script follows what happens.
 - Optional cleanup on Jayden's word only: the ghostwatch-run clone and its volume, the uv cache.
 ## Next step
-- Backend M1 without Adit: share links, join and the share gateway (own process, 127.0.0.1:8002) with a test that sweeps every route; then the SSE stream; then the scripted demo agent. The contract additions found so far are in PROGRESS "Contract change requests".
+- Backend M1 without Adit is built on `feature/jayden-mp-share`: links, gateway, stream, scripted demo. What the contract draft still needs is in PROGRESS "Contract change requests"; put it into the draft before Adit approves it. Then: docs/API.md for the new endpoints, and empty `DRAFT_V1_3` in test_openapi.py.
 - Needs Jayden's explicit yes first: the public tunnel test (Tailscale Funnel) and downloading an Ollama model.
 - Waits for Adit: everything in contract/, the `multiplayer` branch, ci.yml's `on:` block, CLAUDE.md/CONTRIBUTING.md edits, all of frontend/.
