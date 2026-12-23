@@ -113,7 +113,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - §14 after a run ends: `state` keeps its last value; clients decide by the execution's status.
   - §13 forwarder: `X-Forwarded-Proto` comes from the scheme of `SHARE_PUBLIC_ORIGIN`.
   - Settled without code: a shared trace may mention the agent's other runs in M1, as a known limit (Q2); a call refused with `SideEffectBlocked` counts as a failed call (Q3).
-  - Fixtures: the draft now has all of them as files, produced by this backend: 32 new and 11 changed, with a second controllable run (`exe_…6b`) that goes through every control state.
+  - Fixtures: the draft now has all of them as files, 32 new and 11 changed, with a second controllable run (`exe_…6b`) that goes through every control state. A script made them by playing two stories against this backend. The stream frames are put together from its hints, and the list, agent and stats files are calculated from today's fixtures.
   - To decide by both: the contract PR also carries Adit's types and our `test_openapi.py` and `docs/API.md`, because CI cannot be green otherwise. CONTRIBUTING.md allows only `contract/` there, so it needs a one-off OK.
 - Rules that building the first version added on 2026-12-23, all in the draft:
   - §5 rule 7: an event must also refer to the right kind of intervention (`control.paused` to a pause, and so on), otherwise 422.
