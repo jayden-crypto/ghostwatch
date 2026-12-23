@@ -80,6 +80,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - It must set `X-Forwarded-Proto` itself (`https` behind a tunnel). The cookie is `Secure` only then.
   - There is one cookie per browser. Joining a second link replaces the first seat, so trying controller and viewer on one laptop takes two browser profiles.
   - `EventSource` cannot read a 401. If the stream does not open, ask `GET /share/session`.
+  - Call `close()` on `end` and on `revoked`. Otherwise `EventSource` reconnects every 3 s: after `end` it gets `hello` and `end` again, after `revoked` a 401.
   - A client that rejoins with its cookie keeps the name it first joined with.
 
 ## Decisions (backend-internal)
@@ -115,10 +116,14 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - §13 cookie: one per browser, so a second link replaces the first seat. `Secure` depends on `X-Forwarded-Proto` from the forwarder.
   - §13 bodies: more than 64 KB is `400 bad_request`; credentials are checked before the body is read.
   - To decide, §13 `StreamHint`: no cursor moves when a command becomes `delivered`, so a page shows `sent` until the agent's next event.
+  - To decide, §13 `/share/trace`: the evidence of agent-level anomalies holds the ids and statuses of the same agent's earlier runs, and baseline rules quote its tool names and medians. No inputs, outputs or errors of other runs, and no share route takes an id. Hide it, or accept it?
   - To decide, §8: a tool call refused with `SideEffectBlocked` counts as a failed call, so three in one run raise `repeated_tool_failure` and `excessive_retries`.
 
 ## Known issues / tech debt
 - Multiplayer: a pause can hold the agent right at a tool it has already decided to call. If someone sends an instruction and then resumes, that call runs before the agent reads the instruction. An agent narrows this by opening a step and calling `run.instructions()` right before it decides; the gap between that check and the tool remains.
 - Multiplayer: a controllable run gives up on recording at 10,000 waiting events; events still waiting are lost if the agent's process exits during an outage; a server without v1.3 refuses to record a controllable run (422); a pause holds the calling thread (the SDK has no async support).
+- Multiplayer: a controller who opens a second link in the same browser loses the controller's seat; the owner has to revoke the link and make a new one.
+- Multiplayer: Ctrl-C on the gateway while a stream is open takes about 3 s and logs a `CancelledError` traceback from uvicorn. The stream does end.
+- Multiplayer: `scripts.share_stack` seeds only an empty `ghostwatch_demo`, so its history drops out of the 7-day window after a week. Drop that database to get fresh history (Jayden's call); it also holds test runs from 2026-12-23.
 - The contract has no way for a worker to report that it could not start a replay. The worker instead opens the replay's execution and fails it with `ReplayNotPossible`, so the reason is visible. A replay that no worker ever claims stays `pending`.
 - `GHOSTWATCH_API_KEY` in `.env` is still the placeholder from `.env.example`.
