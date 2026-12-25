@@ -7,6 +7,7 @@ Ghostwatch is an observability and reliability platform for AI agents, built by 
 2. `PROJECT_PLAN.md`: architecture, ownership, issues, schedule, definition of done.
 3. Your side's `PROGRESS.md` (`backend/PROGRESS.md` or `frontend/PROGRESS.md`): where the last session left off.
 4. `docs/PRODUCT_SPEC.md`: the original brief, for intent.
+5. `docs/MULTIPLAYER_PLAN.md`, for multiplayer work: tasks, order and decisions.
 
 ## Ownership (enforced by CODEOWNERS; do not cross it)
 - Jayden's Claude writes only: `backend/`, `sdk/`, `demo/`, `docker-compose.yml`, `docs/API.md`, the BACKEND section of `.env.example`, the backend job in `.github/workflows/ci.yml`.
@@ -20,10 +21,11 @@ Ghostwatch is an observability and reliability platform for AI agents, built by 
 - **Facts vs hypotheses.** Deterministic code produces facts and evidence. The LLM only proposes hypotheses that cite those facts. Only the deterministic signature matcher can mark a root cause `confirmed`.
 - **Replay is sandboxed by default.** No side-effecting tool ever runs during a sandbox replay. Live replay requires explicit `authorize_side_effects: true`.
 - **Secrets:** never commit `.env`, keys or credentials. Use `.env.example` with placeholder values.
-- **Scope:** finish P0 before P1 and P1 before P2 (see `PROJECT_PLAN.md` §7). No Kubernetes, microservices, Redis/Celery or extra infrastructure.
+- **Scope:** finish P0 before P1 and P1 before P2 (see `PROJECT_PLAN.md` §7). No Kubernetes, microservices, Redis/Celery or extra infrastructure. Agreed exception for multiplayer: the share gateway (a second process of the same backend) and one free tunnel for the remote demo.
 
 ## Git
 - Work on your branch (`jayden/backend` or `adit/frontend`, or `feature/<owner>-<topic>` cut from it). Never commit directly to `main`.
+- Multiplayer work is cut from `multiplayer` as `feature/jayden-mp-<topic>` or `feature/adit-mp-<topic>`, and goes back into it through a PR. Never commit directly to `multiplayer`. It goes to `main` only when both developers decide.
 - Small, frequent commits in Conventional Commit style: `feat(ingest): derive steps from step.* events`. Reference the issue: `Refs #12`.
 - Run the relevant tests before every commit. Never say tests pass unless you ran them in this session and saw them pass.
 - Pull/rebase from `main` before starting a new task.

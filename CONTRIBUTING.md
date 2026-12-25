@@ -5,9 +5,11 @@
 | Branch | Purpose | Who pushes |
 |---|---|---|
 | `main` | Stable, integrated, demo-ready. Protected: PR + 1 approval required. | Nobody directly |
+| `multiplayer` | Integration branch for multiplayer. PR + 1 approval, like `main`. | Nobody directly |
 | `jayden/backend` | Jayden's integration branch | Jayden |
 | `adit/frontend` | Adit's integration branch | Adit |
 | `feature/<owner>-<topic>` | Optional short-lived branches cut from your integration branch | Owner |
+| `feature/<owner>-mp-<topic>` | Multiplayer work, cut from `multiplayer` | Owner |
 | `contract/<topic>` | Contract changes only | Either, approved by both |
 
 Flow: `feature/*` → your integration branch → PR to `main` at sync points (T+12, T+29) and whenever a feature is complete and tested.

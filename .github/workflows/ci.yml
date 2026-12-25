@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, jayden/backend, adit/frontend]
+    branches: [main, multiplayer, jayden/backend, adit/frontend]
   pull_request:
 
 jobs:
