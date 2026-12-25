@@ -1,4 +1,4 @@
-# Ghostwatch API Contract — v1.3
+# Ghostwatch API Contract — v1.4
 
 **Status:** FROZEN for implementation. Changes only via the contract-change process in `CONTRIBUTING.md` (a PR touching only `contract/`, approved by both Jayden and Adit).
 
@@ -346,7 +346,7 @@ interface Anomaly {
 
 | `type` | Fires when | Severity |
 |---|---|---|
-| `duration_spike` | `duration_ms − paused_ms > max(3 × baseline_median, 1.5 × baseline_p95)` | medium; high if > 5× median |
+| `duration_spike` | `duration_ms − paused_ms − wait_ms > max(3 × baseline_median, 1.5 × baseline_p95)`, see below | medium; high if > 5× median |
 | `token_spike` | `tokens_total > max(2 × baseline_median, baseline_p95)` | medium; high if > 4× median |
 | `repeated_tool_failure` | same `tool_name` has ≥ 3 failed steps in one execution, **or** the agent's last 3 executions all failed on a step with the same `tool_name` | high |
 | `excessive_retries` | any step has `attempt ≥ 3`, or the sum of `(attempt - 1)` over the execution is ≥ 5 | medium |
@@ -358,7 +358,13 @@ interface Anomaly {
 `explanation` example (template-generated, never LLM): `"Execution took 41,250 ms. Baseline median for research-assistant is 9,800 ms over 20 runs (p95 12,400 ms). Rule fires above max(3× median, 1.5× p95) = 29,400 ms."`
 
 **Runs that people can control (§14):**
-- **`duration_spike` (rule id `duration_spike.v2`):** compares `duration_ms − RunControl.paused_ms`, which is `duration_ms` for runs that never paused. When `paused_ms > 0`, the explanation names it: "… of which 41,000 ms were paused and are not counted." The evidence's `observed` is then `{duration_ms, paused_ms}` instead of a number.
+- **`duration_spike` (rule id `duration_spike.v3`):** compares the time in which the agent could work, `duration_ms − paused_ms − wait_ms`, never less than 0.
+  - `paused_ms` is `RunControl.paused_ms`.
+  - `wait_ms` is the time from the run's start to the start of its first step, while people are still joining. A hold that ended in that time is already in `paused_ms`, so it is not part of `wait_ms`. A run without any step has `wait_ms` 0.
+  - The baseline leaves out the `wait_ms` of its runs in the same way. They have no `paused_ms`, because runs with an intervention are not in it.
+  - For runs that are not controllable, `paused_ms` and `wait_ms` are 0. Their results are the same as with v1 and v2 of the rule.
+  - The explanation names every part that is more than 0: "… of which 41,000 ms were paused and 95,000 ms were before its first step. Neither is counted." With one part: "… of which 95,000 ms were before its first step and are not counted." The evidence's `observed` is then `{duration_ms, paused_ms, wait_ms}` instead of a number.
+  - Known limit: this rule no longer notices a controllable agent that is slow before its first step.
 - **`stale_execution` (rule id `stale_execution.v2`):** while a run is really being held, a `GET /executions/{id}/commands` call from its SDK counts as a sign of life. That is from `control.paused` until `control.resumed` or `control.pause_expired`, whatever has been requested in between. The sweeper times the run out `timeout_ms` after the later of its last event and its last poll, and the evidence also has `last_poll_at`. For every other run, the rule is unchanged.
 - **Blocked tools:** a tool call refused with `SideEffectBlocked` is a failed step, so it counts in `repeated_tool_failure` and `excessive_retries` like any other failure.
 
@@ -535,6 +541,7 @@ Lifecycle: `pending` → (worker claims) `claimed` → worker creates an executi
 | 1.1 | 2026-11-14 | §8: corrected the comment on `Anomaly.execution_id`. It said the field is null for agent-level anomalies, which contradicted the rule table in the same section (`repeated_timeouts`: `execution_id` = most recent one). It now says the field holds the most recent related execution for agent-level anomalies and is null only if none exists. Clarification only: the type is still `ID \| null`, and no field, endpoint or enum changed. | Jayden (made before Adit's kickoff; Adit to confirm) |
 | 1.2 | 2026-11-15 | §10 sandbox rule clarified, because the v1.1 wording ("no tool executes for real") made outcome `fixed` impossible: a fixed agent runs past the point where the original failed and reaches calls that were never recorded. Now: recorded calls return their recording; an unrecorded call runs only if it is an LLM call or a tool declared `side_effects: false`; any other tool (including one that does not declare `side_effects`) is blocked with `SandboxRecordingMissing`. Additive: enum `ReplaySource`; every step of a replay execution carries `metadata.replay_source`; `StepDiff` gains `replay_source`. No field was removed or renamed. | Jayden (Adit to confirm) |
 | 1.3 | 2026-12-25 | Multiplayer M1. §13 Share API on a separate gateway process; §14 run control (share links, interventions, SDK command poll); 5 `control.*` event types; `POST /executions` gains `controllable`; new error codes and ID prefixes. §8: baselines exclude intervened runs, `duration_spike.v2` uses active time, `stale_execution.v2` treats a paused run's command polls as signs of life (identical for non-controllable runs). No v1.2 field, endpoint or response changed. | Jayden, Adit |
+| 1.4 | proposed 2026-12-25 | §8: `duration_spike.v3` leaves out the time before a controllable run's first step, in the run and in its baseline. People join in that time, and a slow start could raise a false alarm. Same results for runs that are not controllable. No field, enum or endpoint changed. | nobody yet |
 
 ---
 
