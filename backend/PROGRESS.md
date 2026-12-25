@@ -15,7 +15,7 @@
 Not implemented: nothing.
 
 ## In progress: multiplayer M1 (on the `multiplayer` branch, nothing on `main`)
-v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multiplayer work goes through PRs into `multiplayer`, which was cut from `main` at ce46eeb. The backend part is one PR from `feature/jayden-mp-share`. The contract PR (v1.3) comes after it, so until then the code is ahead of the contract, and `DRAFT_V1_3` in `backend/tests/test_openapi.py` says where. The backend part was built on three branches, each cut from the one before:
+v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multiplayer work goes through PRs into `multiplayer`, which was cut from `main` at ce46eeb. The backend part is one PR from `feature/jayden-mp-share` (#61). The branch rules and the build plan (`docs/MULTIPLAYER_PLAN.md`) are a separate one (#62). The contract PR (v1.3) comes after it, so until then the code is ahead of the contract, and `DRAFT_V1_3` in `backend/tests/test_openapi.py` says where. The backend part was built on three branches, each cut from the one before:
 - `feature/jayden-mp-sdk`: `gw.execution(controllable=True)`. The SDK polls for commands and pauses at checkpoints. When a pause expires or Ghostwatch is unreachable, tools with side effects raise `SideEffectBlocked` until someone resumes the run; everything else goes on.
 - `feature/jayden-mp-control`: migration 0002 (`run_controls`, `share_links`, `participants`, `interventions`), `controllable` on `POST /executions`, `GET /executions/{id}/control`, `/interventions` and `/commands` 🔑, `control.*` events in ingestion, and the §8 changes (`duration_spike.v2`, `stale_execution.v2`, baselines without runs that have an intervention).
 - `feature/jayden-mp-share`:
