@@ -1,6 +1,8 @@
 """The live stream (draft contract v1.3 §13) over real HTTP, with real Postgres notifications."""
 
+import contextlib
 import json
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -56,6 +58,7 @@ class Stream:
         try:
             headers = {"Cookie": f"{COOKIE}={self._cookie}"}
             with self._client.stream("GET", f"{self._url}/share/stream", headers=headers) as response:
+                self._socket = response.extensions["network_stream"].get_extra_info("socket")
                 self.headers = dict(response.headers)
                 event = ""
                 for line in response.iter_lines():
@@ -79,6 +82,9 @@ class Stream:
 
     def close(self) -> None:
         self._closing = True
+        # Closing alone is not enough: Linux keeps a socket open while another thread is reading from it.
+        with contextlib.suppress(OSError):  # the stream may have ended already
+            self._socket.shutdown(socket.SHUT_RDWR)
         self._client.close()
 
 
