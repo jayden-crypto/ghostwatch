@@ -595,10 +595,13 @@ export interface CommandBatch {
   commands: Command[];
 }
 
-/** One frame of a recorded stream in the share.stream.* fixtures: `after_ms` since the stream opened, the SSE event name and its data. */
-export type StreamFrame =
-  | { after_ms: number; event: Exclude<StreamEventName, "revoked">; data: StreamHint }
-  | { after_ms: number; event: "revoked"; data: Record<string, never> };
+/** One message of /share/stream: the SSE event name and its data. Every one but `revoked` carries the whole hint. */
+export type StreamMessage =
+  | { event: Exclude<StreamEventName, "revoked">; data: StreamHint }
+  | { event: "revoked"; data: Record<string, never> };
+
+/** One frame of a recorded stream in the share.stream.* fixtures: `after_ms` since the stream opened. */
+export type StreamFrame = StreamMessage & { after_ms: number };
 
 // ── Request bodies and query params the dashboard sends ─────────────────────
 
@@ -687,4 +690,34 @@ export interface ReplayCreateBody {
 /** PATCH /anomalies/{anomaly_id} (§8, P1). */
 export interface AnomalyUpdateBody {
   status: AnomalyStatus;
+}
+
+export interface PageParams {
+  limit?: number;
+  offset?: number;
+}
+
+/** POST /executions/{execution_id}/share-links. `expires_in_ms` defaults to 24 h, at most 7 days. */
+export interface ShareLinkCreateBody {
+  role: ShareRole;
+  label?: string;
+  expires_in_ms?: number;
+}
+
+/** POST /share/join. 1–40 characters once trimmed. */
+export interface ShareJoinBody {
+  display_name: string;
+}
+
+export interface ShareEventListParams extends PageParams {
+  /** Only events after this seq, counted in `total` too. */
+  after_seq?: number;
+}
+
+/** POST /share/interventions. `text` is required for "instruct" (1–2000 characters) and null otherwise. */
+export interface InterventionCreateBody {
+  action: InterventionAction;
+  text?: string | null;
+  /** Repeating one returns the original row, so a lost response can be retried safely. */
+  client_request_id: string;
 }

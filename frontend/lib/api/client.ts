@@ -17,13 +17,19 @@ import type {
   ExecutionSummary,
   Health,
   ID,
+  Intervention,
   Investigation,
   InvestigationCreateBody,
   InvestigationListParams,
   Page,
+  PageParams,
   Replay,
   ReplayCreateBody,
   ReplayListParams,
+  RunControl,
+  ShareLink,
+  ShareLinkCreateBody,
+  ShareLinkCreated,
   StatsOverview,
   StatsTimeseries,
   StatsWindow,
@@ -70,6 +76,16 @@ export interface GhostwatchApi {
   getReplay(replayId: ID): Promise<Replay>;
   /** POST /executions/{execution_id}/replay */
   createReplay(executionId: ID, body: ReplayCreateBody): Promise<Replay>;
+  /** POST /executions/{execution_id}/share-links. The token is in the response only. */
+  createShareLink(executionId: ID, body: ShareLinkCreateBody): Promise<ShareLinkCreated>;
+  /** GET /executions/{execution_id}/share-links */
+  listShareLinks(executionId: ID, params?: PageParams): Promise<Page<ShareLink>>;
+  /** DELETE /executions/{execution_id}/share-links/{link_id}. Idempotent. */
+  revokeShareLink(executionId: ID, linkId: ID): Promise<ShareLink>;
+  /** GET /executions/{execution_id}/control */
+  getControl(executionId: ID): Promise<RunControl>;
+  /** GET /executions/{execution_id}/interventions */
+  listInterventions(executionId: ID, params?: PageParams): Promise<Page<Intervention>>;
 }
 
 let adapter: Promise<GhostwatchApi> | undefined;
