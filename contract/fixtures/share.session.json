@@ -1,0 +1,11 @@
+{
+  "participant": {
+    "id": "ptc_00000000000000000000000000000001",
+    "display_name": "Dana",
+    "name_verified": false,
+    "role": "controller"
+  },
+  "execution_id": "exe_0000000000000000000000000000004a",
+  "agent_name": "Support Triage",
+  "link_expires_at": "2026-11-15T17:59:57.900Z"
+}

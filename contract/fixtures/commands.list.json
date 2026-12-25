@@ -1,0 +1,13 @@
+{
+  "execution_id": "exe_0000000000000000000000000000004a",
+  "control_state": "pause_requested",
+  "commands": [
+    {
+      "intervention_id": "ivn_00000000000000000000000000000002",
+      "ordinal": 2,
+      "action": "pause",
+      "text": null,
+      "created_at": "2026-11-14T17:59:59.500Z"
+    }
+  ]
+}

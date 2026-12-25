@@ -123,10 +123,10 @@
     },
     {
       "bucket_start": "2026-11-14T12:00:00.000Z",
-      "completed": 0,
+      "completed": 1,
       "failed": 0,
       "timed_out": 1,
-      "avg_duration_ms": 141649
+      "avg_duration_ms": 86709
     },
     {
       "bucket_start": "2026-11-14T13:00:00.000Z",

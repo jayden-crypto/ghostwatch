@@ -1,0 +1,509 @@
+{
+  "items": [
+    {
+      "id": "evt_0000000000000000000000000006b001",
+      "seq": 1,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:07.219Z",
+      "received_at": "2026-11-14T12:31:07.727Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b01",
+        "parent_step_id": null,
+        "name": "load_schedule",
+        "step_type": "input",
+        "input": {
+          "trigger": "manual",
+          "schedule": "0 */6 * * *"
+        },
+        "tool_name": null,
+        "model": null,
+        "attempt": 1,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b002",
+      "seq": 2,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:07.221Z",
+      "received_at": "2026-11-14T12:31:07.727Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b01",
+        "output": {
+          "since": "2026-11-14T06:00:00.433Z",
+          "until": "2026-11-14T12:31:07.218Z"
+        },
+        "tokens_input": null,
+        "tokens_output": null,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b003",
+      "seq": 3,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:07.222Z",
+      "received_at": "2026-11-14T12:31:07.727Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b02",
+        "parent_step_id": null,
+        "name": "fetch_tickets",
+        "step_type": "retrieval",
+        "input": {
+          "since": "2026-11-14T06:00:00.433Z",
+          "until": "2026-11-14T12:31:07.218Z"
+        },
+        "tool_name": "fetch_tickets",
+        "model": null,
+        "attempt": 1,
+        "metadata": {
+          "side_effects": false
+        }
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b004",
+      "seq": 4,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:07.920Z",
+      "received_at": "2026-11-14T12:31:08.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b02",
+        "output": {
+          "count": 31,
+          "pages": 2,
+          "first_ticket_ids": [
+            "TCK-88441",
+            "TCK-88442",
+            "TCK-88444"
+          ]
+        },
+        "tokens_input": null,
+        "tokens_output": null,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b005",
+      "seq": 5,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:07.921Z",
+      "received_at": "2026-11-14T12:31:08.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b03",
+        "parent_step_id": null,
+        "name": "summarize",
+        "step_type": "reasoning",
+        "input": {
+          "tickets": 31,
+          "batch_size": 20
+        },
+        "tool_name": null,
+        "model": null,
+        "attempt": 1,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b006",
+      "seq": 6,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:07.922Z",
+      "received_at": "2026-11-14T12:31:08.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b04",
+        "parent_step_id": "stp_00000000000000000000000000006b03",
+        "name": "summarize_batch",
+        "step_type": "llm_call",
+        "input": {
+          "batch": 1,
+          "tickets": 20
+        },
+        "tool_name": null,
+        "model": "claude-haiku-5-5",
+        "attempt": 1,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b007",
+      "seq": 7,
+      "type": "control.resumed",
+      "timestamp": "2026-11-14T12:31:09.250Z",
+      "received_at": "2026-11-14T12:31:09.727Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000004",
+        "paused_ms": 0
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b008",
+      "seq": 8,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:09.868Z",
+      "received_at": "2026-11-14T12:31:10.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b04",
+        "output": {
+          "text": "Batch 1: 20 tickets. Most are billing questions about duplicate charges; 3 report login problems after a password change.",
+          "usage": {
+            "input_tokens": 2131,
+            "output_tokens": 31
+          }
+        },
+        "tokens_input": 2131,
+        "tokens_output": 31,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b009",
+      "seq": 9,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:09.869Z",
+      "received_at": "2026-11-14T12:31:10.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b05",
+        "parent_step_id": "stp_00000000000000000000000000006b03",
+        "name": "summarize_batch",
+        "step_type": "llm_call",
+        "input": {
+          "batch": 2,
+          "tickets": 11
+        },
+        "tool_name": null,
+        "model": "claude-haiku-5-5",
+        "attempt": 1,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b00a",
+      "seq": 10,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:11.698Z",
+      "received_at": "2026-11-14T12:31:11.727Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b05",
+        "output": {
+          "text": "Batch 2: 11 tickets. Most are questions about exporting invoices; 2 report login problems after a password change.",
+          "usage": {
+            "input_tokens": 1162,
+            "output_tokens": 30
+          }
+        },
+        "tokens_input": 1162,
+        "tokens_output": 30,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b00b",
+      "seq": 11,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:11.699Z",
+      "received_at": "2026-11-14T12:31:11.727Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b03",
+        "output": {
+          "batches": 2,
+          "summary_chars": 238
+        },
+        "tokens_input": null,
+        "tokens_output": null,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b00c",
+      "seq": 12,
+      "type": "control.paused",
+      "timestamp": "2026-11-14T12:31:11.700Z",
+      "received_at": "2026-11-14T12:31:11.727Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000005",
+        "before": {
+          "step_type": "tool_call",
+          "name": "send_digest"
+        }
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b00d",
+      "seq": 13,
+      "type": "control.pause_expired",
+      "timestamp": "2026-11-14T12:31:18.251Z",
+      "received_at": "2026-11-14T12:31:20.227Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000005",
+        "reason": "ghostwatch_unreachable",
+        "paused_ms": 6551
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b00e",
+      "seq": 14,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:18.252Z",
+      "received_at": "2026-11-14T12:31:20.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b06",
+        "parent_step_id": null,
+        "name": "send_digest",
+        "step_type": "tool_call",
+        "input": {
+          "channel": "#support-leads",
+          "summary_chars": 238
+        },
+        "tool_name": "send_digest",
+        "model": null,
+        "attempt": 1,
+        "metadata": {
+          "side_effects": true
+        }
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b00f",
+      "seq": 15,
+      "type": "step.failed",
+      "timestamp": "2026-11-14T12:31:18.253Z",
+      "received_at": "2026-11-14T12:31:20.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b06",
+        "output": null,
+        "error": {
+          "type": "SideEffectBlocked",
+          "message": "send_digest was not run: this run was paused, Ghostwatch has been unreachable for 5 s, and nobody has resumed it. Tools with side effects stay blocked until someone does; tools declared side_effects=False still run.",
+          "stacktrace": "Traceback (most recent call last):\n  File \"/srv/venv/lib/python3.12/site-packages/ghostwatch/execution.py\", line 110, in __enter__\n    raise blocked\nghostwatch.control.SideEffectBlocked: send_digest was not run: this run was paused, Ghostwatch has been unreachable for 5 s, and nobody has resumed it. Tools with side effects stay blocked until someone does; tools declared side_effects=False still run.\n"
+        }
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b010",
+      "seq": 16,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:18.254Z",
+      "received_at": "2026-11-14T12:31:20.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b07",
+        "parent_step_id": null,
+        "name": "save_draft",
+        "step_type": "custom",
+        "input": {
+          "summary_chars": 238
+        },
+        "tool_name": null,
+        "model": null,
+        "attempt": 1,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b011",
+      "seq": 17,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:18.292Z",
+      "received_at": "2026-11-14T12:31:20.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b07",
+        "output": {
+          "draft_id": "DRF-1207"
+        },
+        "tokens_input": null,
+        "tokens_output": null,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b012",
+      "seq": 18,
+      "type": "control.paused",
+      "timestamp": "2026-11-14T12:31:20.293Z",
+      "received_at": "2026-11-14T12:31:20.727Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000005",
+        "before": {
+          "step_type": "custom",
+          "name": "check_instructions"
+        }
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b013",
+      "seq": 19,
+      "type": "control.instruction_received",
+      "timestamp": "2026-11-14T12:31:25.250Z",
+      "received_at": "2026-11-14T12:31:25.727Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000006"
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b014",
+      "seq": 20,
+      "type": "control.pause_expired",
+      "timestamp": "2026-11-14T12:31:33.742Z",
+      "received_at": "2026-11-14T12:31:34.227Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000005",
+        "reason": "max_pause",
+        "paused_ms": 13449
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b015",
+      "seq": 21,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:33.743Z",
+      "received_at": "2026-11-14T12:31:34.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b08",
+        "parent_step_id": null,
+        "name": "check_instructions",
+        "step_type": "custom",
+        "input": null,
+        "tool_name": null,
+        "model": null,
+        "attempt": 1,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b016",
+      "seq": 22,
+      "type": "control.instruction_read",
+      "timestamp": "2026-11-14T12:31:33.744Z",
+      "received_at": "2026-11-14T12:31:34.227Z",
+      "payload": {
+        "intervention_ids": [
+          "ivn_00000000000000000000000000000006"
+        ]
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b017",
+      "seq": 23,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:33.745Z",
+      "received_at": "2026-11-14T12:31:34.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b08",
+        "output": {
+          "instructions": 1,
+          "left_out": [
+            "TCK-88452"
+          ],
+          "summary_chars": 231
+        },
+        "tokens_input": null,
+        "tokens_output": null,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b018",
+      "seq": 24,
+      "type": "control.resumed",
+      "timestamp": "2026-11-14T12:31:37.250Z",
+      "received_at": "2026-11-14T12:31:37.727Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000007",
+        "paused_ms": 0
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b019",
+      "seq": 25,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:38.746Z",
+      "received_at": "2026-11-14T12:31:39.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b09",
+        "parent_step_id": null,
+        "name": "send_digest",
+        "step_type": "tool_call",
+        "input": {
+          "channel": "#support-leads",
+          "summary_chars": 231
+        },
+        "tool_name": "send_digest",
+        "model": null,
+        "attempt": 2,
+        "metadata": {
+          "side_effects": true
+        }
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b01a",
+      "seq": 26,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:38.984Z",
+      "received_at": "2026-11-14T12:31:39.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b09",
+        "output": {
+          "message_id": "MSG-45098.98500000004",
+          "status": "sent"
+        },
+        "tokens_input": null,
+        "tokens_output": null,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b01b",
+      "seq": 27,
+      "type": "step.started",
+      "timestamp": "2026-11-14T12:31:38.985Z",
+      "received_at": "2026-11-14T12:31:39.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b0a",
+        "parent_step_id": null,
+        "name": "report",
+        "step_type": "output",
+        "input": null,
+        "tool_name": null,
+        "model": null,
+        "attempt": 1,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b01c",
+      "seq": 28,
+      "type": "step.completed",
+      "timestamp": "2026-11-14T12:31:38.986Z",
+      "received_at": "2026-11-14T12:31:39.227Z",
+      "payload": {
+        "step_id": "stp_00000000000000000000000000006b0a",
+        "output": {
+          "tickets": 30,
+          "batches": 2,
+          "delivered": true
+        },
+        "tokens_input": null,
+        "tokens_output": null,
+        "metadata": {}
+      }
+    },
+    {
+      "id": "evt_0000000000000000000000000006b01d",
+      "seq": 29,
+      "type": "execution.completed",
+      "timestamp": "2026-11-14T12:31:38.987Z",
+      "received_at": "2026-11-14T12:31:39.227Z",
+      "payload": {
+        "output": {
+          "tickets": 30,
+          "batches": 2,
+          "delivered": true
+        }
+      }
+    }
+  ],
+  "total": 29,
+  "limit": 200,
+  "offset": 0
+}

@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "controller_link_exists",
+    "message": "Execution exe_0000000000000000000000000000004a already has a controller link. Revoke it to make a new one.",
+    "details": {
+      "link_id": "shr_00000000000000000000000000000001"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "execution_id": "exe_0000000000000000000000000000006b",
+  "controllable": true,
+  "state": "resume_requested",
+  "paused_ms": 20000,
+  "paused_since": null,
+  "held_before": null,
+  "sdk_last_poll_at": "2026-11-14T12:31:36.249Z",
+  "controller": {
+    "id": "ptc_00000000000000000000000000000003",
+    "display_name": "Priya",
+    "name_verified": false,
+    "role": "controller"
+  },
+  "last_intervention_ordinal": 5
+}
