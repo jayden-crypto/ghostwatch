@@ -13,6 +13,8 @@ import { STREAM_EVENT_NAMES, type StreamMessage } from "./types";
 
 export const SHARE_API_BASE = "/api/v1/share";
 export const REQUEST_TIMEOUT_MS = 15_000;
+/** Statuses a proxy (the forwarder, the tunnel) gives when nothing is answering behind it. */
+const GATEWAY_DOWN = new Set([502, 503, 504]);
 
 export function createLiveShareApi(
   baseUrl: string = SHARE_API_BASE,
@@ -46,6 +48,10 @@ export function createLiveShareApi(
       throw unreachable(error);
     }
 
+    // The forwarder answers 502 when the gateway behind it is down: that is an outage, not a bad answer.
+    if (GATEWAY_DOWN.has(response.status) && !(response.headers.get("content-type") ?? "").includes("json")) {
+      throw new ApiError("network_error", "The share server is not reachable right now. Try again in a moment.", response.status);
+    }
     let payload: unknown;
     try {
       payload = await response.json();
