@@ -89,8 +89,9 @@ def main() -> None:
             f"Cannot reach Ghostwatch at {settings.api_url()} ({exc}).\n"
             "Start the share stack first: cd backend && uv run python -m scripts.share_stack"
         ) from None
-    gw.init(agent=refund_desk.AGENT, api_url=settings.api_url(), api_key=settings.api_key())
     model = load_model(name) if name else None
+    agent = refund_desk.MODEL_AGENT if model else refund_desk.AGENT
+    gw.init(agent=agent, api_url=settings.api_url(), api_key=settings.api_key())
     output = refund_desk.run({"requests": REQUESTS}, model=model, on_start=share_and_wait)
     print(f"\nRefunded     : {', '.join(output['refunded']) or 'none'}")
     for order_id, why in output["needs_approval"].items():

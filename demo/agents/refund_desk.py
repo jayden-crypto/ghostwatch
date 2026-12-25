@@ -30,6 +30,14 @@ AGENT = gw.Agent(
     description="Checks refund requests and pays the ones within policy. People can steer it live.",
     framework="custom",
 )
+# An agent of its own: a real model takes longer and uses more tokens than the script, so next to the
+# script's history every one of its runs would look like a duration and a token spike.
+MODEL_AGENT = gw.Agent(
+    slug="refund-desk-local-model",
+    name="Refund Desk (local model)",
+    description="The Refund Desk with a model on this computer deciding, within the same policy.",
+    framework="custom",
+)
 POLICY = {"max_amount": 200, "max_days": 30}
 CONFIG = {
     "model": MODEL,

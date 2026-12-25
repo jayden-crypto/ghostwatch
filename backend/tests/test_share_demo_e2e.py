@@ -336,3 +336,30 @@ def test_after_the_model_fails_an_instruction_holds_every_refund(
     assert output["refunded"] == demo.desk.orders.refunded == ["ORD-3101", "ORD-3103"]
     for order_id in ("ORD-3106", "ORD-3107", "ORD-3108"):
         assert output["needs_approval"][order_id] == 'instructed: "Hold the monitor arm."'
+
+
+@pytest.mark.parametrize(
+    ("arguments", "agent", "decided_by"),
+    [([], "Refund Desk", "demo-llm-1"), (["--model", "small:4b"], "Refund Desk (local model)", "small:4b")],
+)
+def test_the_start_script_runs_each_mode_as_its_own_agent(
+    demo: SimpleNamespace,
+    ollama: FakeOllama,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    agent: str,
+    decided_by: str,
+) -> None:
+    """Their durations and token counts are too different to be compared with each other."""
+    monkeypatch.setattr("sys.argv", ["share_demo.py", *arguments])
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    monkeypatch.setattr(demo.script, "LocalModel", lambda name: demo.desk.LocalModel(name, url=ollama.url))
+    demo.script.main()
+
+    printed = capsys.readouterr().out
+    assert f"Refunded     : {', '.join(WITHIN_POLICY)}" in printed
+    assert printed.count("/live#t=") == 2  # one link for each role
+    trace = demo.trace()
+    assert trace.execution.agent_name == agent
+    assert {step.model for step in trace.steps if step.type == "llm_call"} == {decided_by}
