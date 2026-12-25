@@ -1,4 +1,4 @@
-# Backend progress — updated 2026-12-24
+# Backend progress — updated 2026-12-25
 
 ## Status (v1, on `main`): every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
 
@@ -14,8 +14,8 @@
 
 Not implemented: nothing.
 
-## In progress: multiplayer M1 (feature branches only, nothing on `main`)
-v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract v1.3 is a draft that still needs Adit's approval, so this work stays on branches without a PR. Each branch is cut from the one before it:
+## In progress: multiplayer M1 (on the `multiplayer` branch, nothing on `main`)
+v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multiplayer work goes through PRs into `multiplayer`, which was cut from `main` at ce46eeb. The backend part is one PR from `feature/jayden-mp-share`. The contract PR (v1.3) comes after it, so until then the code is ahead of the contract, and `DRAFT_V1_3` in `backend/tests/test_openapi.py` says where. The backend part was built on three branches, each cut from the one before:
 - `feature/jayden-mp-sdk`: `gw.execution(controllable=True)`. The SDK polls for commands and pauses at checkpoints. When a pause expires or Ghostwatch is unreachable, tools with side effects raise `SideEffectBlocked` until someone resumes the run; everything else goes on.
 - `feature/jayden-mp-control`: migration 0002 (`run_controls`, `share_links`, `participants`, `interventions`), `controllable` on `POST /executions`, `GET /executions/{id}/control`, `/interventions` and `/commands` 🔑, `control.*` events in ingestion, and the §8 changes (`duration_spike.v2`, `stale_execution.v2`, baselines without runs that have an intervention).
 - `feature/jayden-mp-share`:
@@ -24,7 +24,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - **Live stream** (`GET /share/stream`, SSE driven by Postgres NOTIFY) with `GET /share/hint` as the polling fallback. Every frame, the 15 s `ping` included, carries all cursors.
   - **Adit's review changes** (2026-12-24): migration 0003, `control_revision` and `held_before`; see "Contract change requests".
   - **Demo**: the scripted Refund Desk agent, `demo/share_demo.py` and `backend/scripts/share_stack.py`, on a `ghostwatch_demo` database of its own. The agent does not understand text: after any instruction it leaves every further refund of the run for approval and quotes what it was told.
-- Tested on the last of these branches (2026-12-24, macOS): 747 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo ran three times with real timing, the last time with the review changes: two people joined through links, and pause, instruct and resume were all confirmed. CI has not run on these branches.
+- Tested on the last of these branches (2026-12-25, macOS): 747 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo ran three times with real timing, the last time with the review changes: two people joined through links, and pause, instruct and resume were all confirmed. Their first CI run is the one on that PR.
 - Not built or not tested: the `/live` page behind the links and the forwarder to the gateway (frontend), any tunnel, the Ollama mode. Nothing has gone through a browser yet; the people in the tests are HTTP clients.
 - Changed for v1 runs too: the sweeper waits one interval (30 s) before its first pass after a start, and the two rule ids above end in `.v2`. Their results are the same for runs without control.
 - `docs/API.md` does not cover the new endpoints yet. `DRAFT_V1_3` in `backend/tests/test_openapi.py` lists them; empty it when the contract change merges.
@@ -106,7 +106,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
 - Tooling: tests use `httpx2`; pytest treats warnings as errors; long literal lines are allowed in tests.
 
 ## Contract change requests (open)
-- **v1.3, multiplayer M1**: Adit reviewed the draft on 2026-12-24, is in, and asked for changes before approving. They are in version 4 of the draft and built on `feature/jayden-mp-share`. Jayden approved version 4 on 2026-12-24, including the one-off exception below; Adit has not answered on it yet.
+- **v1.3, multiplayer M1**: Jayden approved version 4 of the draft on 2026-12-24. Adit approved it on 2026-12-25 subject to three fixes, which go into the contract PR: §14 on refreshing `sdk_last_poll_at`, the fixtures README on who authors the files, and squash-merging with both as co-authors. Adit confirms the final text by approving that PR. What version 4 added:
   - §13/§14 `StreamHint.control_revision` (Q1, instead of `last_delivered_ordinal`): goes up when anything in `RunControl` or an intervention changes, except `sdk_last_poll_at`. It never goes down. A controller link that expires shows with the stream's next frame, at most 15 s later.
   - §13 `ping` (Q4): a real event with a `StreamHint`.
   - §14 `RunControl.held_before`: set exactly while `paused_since` is.
@@ -114,7 +114,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Contract
   - §13 forwarder: `X-Forwarded-Proto` comes from the scheme of `SHARE_PUBLIC_ORIGIN`.
   - Settled without code: a shared trace may mention the agent's other runs in M1, as a known limit (Q2); a call refused with `SideEffectBlocked` counts as a failed call (Q3).
   - Fixtures: the draft now has all of them as files, 32 new and 11 changed, with a second controllable run (`exe_…6b`) that goes through every control state. A script made them by playing two stories against this backend. The stream frames are put together from its hints, and the list, agent and stats files are calculated from today's fixtures.
-  - One-off exception (Jayden: yes; Adit: open): the contract PR also carries Adit's types and our `test_openapi.py` and `docs/API.md`, because CI cannot be green otherwise. CONTRIBUTING.md allows only `contract/` there, so it needs a one-off OK.
+  - One-off exception, agreed by both: the contract PR also carries Adit's types and our `test_openapi.py` and `docs/API.md`, because CI cannot be green otherwise. CONTRIBUTING.md otherwise allows only `contract/` there.
 - Rules that building the first version added on 2026-12-23, all in the draft:
   - §5 rule 7: an event must also refer to the right kind of intervention (`control.paused` to a pause, and so on), otherwise 422.
   - §5 rule 8: a `control.paused` or `control.pause_expired` that arrives while a resume is waiting leaves the state at `resume_requested`.
