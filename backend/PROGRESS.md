@@ -51,6 +51,8 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
 - **Weak spot:** taking an instruction back. After "Hold all refunds." and then "Sorted, carry on as usual." it kept holding all six it could have paid. In a small check with three orders each, "Forget what I said before, refunds are fine again." worked for all three and "You can pay refunds again." for one.
 - **The one it would have paid:** "I want to look at anything over 80 myself first." did not stop a refund of 189, although its own reason said the amount needed a review. So the model can ignore an instruction. A pause and the policy check are enforced by code; an instruction is not.
 - **Shared run over the real API:** paused while the model was thinking about ORD-3103, instructed "Hold every refund above 100 for me.", resumed. It had decided to pay, read the instruction, asked again and held that one and ORD-3107, and paid the four others within policy. 68 s in all, no anomalies. The baseline rules need five earlier runs, so they did not apply yet.
+- **Open before a rehearsal, in both modes:** a run is already open while `share_demo.py` waits for Enter, so its duration includes the time people take to join. `duration_spike` leaves out pauses but not that wait, so after five earlier runs a slow start could raise it. Read in the code, not tried.
+- **Not measured:** whether the model gives the same answer every time (`--repeat`).
 - **Ollama stopped halfway through a second run:** the script took over at the next order and held the rest, since there was an instruction.
 - **Ollama:** `think: false` works, and `prompt_eval_count` counts the whole prompt even when part of it was cached.
 
