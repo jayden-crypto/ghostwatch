@@ -11,7 +11,7 @@
     "tokens_total": 3354,
     "cost_usd": 0.00036,
     "anomaly_count": 0,
-    "has_investigation": false,
+    "has_investigation": true,
     "replay_of": null,
     "error": null,
     "input": {

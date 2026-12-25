@@ -12,5 +12,6 @@
     "name_verified": false,
     "role": "controller"
   },
+  "control_requests": [],
   "last_intervention_ordinal": 5
 }

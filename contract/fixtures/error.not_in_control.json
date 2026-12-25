@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "not_in_control",
+    "message": "Dana has control of this run. Ask for control first.",
+    "details": {
+      "controller": {
+        "id": "ptc_00000000000000000000000000000001",
+        "display_name": "Dana",
+        "name_verified": false,
+        "role": "controller"
+      }
+    }
+  }
+}

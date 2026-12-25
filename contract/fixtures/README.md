@@ -1,6 +1,6 @@
 # Contract fixtures
 
-Canonical example responses for every endpoint in `../API_CONTRACT.md` (v1.3). The frontend's mock
+Canonical example responses for every endpoint in `../API_CONTRACT.md` (v1.4). The frontend's mock
 mode serves these files; the backend's conformance tests (B15) validate each one against its schema.
 
 They are one consistent snapshot of a small world, observed at **2026-11-14T18:00:00.000Z**: the same ids appear in
@@ -63,6 +63,7 @@ Routine healthy runs that form the baselines:
 | `investigations.get.timeout.json` | `timed_out` | Confirmed by signature `timeout_in_step`; has an evidence gap (too few baseline runs) |
 | `investigations.get.probable.json` | `token_spike` | Provider `fable`: two LLM hypotheses, one with a contradicting fact; root cause `probable` |
 | `investigations.get.insufficient_evidence.json` | `replay_different_failure` | No signature matched and no hypothesis: `insufficient_evidence` |
+| `investigations.get.intervened.json` | `steered` | Trigger `manual`: one fact per intervention, with evidence of kind `intervention`; no root cause |
 | `investigations.get.failed.json` | `fetch_failed` | The investigation itself failed |
 | `investigations.create.json`, `.get.queued`, `.get.running`, `.get.manual_result` | `rate_limit` | One manual investigation in the states a client polls through. Not in `investigations.list.json`: in this snapshot nobody has started it |
 
@@ -82,7 +83,7 @@ Every step of a replay execution carries `metadata.replay_source` (contract §10
   reached, so the sandbox does not run it: the step fails with `SandboxRecordingMissing` and so does
   the replay.
 
-## Multiplayer (v1.3)
+## Multiplayer (v1.3 and v1.4)
 
 Two runs are controllable. Human actions are squeezed together; only their order matters. The names are fictional.
 
@@ -92,13 +93,18 @@ Two runs are controllable. Human actions are squeezed together; only their order
 | Files | What they show |
 |---|---|
 | `share_links.*` | The two links of `exe_…4a`. `revoke` is the answer if the viewer link were revoked at 18:00:00.000; the list is from before that. `create.viewer` has a `join_url`, as with a public origin configured; `create.controller` has none |
-| `share.*` (without `share.stream.*`) | What Dana's page gets from the share API. `trace`, `events`, `control` and `interventions` are equal to the files of `exe_…4a` on the main API |
+| `share.*` (without `share.stream.*`) | What Dana's page gets from the share API. `trace`, `events`, `control`, `control_changes` and `interventions` are equal to the files of `exe_…4a` on the main API |
 | `share.stream.*` | The frames of three streams, with `after_ms` counted from the moment each opened: a live one, one opened after the end of `exe_…6b`, and Sam's when the viewer link is revoked |
-| `control.get.*` | `exe_…4a` now; `exe_…6b` while paused, after the pause expired, while a resume is on its way, and at the end; an ordinary run (`not_controllable`) |
+| `control.get.*` | `exe_…4a` now, and with a request for control (`requested`); `exe_…6b` while paused, after the pause expired, while a resume is on its way, and at the end; an ordinary run (`not_controllable`) |
+| `control.changes.*` | Who got control and how: `exe_…4a` now and later (`handed_over`), and `exe_…6b` (`finished`) |
+| `presence.get.*` | Who is here: `exe_…4a` now and later (`away`), and `exe_…6b` (`finished`) |
+| `share.heartbeat.json` | The answer to Dana's own heartbeat at 18:00:00.000, so the lease is full again. `presence.get.json` is from just before it |
 | `interventions.*` | The audit lists of both runs. `create.*` is how `POST` answers, always `sent` |
 | `commands.list.json` | The poll with which the SDK of `exe_…4a` fetched the pause |
 
 `control.get.paused`, `.pause_expired` and `.resume_requested`, and `interventions.create.*`, show a moment before the snapshot.
+
+Three files show `exe_…4a` a little after it. "Omar" joins with a second controller link and asks for control at 18:00:01.400 (`control.get.requested`). Dana hands it over at 18:00:02.300. Omar then goes away: at 18:00:40.000 Omar still has control, but isn't here, so anybody with a controller link may take it (`presence.get.away`). Dana does at 18:00:48.900 (`control.changes.handed_over`). Omar and the second link are not in the snapshot's other files.
 
 ## Things that are deliberately here
 
@@ -130,3 +136,8 @@ Where they came from:
   - **Calculated from the v1.2 files:** `executions.list`, `agents.*` and `stats.*`, for the one extra run.
   - **Kept from v1.2:** the trace and events of `exe_…4a`, plus one event. Its token totals (28) are kept too, although a
     live backend answers `null` until a run has ended (§5 rule 5).
+- **v1.4:** written by hand from the contract's text, because no backend answers these requests yet. That is every
+  `control.changes.*`, `presence.get.*`, `share.control_changes`, `share.heartbeat`, `control.get.requested`,
+  `error.not_in_control` and every `control_requests`. In `investigations.get.intervened`, F1 to F6 and the rest of the report are
+  what the backend answered for `exe_…6b`; F7 to F12, the id and the times are by hand. Compare them with the real answers once
+  the backend has v1.4.
