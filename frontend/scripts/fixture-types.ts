@@ -30,6 +30,21 @@ const TYPES: Record<string, string> = {
   "replays.create": "Replay",
   "replays.claim": "ReplayClaim",
   "health.get": "Health",
+  "share_links.create": "ShareLinkCreated",
+  "share_links.list": "Page<T.ShareLink>",
+  "share_links.revoke": "ShareLink",
+  "share.join": "ShareSession",
+  "share.session": "ShareSession",
+  "share.trace": "Trace",
+  "share.events": "Page<T.StoredEvent>",
+  "share.control": "RunControl",
+  "share.interventions": "Page<T.Intervention>",
+  "share.hint": "StreamHint",
+  "share.stream": "StreamFrame[]",
+  "control.get": "RunControl",
+  "interventions.list": "Page<T.Intervention>",
+  "interventions.create": "Intervention",
+  "commands.list": "CommandBatch",
 };
 
 /** The type name (to be prefixed with `T.`) for a fixture file, or null when nothing is mapped. */

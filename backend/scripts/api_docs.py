@@ -1,22 +1,24 @@
 """Regenerate docs/API.md, with every example captured from a running, seeded server.
 
 Usage (from backend/):
-    uv run python -m scripts.api_docs [base_url]
+    uv run python -m scripts.api_docs [base_url [share_base_url]]
 
 The server should hold demo data (`cd demo && uv run python seed.py --all`), because the examples
 show the schema-change failure and the ghost-completion run. A demo replay worker with the parser
 fix must be running against the same server (`cd demo && uv run python replay.py worker --fixed`):
-the replay example is a real replay of that failure, run by the demo agent's own code.
+the replay example is a real replay of that failure, run by the demo agent's own code. The share
+gateway must be running on the same database (`uv run uvicorn app.share_gateway:app --port 8002`).
 
-The script makes a few real writes: it re-registers the research-assistant agent, records one
-short execution, requests one sandbox replay, and acknowledges one anomaly and then puts its
-status back.
+The script makes a few real writes: it re-registers the research-assistant agent, records two
+short executions, shares one of them and steers it, requests one sandbox replay, and acknowledges
+one anomaly and then puts its status back.
 
 Nothing in the generated examples is written by hand. Responses are shortened mechanically (see
-`shorten`), and the document says so.
+`shorten`) and the tokens of share links are left out, and the document says so.
 """
 
 import json
+import re
 import sys
 import time
 import uuid
@@ -29,13 +31,16 @@ from app.config import REPO_ROOT, get_settings
 from app.timeutil import format_timestamp
 
 BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000/api/v1"
+SHARE_URL = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:8002/api/v1"
 DOCUMENTED_BASE_URL = "http://localhost:8000/api/v1"
+DOCUMENTED_SHARE_URL = "http://localhost:8002/api/v1"
 KEY = get_settings().ghostwatch_api_key
 OUTPUT = REPO_ROOT / "docs" / "API.md"
 MAX_STRING = 260
 MAX_SCALARS = 8  # lists of plain values (step names, loc paths) are shown nearly whole
 
 client = httpx2.Client(base_url=BASE_URL, timeout=30)
+gateway = httpx2.Client(base_url=SHARE_URL, timeout=30)  # keeps its cookie, like a browser
 
 
 def shorten(value: Any, keep: int) -> Any:
@@ -51,19 +56,33 @@ def shorten(value: Any, keep: int) -> Any:
     return value
 
 
-def example(method: str, path: str, *, body: Any = None, auth: bool = False, keep: int = 1) -> str:
-    """Run the request for real and render it as a curl command followed by the shortened response."""
-    headers = {"Authorization": f"Bearer {KEY}"} if auth else {}
-    response = client.request(method, path, json=body, headers=headers)
+def call(
+    method: str, path: str, *, body: Any = None, auth: bool = False, link_token: str = "", keep: int = 1
+) -> tuple[Any, str]:
+    """Run the request for real. Returns the response, and a curl command with the shortened response.
+
+    A path under /share goes to the share gateway: with `link_token` to join, otherwise with the cookie.
+    """
+    share = path.startswith("/share/")
+    token, shown_token = (KEY, "$GHOSTWATCH_API_KEY") if auth else (link_token, "$LINK_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    response = (gateway if share else client).request(method, path, json=body, headers=headers)
+    cookies = "" if not share else " -c cookies.txt" if link_token else " -b cookies.txt"
     verb = "" if method == "GET" else f" -X {method}"
-    command = [f'curl -s{verb} "{DOCUMENTED_BASE_URL}{path}"']
-    if auth:
-        command.append('-H "Authorization: Bearer $GHOSTWATCH_API_KEY"')
+    command = [f'curl -s{cookies}{verb} "{DOCUMENTED_SHARE_URL if share else DOCUMENTED_BASE_URL}{path}"']
+    if token:
+        command.append(f'-H "Authorization: Bearer {shown_token}"')
     if body is not None:
         command.append("-H 'Content-Type: application/json'")
         command.append(f"-d '{json.dumps(shorten(body, 4), ensure_ascii=False)}'")
-    shown = json.dumps(shorten(response.json(), keep), indent=1, ensure_ascii=False)
-    return f"```bash\n{' \\\n  '.join(command)}\n```\n\n`{response.status_code}`\n\n```json\n{shown}\n```"
+    answer = response.json()
+    shown = json.dumps(shorten(answer, keep), indent=1, ensure_ascii=False)
+    text = f"```bash\n{' \\\n  '.join(command)}\n```\n\n`{response.status_code}`\n\n```json\n{shown}\n```"
+    return answer, text
+
+
+def example(method: str, path: str, **options: Any) -> str:
+    return call(method, path, **options)[1]
 
 
 def first(path: str) -> dict[str, Any]:
@@ -85,6 +104,89 @@ def replay_run_by_a_worker(replay_id: str, timeout: float = 30.0) -> None:
                 "first: cd demo && uv run python replay.py worker --fixed"
             )
         time.sleep(0.25)
+
+
+def shared_run(agent_id: str) -> dict[str, str]:
+    """Play one shared run: this script is both the agent's SDK and the person who joins."""
+    key = {"Authorization": f"Bearer {KEY}"}
+    body = {"agent_id": agent_id, "input": {"question": "Which refunds are due?"}, "controllable": True}
+    run = f"/executions/{client.post('/executions', json=body, headers=key).json()['id']}"
+    seq = 0
+
+    def send(event_type: str, **payload: Any) -> None:
+        nonlocal seq
+        seq += 1
+        event = {
+            "seq": seq,
+            "type": event_type,
+            "timestamp": format_timestamp(datetime.now(UTC)),
+            "payload": payload,
+        }
+        client.post(f"{run}/events", json={"events": [event]}, headers=key).raise_for_status()
+
+    def poll(after_ordinal: int) -> str:
+        return example("GET", f"{run}/commands?after_ordinal={after_ordinal}", auth=True)
+
+    def person(action: str, text: str | None = None) -> tuple[Any, str]:
+        request = {"action": action, "text": text, "client_request_id": uuid.uuid4().hex}
+        return call("POST", "/share/interventions", body={k: v for k, v in request.items() if v is not None})
+
+    shown = {}
+    link, shown["share_link"] = call(
+        "POST", f"{run}/share-links", body={"role": "controller", "label": "On-call"}
+    )
+    viewer = client.post(f"{run}/share-links", json={"role": "viewer"}).json()
+    _, shown["share_join"] = call(
+        "POST", "/share/join", body={"display_name": "Dana"}, link_token=link["token"]
+    )
+    shown["share_links"] = example("GET", f"{run}/share-links", keep=2)
+
+    pause, shown["share_pause"] = person("pause")
+    shown["commands"] = poll(0)
+    send(
+        "control.paused",
+        intervention_id=pause["id"],
+        before={"step_type": "tool_call", "name": "issue_refund"},
+    )
+    paused_at = time.monotonic()
+    shown["control"] = example("GET", f"{run}/control")
+    instruct, _ = person("instruct", "Leave refunds over 200 for a human.")
+    poll(pause["ordinal"])
+    send("control.instruction_received", intervention_id=instruct["id"])
+    shown["share_hint"] = example("GET", "/share/hint")
+
+    # The stream stays open for as long as the run does, so read two frames of it: the greeting, and
+    # what a resume causes. The client's timeout ends this if either never comes.
+    lines: list[str] = []
+    resume: Any = None
+    with gateway.stream("GET", "/share/stream") as stream:
+        for line in stream.iter_lines():
+            lines.append(line)
+            if line.startswith("data: ") and resume is not None:
+                break
+            if line.startswith("data: "):
+                resume, _ = person("resume")
+    shown["share_stream"] = (
+        f'```bash\ncurl -sN -b cookies.txt "{DOCUMENTED_SHARE_URL}/share/stream"\n```\n\n'
+        f"`{stream.status_code}`\n\n```text\n{'\n'.join(lines)}\n```"
+    )
+    poll(instruct["ordinal"])
+    held_ms = round((time.monotonic() - paused_at) * 1000)
+    send("control.resumed", intervention_id=resume["id"], paused_ms=held_ms)
+    send("control.instruction_read", intervention_ids=[instruct["id"]])
+    shown["interventions"] = example("GET", f"{run}/interventions", keep=2)
+
+    with httpx2.Client(base_url=SHARE_URL, timeout=30) as other:
+        token = {"Authorization": f"Bearer {viewer['token']}"}
+        other.post("/share/join", json={"display_name": "Sam"}, headers=token).raise_for_status()
+        refused = other.post("/share/interventions", json={"action": "pause", "client_request_id": "1"})
+    shown["share_refused"] = (
+        f"`{refused.status_code}`\n\n```json\n{json.dumps(refused.json(), indent=1)}\n```"
+    )
+
+    send("execution.completed", output={"refunds": 0})
+    shown["revoke"] = example("DELETE", f"{run}/share-links/{link['link']['id']}")
+    return {name: re.sub(r"gws_[\w-]{43}", "gws_…", text) for name, text in shown.items()}
 
 
 def build() -> str:
@@ -192,6 +294,7 @@ def build() -> str:
         "unauthorized": example("POST", "/agents", body={"name": "X", "slug": "x"}),
         "invalid": example("POST", "/agents", body={"name": "X", "slug": "Not A Slug"}, auth=True),
         "bad_sort": example("GET", "/executions?sort=step_count"),
+        **shared_run(research["id"]),
     }
     document = TEMPLATE
     for name, rendered in examples.items():
@@ -213,8 +316,9 @@ Human-readable reference for the backend. Two other documents matter more than t
 - `http://localhost:8000/docs` is the live OpenAPI page, generated from the running code.
 
 Every example below is a real response from a local instance seeded with `demo/seed.py --all`, captured by
-`backend/scripts/api_docs.py`. Responses are shortened mechanically and in no other way: lists show their
-first items followed by `"… N more"`, and long strings are cut with `…`.
+`backend/scripts/api_docs.py`. Responses are shortened mechanically: lists show their first items followed by
+`"… N more"`, and long strings are cut with `…`. The tokens of share links are left out too (`gws_…`). Nothing
+else is changed.
 
 ## Running it
 
@@ -230,12 +334,18 @@ cd demo && uv run python seed.py --all
 
 Base URL: `http://localhost:8000/api/v1`.
 
+To let people join a run, start the share gateway next to it (see Share API):
+
+```bash
+cd backend && uv run uvicorn app.share_gateway:app --port 8002
+```
+
 ## Conventions
 
 | Concern | Rule |
 |---|---|
 | Keys | `snake_case` in both directions |
-| Ids | Opaque strings: a prefix (`agt_`, `exe_`, `stp_`, `evt_`, `anm_`, `inv_`, `rpl_`) and 32 hex characters |
+| Ids | Opaque strings: a prefix (`agt_`, `exe_`, `stp_`, `evt_`, `anm_`, `inv_`, `rpl_`, `shr_`, `ptc_`, `ivn_`) and 32 hex characters |
 | Timestamps | ISO 8601, UTC, milliseconds, `Z`: `2026-11-14T10:32:05.123Z`. Requests may use any UTC offset; epoch numbers and times without an offset are rejected |
 | Durations | Integer milliseconds, in fields ending `_ms` |
 | Missing values | A field with no value is `null`; it is never left out. Unknown tokens and cost are `null`, never `0` |
@@ -250,6 +360,9 @@ This is an MVP limitation, stated plainly: the endpoints an SDK writes to (marke
 `Authorization: Bearer <GHOSTWATCH_API_KEY>`. Every read endpoint is unauthenticated and intended for
 localhost only. Do not expose this API to a network you do not trust.
 
+The share gateway is the part that is made to be reached by others. Every endpoint on it needs a share link's
+token or the cookie that joining with one sets, and each of those is good for one run only.
+
 ## Errors
 
 Every non-2xx response has the same shape.
@@ -258,10 +371,15 @@ Every non-2xx response has the same shape.
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `bad_request` | `sort` names a field the endpoint cannot sort by |
-| 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one |
+| 400 | `bad_request` | `sort` names a field the endpoint cannot sort by; on the share gateway, a body that is not `application/json` or is over 64 KB |
+| 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
+| 403 | `forbidden` | A viewer called an endpoint that is for the controller |
 | 404 | `not_found` | Unknown id, or unknown route |
-| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended |
+| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; a controller link or an intervention for one |
+| 409 | `controller_link_exists` | The run already has an active controller link |
+| 409 | `controller_link_claimed` | Somebody else has already joined through this controller link |
+| 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
+| 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
 | 409 | `conflict` | Investigating or replaying an execution that is still running; claiming a replay that is no longer pending |
 | 422 | `validation_error` | `details` is a list of `{loc, msg}`; `loc` is a path such as `["body", "slug"]` |
 | 422 | `side_effect_authorization_required` | A `live` replay requested without `authorize_side_effects: true` |
@@ -335,6 +453,7 @@ Starts a run in status `running`. Everything after this arrives as events.
 | `tags` | string[] | Optional |
 | `started_at` | timestamp | Optional; defaults to the server's clock |
 | `replay_of`, `replay_id` | id | Set by the replay worker. `replay_id` needs `replay_of`, and must be a replay of that execution that this worker has claimed (`409` otherwise) |
+| `controllable` | boolean | Optional, default `false`. `true` lets people pause, resume and instruct the run (see Run control). `422` together with `replay_of`: a replay is never controllable |
 
 `config.expected_steps` lists step names that must complete for the run to count as done (the ghost-completion
 rule). `config.timeout_ms` is how long the run may send nothing before it is timed out (default 300000).
@@ -461,11 +580,17 @@ Contract §8. Eight deterministic rules run when an execution ends: `duration_sp
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
 `unexpected_pattern`. Their thresholds are constants in `backend/app/services/anomaly/thresholds.py`.
 
-- The baseline is the agent's last 20 completed, non-replay executions. Rules that need it are skipped below 5 runs.
+- The baseline is the agent's last 20 completed executions that are not replays and that nobody has intervened in.
+  Rules that need it are skipped below 5 runs.
 - `explanation` states the observed value, the baseline figures and the threshold formula.
 - Every `evidence` item points at a stored step or execution through `ref_id` and copies the value found there.
 - `stale_execution` is raised by a background sweeper: a running execution that sends no event for
-  `config.timeout_ms` is timed out through an appended `execution.timed_out` event.
+  `config.timeout_ms` is timed out through an appended `execution.timed_out` event. While a run is being held by a
+  pause, its SDK's command polls count as signs of life too.
+- `duration_spike` leaves out the time a run was paused.
+- `rule_id` names the version of the rule. `duration_spike` and `stale_execution` are at `.v2` because of runs that
+  people can pause. If nobody has intervened in any of an agent's runs, they give the same results as `.v1`. The
+  other rules are at `.v1`.
 - Agent-level anomalies (`repeated_timeouts`, and `repeated_tool_failure` across executions) carry the id of
   the execution that completed the pattern.
 
@@ -617,6 +742,180 @@ replayed, and `bundle.recorded_calls` lists its tool and model calls in order, e
 `step_type`, `tool_name`, `occurrence` (1 for the first call of that tool or step name, 2 for the second, and
 so on), `input`, `output` and `error`. The worker then starts an execution with `replay_of` and `replay_id` set
 and sends its events as usual; when that execution ends, the replay becomes `completed`.
+
+## Run control
+
+Contract §14. People can pause a running agent, resume it and send it instructions, if the run was started with
+`controllable: true`. Everything they do is stored as an **intervention**: who, what, when, the state before and
+after, and when the agent received and confirmed it.
+
+These endpoints are on the main API, for the dashboard and the SDK. People who join through a link use the Share
+API below instead.
+
+The examples here and under Share API come from one short run in which `backend/scripts/api_docs.py` played both
+sides: the agent, whose events it sent itself, and the people. The answers are the servers' own.
+
+### `POST /executions/{execution_id}/share-links`
+
+Makes a link that lets others join this run.
+
+| Body field | Type | Notes |
+|---|---|---|
+| `role` | `viewer` or `controller` | Required. Any number of people can use a viewer link, on any run. A controller link belongs to the first person who joins through it; a run has at most one active controller link, must be controllable and must still be running |
+| `label` | string or null | Optional, shown in the list of links |
+| `expires_in_ms` | integer | Optional, default 24 hours, at most 7 days |
+
+`token` is in this response only; Ghostwatch stores a hash of it. `join_path` carries it in the fragment, so a
+browser never sends it when it loads the page. `join_url` is `join_path` on `SHARE_PUBLIC_ORIGIN`, or `null` if
+that is not set.
+
+{{share_link}}
+
+### `GET /executions/{execution_id}/share-links`
+
+`Page<ShareLink>`, newest first, including expired and revoked links. Tokens are never shown again.
+
+{{share_links}}
+
+### `DELETE /executions/{execution_id}/share-links/{link_id}`
+
+Revokes a link. Everyone who joined through it gets `401` from their next request on, and their streams close.
+Revoking a link again changes nothing.
+
+{{revoke}}
+
+### `GET /executions/{execution_id}/control`
+
+What the run is doing now. An ordinary run answers with `controllable: false`. After the run has ended, `state`
+keeps its last value, so look at the execution's status first.
+
+{{control}}
+
+### `GET /executions/{execution_id}/interventions`
+
+`Page<Intervention>`, in the order they were made. `status` is `sent`, `delivered` once the SDK has fetched it,
+and `confirmed` once the agent has acted on it. It is `cancelled` for a pause that was resumed before it took
+effect, and `not_applied` if the run ended first. `confirmed_by_seq` and `read_by_seq` point at the events that
+prove it.
+
+{{interventions}}
+
+### `GET /executions/{execution_id}/commands` 🔑
+
+For the SDK, which calls it about once a second. Returns the interventions after `after_ordinal` (default 0) and
+marks them as delivered. A run that has ended still answers. `409 run_not_controllable` for an ordinary run.
+
+{{commands}}
+
+### Run control in the SDK
+
+```python
+import ghostwatch as gw
+
+@gw.tool(side_effects=False)
+def find_refunds(): ...
+
+@gw.tool(side_effects=True)
+def issue_refund(order): ...
+
+with gw.execution(input={"task": "refunds"}, controllable=True) as run:
+    for order in find_refunds():
+        for text in run.instructions():
+            ...  # what people have sent since the last call; acting on it is up to the agent
+        try:
+            issue_refund(order)
+        except gw.SideEffectBlocked as blocked:
+            ...  # it did not run, and blocked.reason says why
+```
+
+- **When it takes effect:** a paused run is held before its next step, tool call or LLM call. A call that is already
+  running is never interrupted. The call the run was held before is the first thing that happens after a resume, and
+  only then does the agent get to read an instruction that was sent during the pause.
+- **When a pause cannot be resolved:** the hold ends after `max_pause_s` in total (default 600), or once Ghostwatch
+  has been unreachable for `unreachable_s` (default 30). From then on, steps without side effects go on. Tools with
+  side effects raise `SideEffectBlocked` until somebody resumes the run, and so do tools that do not declare
+  `side_effects`. `reason` is `max_pause`, `ghostwatch_unreachable`, or `execution_ended` if another thread ended the
+  run in the meantime.
+- **When Ghostwatch comes back** and nobody has resumed the run, it is held again before its next call. A pause that
+  used up `max_pause_s` does not hold it again.
+- A blocked tool is recorded as a failed step with error type `SideEffectBlocked`.
+
+## Share API
+
+Contract §13. This is what the page behind a share link uses. The **share gateway**, a process of its own, serves it
+and nothing else: no dashboard endpoint, no `/docs`. No endpoint takes an execution id, because the link decides
+which run it is. It sends no CORS headers: a browser reaches it through the frontend, on the page's own origin.
+
+🎟️ endpoints need the `gw_participant` cookie that joining sets.
+
+### `POST /share/join`
+
+`Authorization: Bearer <link token>`, and a body with `display_name` (1 to 40 characters). Names are typed by the
+people themselves and never checked, so `name_verified` is always `false`. A browser that joins again through the
+same link gets its old seat back, with the name it had.
+
+{{share_join}}
+
+### `GET /share/session` 🎟️
+
+The same answer again: who you are, and which run this is.
+
+### `GET /share/trace` 🎟️
+
+The run's trace, as in `GET /executions/{execution_id}/trace`. An anomaly in it can name the agent's other runs:
+their ids and statuses, never their contents. So for now, share runs with demo data only.
+
+### `GET /share/events` 🎟️
+
+The run's raw events, as in `GET /executions/{execution_id}/events`. With `after_seq`, only the later ones.
+
+### `GET /share/control` 🎟️
+
+As in `GET /executions/{execution_id}/control`.
+
+### `GET /share/interventions` 🎟️
+
+As in `GET /executions/{execution_id}/interventions`.
+
+### `POST /share/interventions` 🎟️
+
+For the controller. `201` with the intervention, always in status `sent`.
+
+| Body field | Type | Notes |
+|---|---|---|
+| `action` | `pause`, `resume` or `instruct` | Required. `pause` needs a run that is `running`; `resume` one that is `pause_requested`, `paused` or `pause_expired`; `instruct` works in any state |
+| `text` | string | Required for `instruct` (1 to 2000 characters), not allowed otherwise |
+| `client_request_id` | string | Required, up to 100 characters. Sending the same one again returns the first intervention with `200` and does nothing else, so a retry is safe |
+
+{{share_pause}}
+
+The same request from a viewer:
+
+{{share_refused}}
+
+### `GET /share/hint` 🎟️
+
+What has changed, in one small answer. Fetch the trace again when `last_seq` has moved, and the control state and
+interventions when `control_revision` has.
+
+{{share_hint}}
+
+### `GET /share/stream` 🎟️
+
+The same hints as server-sent events, as they happen. Each frame carries the whole hint, so nothing is lost if one
+is missed.
+
+| Event | When |
+|---|---|
+| `hello` | First |
+| `changed` | Something in the hint has changed; at most one every 250 ms |
+| `ping` | Nothing was sent for 15 s |
+| `end` | The run has ended; the stream closes |
+| `revoked` | The link was revoked or has expired; data is `{}` and the stream closes |
+
+This is the start of a stream on the paused run, up to the moment somebody asked for a resume:
+
+{{share_stream}}
 
 ## Not implemented
 

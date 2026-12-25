@@ -1,4 +1,4 @@
-"""Run control (draft contract v1.3 §5, §8, §14): requests, the SDK's poll, and what its events confirm."""
+"""Run control (contract §5, §8, §14): requests, the SDK's poll, and what its events confirm."""
 
 from datetime import timedelta
 

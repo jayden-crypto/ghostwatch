@@ -1,4 +1,4 @@
-"""The live stream (draft contract v1.3 §13) over real HTTP, with real Postgres notifications."""
+"""The live stream (contract §13) over real HTTP, with real Postgres notifications."""
 
 import contextlib
 import json

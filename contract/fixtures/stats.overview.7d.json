@@ -1,12 +1,12 @@
 {
   "window": "7d",
   "total_agents": 5,
-  "total_executions": 41,
-  "completed": 31,
+  "total_executions": 42,
+  "completed": 32,
   "failed": 6,
   "timed_out": 3,
   "running": 1,
-  "success_rate": 0.775,
-  "avg_duration_ms": 12279,
+  "success_rate": 0.7804878048780488,
+  "avg_duration_ms": 12754,
   "open_anomalies": 10
 }

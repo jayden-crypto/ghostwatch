@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "invalid_control_transition",
+    "message": "Cannot pause a run whose control state is pause_requested.",
+    "details": {
+      "control_state": "pause_requested"
+    }
+  }
+}

@@ -60,7 +60,7 @@ def earlier(number: int, status: str = "completed", failed_tools: tuple[str, ...
     return RecentRun(f"exe_{number:032x}", status, frozenset(failed_tools))
 
 
-# Rules whose definition changed for runs that people can pause (draft contract v1.3).
+# Rules whose definition changed for runs that people can pause (contract v1.3).
 SECOND_VERSION = {"duration_spike", "stale_execution"}
 
 

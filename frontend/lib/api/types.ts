@@ -95,6 +95,11 @@ export const EVENT_TYPES = [
   "execution.failed",
   "execution.timed_out",
   "log",
+  "control.paused",
+  "control.resumed",
+  "control.pause_expired",
+  "control.instruction_received",
+  "control.instruction_read",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -112,8 +117,26 @@ export const ERROR_CODES = [
   "side_effect_authorization_required",
   "internal_error",
   "llm_unavailable",
+  "forbidden",
+  "controller_link_exists",
+  "controller_link_claimed",
+  "run_not_controllable",
+  "invalid_control_transition",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export const SHARE_ROLES = ["viewer", "controller"] as const;
+export type ShareRole = (typeof SHARE_ROLES)[number];
+export const CONTROL_STATES = ["running", "pause_requested", "paused", "resume_requested", "pause_expired"] as const;
+export type ControlState = (typeof CONTROL_STATES)[number];
+export const INTERVENTION_ACTIONS = ["pause", "resume", "instruct"] as const;
+export type InterventionAction = (typeof INTERVENTION_ACTIONS)[number];
+export const INTERVENTION_STATUSES = ["sent", "delivered", "confirmed", "cancelled", "not_applied"] as const;
+export type InterventionStatus = (typeof INTERVENTION_STATUSES)[number];
+export const PAUSE_EXPIRY_REASONS = ["max_pause", "ghostwatch_unreachable"] as const;
+export type PauseExpiryReason = (typeof PAUSE_EXPIRY_REASONS)[number];
+export const STREAM_EVENT_NAMES = ["hello", "changed", "ping", "end", "revoked"] as const;
+export type StreamEventName = (typeof STREAM_EVENT_NAMES)[number];
 
 export const STATS_WINDOWS = ["24h", "7d", "30d"] as const;
 export type StatsWindow = (typeof STATS_WINDOWS)[number];
@@ -459,6 +482,123 @@ export interface Health {
   llm_configured: boolean;
   llm_model: string | null;
 }
+
+// ── §13 Share API and §14 Run control ───────────────────────────────────────
+
+export interface ParticipantRef {
+  id: ID; // ptc_
+  display_name: string;
+  /** Always false in v1.3: names are typed by the user, never checked. */
+  name_verified: boolean;
+  role: ShareRole;
+}
+
+export interface ShareLink {
+  id: ID; // shr_
+  execution_id: ID;
+  role: ShareRole;
+  label: string | null;
+  created_at: Timestamp;
+  expires_at: Timestamp;
+  revoked_at: Timestamp | null;
+  /** Controller links: who claimed it. Always null for viewer links. */
+  claimed_by: ParticipantRef | null;
+  participant_count: number;
+}
+
+/** POST /executions/{execution_id}/share-links. The token is returned once. */
+export interface ShareLinkCreated {
+  link: ShareLink;
+  token: string;
+  /** "/live#t=<token>": the token is in the fragment, so it is never sent in a page request. */
+  join_path: string;
+  /** join_path on the backend's configured public origin; null if none is configured. */
+  join_url: string | null;
+}
+
+export interface ShareSession {
+  participant: ParticipantRef;
+  execution_id: ID;
+  agent_name: string;
+  link_expires_at: Timestamp;
+}
+
+export interface Checkpoint {
+  step_type: StepType;
+  /** The step, tool or LLM call that was about to start. */
+  name: string;
+}
+
+export interface RunControl {
+  execution_id: ID;
+  controllable: boolean;
+  /** Null when controllable is false. After the run has ended: its last value. */
+  state: ControlState | null;
+  paused_ms: number;
+  /** Set while state is "paused"; null once the run has ended. */
+  paused_since: Timestamp | null;
+  /** What the agent is held before; set exactly while paused_since is. */
+  held_before: Checkpoint | null;
+  /** Not counted in control_revision: refetch /share/control on a timer to show it. */
+  sdk_last_poll_at: Timestamp | null;
+  controller: ParticipantRef | null;
+  last_intervention_ordinal: number;
+}
+
+export interface Intervention {
+  id: ID; // ivn_
+  execution_id: ID;
+  /** 1-based within the execution. */
+  ordinal: number;
+  action: InterventionAction;
+  /** The instruction, for "instruct". */
+  text: string | null;
+  actor: ParticipantRef;
+  created_at: Timestamp;
+  control_state_before: ControlState;
+  /** The requested state, e.g. "pause_requested". */
+  control_state_after: ControlState;
+  status: InterventionStatus;
+  /** The SDK fetched it from /commands. */
+  delivered_at: Timestamp | null;
+  /** The SDK's control.* event for it was ingested. */
+  confirmed_at: Timestamp | null;
+  /** That event's seq in this execution's event log. */
+  confirmed_by_seq: number | null;
+  /** "instruct" only: control.instruction_read was ingested. */
+  read_at: Timestamp | null;
+  read_by_seq: number | null;
+}
+
+/** Every stream frame and GET /share/hint. Refetch the trace when last_seq moves, control and interventions when control_revision moves. */
+export interface StreamHint {
+  execution_id: ID;
+  execution_status: ExecutionStatus;
+  last_seq: number;
+  last_intervention_ordinal: number;
+  control_revision: number;
+  control_state: ControlState | null;
+}
+
+export interface Command {
+  intervention_id: ID;
+  ordinal: number;
+  action: InterventionAction;
+  text: string | null;
+  created_at: Timestamp;
+}
+
+/** GET /executions/{execution_id}/commands, the SDK's poll. */
+export interface CommandBatch {
+  execution_id: ID;
+  control_state: ControlState;
+  commands: Command[];
+}
+
+/** One frame of a recorded stream in the share.stream.* fixtures: `after_ms` since the stream opened, the SSE event name and its data. */
+export type StreamFrame =
+  | { after_ms: number; event: Exclude<StreamEventName, "revoked">; data: StreamHint }
+  | { after_ms: number; event: "revoked"; data: Record<string, never> };
 
 // ── Request bodies and query params the dashboard sends ─────────────────────
 

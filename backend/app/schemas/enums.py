@@ -45,7 +45,7 @@ EventType = Literal[
     "control.instruction_received",
     "control.instruction_read",
 ]
-# Multiplayer (draft contract v1.3, not approved yet), including the control.* event types above.
+# Multiplayer (contract v1.3), including the control.* event types above.
 ShareRole = Literal["viewer", "controller"]
 ControlState = Literal["running", "pause_requested", "paused", "resume_requested", "pause_expired"]
 InterventionAction = Literal["pause", "resume", "instruct"]

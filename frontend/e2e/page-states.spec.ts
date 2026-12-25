@@ -26,7 +26,7 @@ const pages: { path: string; loaded: string; empty?: string; error: string }[] =
   { path: "/", loaded: "Success rate", empty: "No executions yet", error: "Totals could not be loaded" },
   { path: "/agents", loaded: agent.name, empty: "No agents registered", error: "Agents could not be loaded" },
   { path: `/agents/${agent.id}`, loaded: agent.name, empty: "This agent does not exist", error: "This agent could not be loaded" },
-  { path: "/executions", loaded: "41 executions", empty: "No executions yet", error: "Executions could not be loaded" },
+  { path: "/executions", loaded: "42 executions", empty: "No executions yet", error: "Executions could not be loaded" },
   { path: `/executions/${investigation.execution_id}`, loaded: "Waterfall", empty: "This execution does not exist", error: "This trace could not be loaded" },
   { path: "/traces", loaded: agent.name, empty: "No traces yet", error: "Recent traces could not be loaded" },
   { path: "/anomalies", loaded: "10 anomalies", empty: "No open anomalies", error: "Anomalies could not be loaded" },

@@ -23,22 +23,28 @@ import {
   ANOMALY_STATUSES,
   ANOMALY_TYPES,
   CONFIDENCES,
+  CONTROL_STATES,
   ERROR_CODES,
   EVENT_TYPES,
   EVIDENCE_KINDS,
   EXECUTION_STATUSES,
+  INTERVENTION_ACTIONS,
+  INTERVENTION_STATUSES,
   INVESTIGATION_PROVIDERS,
   INVESTIGATION_STATUSES,
   INVESTIGATION_TRIGGERS,
+  PAUSE_EXPIRY_REASONS,
   REPLAY_MODES,
   REPLAY_OUTCOMES,
   REPLAY_SOURCES,
   REPLAY_STATUSES,
   ROOT_CAUSE_STATUSES,
   SEVERITIES,
+  SHARE_ROLES,
   STEP_CHANGES,
   STEP_STATUSES,
   STEP_TYPES,
+  STREAM_EVENT_NAMES,
 } from "../lib/api/types";
 import { typeFor } from "./fixture-types";
 
@@ -106,8 +112,8 @@ try {
 
 // ── 2. Formats ──────────────────────────────────────────────────────────────
 
-const ID = /^(agt|exe|stp|evt|anm|inv|rpl)_[0-9a-f]{32}$/;
-const ID_LIKE = /^(agt|exe|stp|evt|anm|inv|rpl)_/;
+const ID = /^(agt|exe|stp|evt|anm|inv|rpl|shr|ptc|ivn)_[0-9a-f]{32}$/;
+const ID_LIKE = /^(agt|exe|stp|evt|anm|inv|rpl|shr|ptc|ivn)_/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const TIMESTAMP_LIKE = /^\d{4}-\d{2}-\d{2}T\d{2}:/;
 const PREFIX_OF_KEY: Record<string, string> = {
@@ -285,6 +291,19 @@ const coverage: [string, readonly string[], Set<Node>][] = [
   ["ReplaySource", REPLAY_SOURCES, valuesAt(all("replays."), "replay_source", ["original_step_id", "replay_step_id"])],
   ["EventType", EVENT_TYPES, valuesAt(all("executions.events."), "type", ["seq", "received_at"])],
   ["ErrorCode", ERROR_CODES, valuesAt(all("error."), "code", ["message", "details"])],
+  ["ShareRole", SHARE_ROLES, new Set([
+    ...valuesAt(everything, "role", ["display_name", "name_verified"]), // ParticipantRef
+    ...valuesAt(everything, "role", ["participant_count", "claimed_by"]), // ShareLink
+  ])],
+  ["ControlState", CONTROL_STATES, new Set([
+    ...valuesAt(everything, "state", ["controllable", "paused_ms"]), // RunControl
+    ...valuesAt(everything, "control_state_before", ["ordinal", "control_state_before"]), // Intervention
+    ...valuesAt(everything, "control_state_after", ["ordinal", "control_state_after"]),
+  ])],
+  ["InterventionAction", INTERVENTION_ACTIONS, valuesAt(everything, "action", ["ordinal", "action"])],
+  ["InterventionStatus", INTERVENTION_STATUSES, valuesAt(everything, "status", ["ordinal", "action", "delivered_at"])],
+  ["PauseExpiryReason", PAUSE_EXPIRY_REASONS, valuesAt(all("executions.events."), "reason", ["intervention_id", "paused_ms", "reason"])],
+  ["StreamEventName", STREAM_EVENT_NAMES, valuesAt(all("share.stream."), "event", ["after_ms", "data"])],
 ];
 for (const [name, values, found] of coverage) {
   const missing = values.filter((value) => !found.has(value));
@@ -314,6 +333,7 @@ const special: [string, boolean][] = [
   ["a live replay", has(all("replays."), (n) => n.mode === "live" && n.side_effects_authorized === true)],
   ["a step blocked by the sandbox", has(traces, (n) => "ordinal" in n && isRecord(n.metadata) && n.metadata.replay_source === "blocked")],
   ["a step served from a recording", has(traces, (n) => "ordinal" in n && isRecord(n.metadata) && n.metadata.replay_source === "recorded")],
+  ["a tool blocked by a pause", has(traces, (n) => "ordinal" in n && isRecord(n.error) && n.error.type === "SideEffectBlocked")],
   ["an agent with no executions", has(all("agents.list."), (n) => "last_execution" in n && n.last_execution === null)],
 ];
 for (const [what, present] of special) if (!present) fail(`coverage: no fixture has ${what}`);

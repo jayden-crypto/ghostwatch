@@ -7,9 +7,6 @@ suite on purpose: either add its operation below or rename the fixture.
 The pairs are the names the fixtures in contract/fixtures/ use (X1, PR #35): one name per endpoint.
 Requesting a replay is `replays.create`, the raw event log is `executions.events`, and the ingest
 response is `executions.ingest`.
-
-The run-control and sharing names belong to the draft contract v1.3. They are mapped ahead of their
-fixtures so that the contract change passes this suite as it lands.
 """
 
 from typing import Annotated, Any, Literal

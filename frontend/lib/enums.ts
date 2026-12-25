@@ -304,6 +304,11 @@ export const EVENT_TYPE: Record<EventType, EnumMeta> = {
   "execution.failed": { label: "execution.failed", icon: Circle, tone: "failed" },
   "execution.timed_out": { label: "execution.timed_out", icon: Circle, tone: "timed-out" },
   log: { label: "log", icon: Circle, tone: "subtle" },
+  "control.paused": { label: "control.paused", icon: Circle, tone: "muted" },
+  "control.resumed": { label: "control.resumed", icon: Circle, tone: "muted" },
+  "control.pause_expired": { label: "control.pause_expired", icon: Circle, tone: "muted" },
+  "control.instruction_received": { label: "control.instruction_received", icon: Circle, tone: "muted" },
+  "control.instruction_read": { label: "control.instruction_read", icon: Circle, tone: "muted" },
 };
 
 const reported = new Set<string>();

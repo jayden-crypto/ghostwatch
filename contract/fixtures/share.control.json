@@ -1,0 +1,16 @@
+{
+  "execution_id": "exe_0000000000000000000000000000004a",
+  "controllable": true,
+  "state": "pause_requested",
+  "paused_ms": 0,
+  "paused_since": null,
+  "held_before": null,
+  "sdk_last_poll_at": "2026-11-14T17:59:59.700Z",
+  "controller": {
+    "id": "ptc_00000000000000000000000000000001",
+    "display_name": "Dana",
+    "name_verified": false,
+    "role": "controller"
+  },
+  "last_intervention_ordinal": 2
+}

@@ -1,0 +1,50 @@
+[
+  {
+    "after_ms": 0,
+    "event": "hello",
+    "data": {
+      "execution_id": "exe_0000000000000000000000000000004a",
+      "execution_status": "running",
+      "last_seq": 4,
+      "last_intervention_ordinal": 1,
+      "control_revision": 4,
+      "control_state": "running"
+    }
+  },
+  {
+    "after_ms": 200,
+    "event": "changed",
+    "data": {
+      "execution_id": "exe_0000000000000000000000000000004a",
+      "execution_status": "running",
+      "last_seq": 4,
+      "last_intervention_ordinal": 2,
+      "control_revision": 5,
+      "control_state": "pause_requested"
+    }
+  },
+  {
+    "after_ms": 450,
+    "event": "changed",
+    "data": {
+      "execution_id": "exe_0000000000000000000000000000004a",
+      "execution_status": "running",
+      "last_seq": 4,
+      "last_intervention_ordinal": 2,
+      "control_revision": 6,
+      "control_state": "pause_requested"
+    }
+  },
+  {
+    "after_ms": 15450,
+    "event": "ping",
+    "data": {
+      "execution_id": "exe_0000000000000000000000000000004a",
+      "execution_status": "running",
+      "last_seq": 4,
+      "last_intervention_ordinal": 2,
+      "control_revision": 6,
+      "control_state": "pause_requested"
+    }
+  }
+]

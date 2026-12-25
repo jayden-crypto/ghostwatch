@@ -1,0 +1,26 @@
+[
+  {
+    "after_ms": 0,
+    "event": "hello",
+    "data": {
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "execution_status": "completed",
+      "last_seq": 29,
+      "last_intervention_ordinal": 6,
+      "control_revision": 20,
+      "control_state": "running"
+    }
+  },
+  {
+    "after_ms": 0,
+    "event": "end",
+    "data": {
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "execution_status": "completed",
+      "last_seq": 29,
+      "last_intervention_ordinal": 6,
+      "control_revision": 20,
+      "control_state": "running"
+    }
+  }
+]

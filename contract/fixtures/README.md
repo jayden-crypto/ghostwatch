@@ -1,6 +1,6 @@
 # Contract fixtures
 
-Canonical example responses for every endpoint in `../API_CONTRACT.md` (v1.2). The frontend's mock
+Canonical example responses for every endpoint in `../API_CONTRACT.md` (v1.3). The frontend's mock
 mode serves these files; the backend's conformance tests (B15) validate each one against its schema.
 
 They are one consistent snapshot of a small world, observed at **2026-11-14T18:00:00.000Z**: the same ids appear in
@@ -21,7 +21,7 @@ and `executions.events.<execution id>.json` exist for every execution in `execut
 | `pr-reviewer` | idle | 0 executions, 0 open anomalies, id `agt_00000000000000000000000000000005` |
 | `research-assistant` | degraded | 11 executions, 2 open anomalies, id `agt_00000000000000000000000000000001` |
 | `support-triage` | healthy | 11 executions, 2 open anomalies, id `agt_00000000000000000000000000000003` |
-| `ticket-digest` | failing | 10 executions, 5 open anomalies, id `agt_00000000000000000000000000000004` |
+| `ticket-digest` | failing | 11 executions, 5 open anomalies, id `agt_00000000000000000000000000000004` |
 
 ## Scenario executions
 
@@ -38,11 +38,12 @@ and `executions.events.<execution id>.json` exist for every execution in `execut
 | `rate_limit` | support-triage | completed | `exe_00000000000000000000000000000048` | The knowledge base answers HTTP 429 twice, then succeeds: excessive_retries (medium). Has no investigation yet; the manual-investigation fixtures are for this run. |
 | `replay_both_succeeded` | support-triage | completed | `exe_0000000000000000000000000000004b` | Live replay (authorized) of `rate_limit` after the knowledge base stopped rate limiting: every step is executed, outcome both_succeeded, and the two failed attempts are gone. |
 | `slow` | support-triage | completed | `exe_00000000000000000000000000000049` | The knowledge base takes 3.5 s to answer: duration_spike (medium). |
-| `running` | support-triage | running | `exe_0000000000000000000000000000004a` | Still running at fixture time: classify is done, retrieve_kb is in flight. |
+| `running` | support-triage | running | `exe_0000000000000000000000000000004a` | Still running at fixture time: classify is done, retrieve_kb is in flight. It is controllable, and two people have joined it: see Multiplayer. |
 | `fetch_failed` | ticket-digest | failed | `exe_00000000000000000000000000000063` | The ticket API answers HTTP 503 on all three attempts and the run fails: repeated_tool_failure (high) and excessive_retries (medium), both resolved. Its investigation itself failed. |
 | `timed_out_1` | ticket-digest | timed_out | `exe_00000000000000000000000000000065` | fetch_tickets never answers; the sweeper marks the run timed_out: stale_execution (high, acknowledged). |
 | `timed_out_2` | ticket-digest | timed_out | `exe_00000000000000000000000000000066` | Second hang in a row: stale_execution (high). |
 | `timed_out` | ticket-digest | timed_out | `exe_00000000000000000000000000000068` | Third hang within the agent's last 10 runs: stale_execution and repeated_timeouts (both high). |
+| `steered` | ticket-digest | completed | `exe_0000000000000000000000000000006b` | Somebody runs the digest by hand after the noon one hung, and a teammate steers it: paused, blocked, instructed, resumed. See Multiplayer. |
 | `replay_same_failure` | ticket-digest | failed | `exe_00000000000000000000000000000069` | Sandbox replay of `fetch_failed`: fetch_tickets is the job's own retrieval step, so it runs for real; the ticket API still answers 503 and the run fails the same way. Outcome same_failure. |
 | `replay_inconclusive` | ticket-digest | failed | `exe_0000000000000000000000000000006a` | Sandbox replay of `timed_out`: it gets past fetch_tickets, then reaches send_digest, a tool with side effects that the original never recorded. The sandbox blocks it (SandboxRecordingMissing) and the replay fails. The original timed out, so the outcome is inconclusive. |
 
@@ -81,6 +82,24 @@ Every step of a replay execution carries `metadata.replay_source` (contract §10
   reached, so the sandbox does not run it: the step fails with `SandboxRecordingMissing` and so does
   the replay.
 
+## Multiplayer (v1.3)
+
+Two runs are controllable. Human actions are squeezed together; only their order matters. The names are fictional.
+
+- **`exe_…4a` (`running`)** is being watched right now. "Dana" holds the controller link, "Sam" the viewer link. Dana's instruction is confirmed (event seq 4). Dana's pause has been delivered, but the agent is still inside `retrieve_kb`, so the state is `pause_requested`.
+- **`exe_…6b` (`steered`)** is over. "Priya" took one pause back, paused again right before `send_digest`, sent an instruction and resumed. In between, the pause expired twice: once because Ghostwatch was unreachable for 5 s, once because it had lasted 20 s. The first `send_digest` failed with `SideEffectBlocked`, the second one went through.
+
+| Files | What they show |
+|---|---|
+| `share_links.*` | The two links of `exe_…4a`. `revoke` is the answer if the viewer link were revoked at 18:00:00.000; the list is from before that. `create.viewer` has a `join_url`, as with a public origin configured; `create.controller` has none |
+| `share.*` (without `share.stream.*`) | What Dana's page gets from the share API. `trace`, `events`, `control` and `interventions` are equal to the files of `exe_…4a` on the main API |
+| `share.stream.*` | The frames of three streams, with `after_ms` counted from the moment each opened: a live one, one opened after the end of `exe_…6b`, and Sam's when the viewer link is revoked |
+| `control.get.*` | `exe_…4a` now; `exe_…6b` while paused, after the pause expired, while a resume is on its way, and at the end; an ordinary run (`not_controllable`) |
+| `interventions.*` | The audit lists of both runs. `create.*` is how `POST` answers, always `sent` |
+| `commands.list.json` | The poll with which the SDK of `exe_…4a` fetched the pause |
+
+`control.get.paused`, `.pause_expired` and `.resume_requested`, and `interventions.create.*`, show a moment before the snapshot.
+
 ## Things that are deliberately here
 
 - `_truncated` payload markers: step inputs and outputs and the execution output of `token_spike`.
@@ -94,8 +113,20 @@ Every step of a replay execution carries `metadata.replay_source` (contract §10
 - Anomaly statuses `acknowledged` and `resolved` (set through `PATCH /anomalies/{id}`).
 - An empty page for each list endpoint and one file per error code.
 
-## Regenerating
+## Changing them
 
-Authored by `frontend/scripts/build-fixtures.ts` from `frontend/scripts/fixtures/story.ts`; titles,
-explanations, facts and signatures follow the backend's rule and report templates. Check with
-`cd frontend && npm run validate-fixtures`.
+These JSON files are canonical. They are changed by hand, through the contract-change process. Check a change on
+both sides: `cd frontend && npm run validate-fixtures` and `cd backend && uv run pytest -q tests/test_conformance.py`.
+Titles, explanations, facts and signatures follow the backend's rule and report templates.
+
+Where they came from:
+
+- **Up to v1.2:** a story script in the frontend, retired with v1.3.
+- **v1.3:** a script that played the two controllable runs against the real backend, with a fixed clock and fixed ids.
+  - **As the backend answered:** links, sessions, control states, interventions, commands, hints, their errors, and the
+    trace and events of `exe_…6b`. The link tokens are replaced by obviously fake ones.
+  - **Put together by the script:** `share.stream.*`. Every `StreamHint` is a backend answer from that moment, but the
+    event names and `after_ms` around them were not recorded from a stream.
+  - **Calculated from the v1.2 files:** `executions.list`, `agents.*` and `stats.*`, for the one extra run.
+  - **Kept from v1.2:** the trace and events of `exe_…4a`, plus one event. Its token totals (28) are kept too, although a
+    live backend answers `null` until a run has ended (§5 rule 5).

@@ -1,0 +1,51 @@
+{
+  "items": [
+    {
+      "id": "ivn_00000000000000000000000000000001",
+      "execution_id": "exe_0000000000000000000000000000004a",
+      "ordinal": 1,
+      "action": "instruct",
+      "text": "Escalate billing questions to a human instead of auto-replying.",
+      "actor": {
+        "id": "ptc_00000000000000000000000000000001",
+        "display_name": "Dana",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T17:59:58.400Z",
+      "control_state_before": "running",
+      "control_state_after": "running",
+      "status": "confirmed",
+      "delivered_at": "2026-11-14T17:59:58.700Z",
+      "confirmed_at": "2026-11-14T17:59:59.210Z",
+      "confirmed_by_seq": 4,
+      "read_at": null,
+      "read_by_seq": null
+    },
+    {
+      "id": "ivn_00000000000000000000000000000002",
+      "execution_id": "exe_0000000000000000000000000000004a",
+      "ordinal": 2,
+      "action": "pause",
+      "text": null,
+      "actor": {
+        "id": "ptc_00000000000000000000000000000001",
+        "display_name": "Dana",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T17:59:59.500Z",
+      "control_state_before": "running",
+      "control_state_after": "pause_requested",
+      "status": "delivered",
+      "delivered_at": "2026-11-14T17:59:59.700Z",
+      "confirmed_at": null,
+      "confirmed_by_seq": null,
+      "read_at": null,
+      "read_by_seq": null
+    }
+  ],
+  "total": 2,
+  "limit": 50,
+  "offset": 0
+}

@@ -1,0 +1,22 @@
+{
+  "id": "ivn_00000000000000000000000000000004",
+  "execution_id": "exe_0000000000000000000000000000006b",
+  "ordinal": 2,
+  "action": "resume",
+  "text": null,
+  "actor": {
+    "id": "ptc_00000000000000000000000000000003",
+    "display_name": "Priya",
+    "name_verified": false,
+    "role": "controller"
+  },
+  "created_at": "2026-11-14T12:31:08.968Z",
+  "control_state_before": "pause_requested",
+  "control_state_after": "resume_requested",
+  "status": "sent",
+  "delivered_at": null,
+  "confirmed_at": null,
+  "confirmed_by_seq": null,
+  "read_at": null,
+  "read_by_seq": null
+}

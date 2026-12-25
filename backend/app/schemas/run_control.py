@@ -1,4 +1,4 @@
-"""Contract §13 and §14 (draft v1.3, not approved yet): sharing a run and controlling it."""
+"""Contract §13 and §14: sharing a run and controlling it."""
 
 from typing import Annotated, Self
 

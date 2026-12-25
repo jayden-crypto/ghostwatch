@@ -1,4 +1,4 @@
-"""Share links and the share gateway (draft contract v1.3 §13, §14), above all what they must refuse."""
+"""Share links and the share gateway (contract §13, §14), above all what they must refuse."""
 
 import itertools
 import re

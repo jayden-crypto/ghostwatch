@@ -61,9 +61,19 @@
           "side_effects": false
         }
       }
+    },
+    {
+      "id": "evt_0000000000000000000000000004a004",
+      "seq": 4,
+      "type": "control.instruction_received",
+      "timestamp": "2026-11-14T17:59:58.701Z",
+      "received_at": "2026-11-14T17:59:59.210Z",
+      "payload": {
+        "intervention_id": "ivn_00000000000000000000000000000001"
+      }
     }
   ],
-  "total": 3,
+  "total": 4,
   "limit": 200,
   "offset": 0
 }

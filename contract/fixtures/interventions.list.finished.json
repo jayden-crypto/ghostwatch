@@ -1,0 +1,139 @@
+{
+  "items": [
+    {
+      "id": "ivn_00000000000000000000000000000003",
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "ordinal": 1,
+      "action": "pause",
+      "text": null,
+      "actor": {
+        "id": "ptc_00000000000000000000000000000003",
+        "display_name": "Priya",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T12:31:08.518Z",
+      "control_state_before": "running",
+      "control_state_after": "pause_requested",
+      "status": "cancelled",
+      "delivered_at": "2026-11-14T12:31:09.249Z",
+      "confirmed_at": null,
+      "confirmed_by_seq": null,
+      "read_at": null,
+      "read_by_seq": null
+    },
+    {
+      "id": "ivn_00000000000000000000000000000004",
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "ordinal": 2,
+      "action": "resume",
+      "text": null,
+      "actor": {
+        "id": "ptc_00000000000000000000000000000003",
+        "display_name": "Priya",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T12:31:08.968Z",
+      "control_state_before": "pause_requested",
+      "control_state_after": "resume_requested",
+      "status": "confirmed",
+      "delivered_at": "2026-11-14T12:31:09.249Z",
+      "confirmed_at": "2026-11-14T12:31:09.727Z",
+      "confirmed_by_seq": 7,
+      "read_at": null,
+      "read_by_seq": null
+    },
+    {
+      "id": "ivn_00000000000000000000000000000005",
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "ordinal": 3,
+      "action": "pause",
+      "text": null,
+      "actor": {
+        "id": "ptc_00000000000000000000000000000003",
+        "display_name": "Priya",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T12:31:10.418Z",
+      "control_state_before": "running",
+      "control_state_after": "pause_requested",
+      "status": "confirmed",
+      "delivered_at": "2026-11-14T12:31:11.249Z",
+      "confirmed_at": "2026-11-14T12:31:11.727Z",
+      "confirmed_by_seq": 12,
+      "read_at": null,
+      "read_by_seq": null
+    },
+    {
+      "id": "ivn_00000000000000000000000000000006",
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "ordinal": 4,
+      "action": "instruct",
+      "text": "Leave TCK-88452 out of the digest. The customer asked us not to share it.",
+      "actor": {
+        "id": "ptc_00000000000000000000000000000003",
+        "display_name": "Priya",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T12:31:24.618Z",
+      "control_state_before": "paused",
+      "control_state_after": "paused",
+      "status": "confirmed",
+      "delivered_at": "2026-11-14T12:31:25.249Z",
+      "confirmed_at": "2026-11-14T12:31:25.727Z",
+      "confirmed_by_seq": 19,
+      "read_at": "2026-11-14T12:31:34.227Z",
+      "read_by_seq": 22
+    },
+    {
+      "id": "ivn_00000000000000000000000000000007",
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "ordinal": 5,
+      "action": "resume",
+      "text": null,
+      "actor": {
+        "id": "ptc_00000000000000000000000000000003",
+        "display_name": "Priya",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T12:31:36.518Z",
+      "control_state_before": "pause_expired",
+      "control_state_after": "resume_requested",
+      "status": "confirmed",
+      "delivered_at": "2026-11-14T12:31:37.249Z",
+      "confirmed_at": "2026-11-14T12:31:37.727Z",
+      "confirmed_by_seq": 24,
+      "read_at": null,
+      "read_by_seq": null
+    },
+    {
+      "id": "ivn_00000000000000000000000000000008",
+      "execution_id": "exe_0000000000000000000000000000006b",
+      "ordinal": 6,
+      "action": "instruct",
+      "text": "Next time, post it in #support-ops as well.",
+      "actor": {
+        "id": "ptc_00000000000000000000000000000003",
+        "display_name": "Priya",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "created_at": "2026-11-14T12:31:38.856Z",
+      "control_state_before": "running",
+      "control_state_after": "running",
+      "status": "not_applied",
+      "delivered_at": null,
+      "confirmed_at": null,
+      "confirmed_by_seq": null,
+      "read_at": null,
+      "read_by_seq": null
+    }
+  ],
+  "total": 6,
+  "limit": 50,
+  "offset": 0
+}

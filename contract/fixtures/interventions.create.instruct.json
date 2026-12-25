@@ -1,0 +1,22 @@
+{
+  "id": "ivn_00000000000000000000000000000001",
+  "execution_id": "exe_0000000000000000000000000000004a",
+  "ordinal": 1,
+  "action": "instruct",
+  "text": "Escalate billing questions to a human instead of auto-replying.",
+  "actor": {
+    "id": "ptc_00000000000000000000000000000001",
+    "display_name": "Dana",
+    "name_verified": false,
+    "role": "controller"
+  },
+  "created_at": "2026-11-14T17:59:58.400Z",
+  "control_state_before": "running",
+  "control_state_after": "running",
+  "status": "sent",
+  "delivered_at": null,
+  "confirmed_at": null,
+  "confirmed_by_seq": null,
+  "read_at": null,
+  "read_by_seq": null
+}

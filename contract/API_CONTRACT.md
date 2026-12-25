@@ -1,4 +1,4 @@
-# Ghostwatch API Contract — v1.2
+# Ghostwatch API Contract — v1.3
 
 **Status:** FROZEN for implementation. Changes only via the contract-change process in `CONTRIBUTING.md` (a PR touching only `contract/`, approved by both Jayden and Adit).
 
@@ -10,9 +10,9 @@ This file is the single source of truth for every byte that crosses the frontend
 
 | Concern | Rule |
 |---|---|
-| Base URL | `http://localhost:8000/api/v1` |
+| Base URL | `http://localhost:8000/api/v1`. Share API (§13): path prefix `/api/v1/share`, served by the **share gateway**, a separate backend process (default `http://127.0.0.1:8002`) that serves nothing else. That includes no `/docs`, `/redoc` or `/openapi.json`. Browsers reach it only on the origin of the page they're on: the frontend forwards `/api/v1/share/*` to the gateway. Share pages use relative URLs. |
 | JSON key casing | `snake_case` everywhere, both directions. The frontend does **not** convert to camelCase. |
-| IDs | Prefixed opaque strings: `agt_`, `exe_`, `stp_`, `evt_`, `anm_`, `inv_`, `rpl_` followed by 32 lowercase hex chars (uuid4 hex). Example: `exe_3f9c2a7e1b4d4e0f9a8b7c6d5e4f3a2b`. Treat as opaque; never parse. |
+| IDs | Prefixed opaque strings: `agt_`, `exe_`, `stp_`, `evt_`, `anm_`, `inv_`, `rpl_`, `shr_` (share link), `ptc_` (participant), `ivn_` (intervention), followed by 32 lowercase hex chars (uuid4 hex). Example: `exe_3f9c2a7e1b4d4e0f9a8b7c6d5e4f3a2b`. Treat as opaque; never parse. |
 | Timestamps | ISO 8601, UTC, millisecond precision, `Z` suffix: `"2026-11-14T10:32:05.123Z"`. Never local time, never epoch numbers. |
 | Durations | Integer milliseconds, field names end in `_ms`. |
 | Money | `cost_usd: number \| null`. `null` means "unknown" (no usage data or no pricing for that model). Never `0` as a stand-in for unknown. |
@@ -21,8 +21,8 @@ This file is the single source of truth for every byte that crosses the frontend
 | Nullability | Every field listed is always present in responses. Optional-ness is expressed as `null`, never by omitting the key. |
 | Pagination | List endpoints take `limit` (default 50, max 200) and `offset` (default 0) and return `Page<T>`. |
 | Sorting | `sort` query param, field name with optional `-` prefix for descending. Default per endpoint is stated below. |
-| Auth (MVP) | Ingestion endpoints (marked 🔑) require `Authorization: Bearer <GHOSTWATCH_API_KEY>`. Dashboard endpoints are unauthenticated on localhost. This is a known MVP limitation and is documented in the README. |
-| CORS | Backend allows origin `http://localhost:3000`. |
+| Auth (MVP) | Ingestion endpoints (marked 🔑) require `Authorization: Bearer <GHOSTWATCH_API_KEY>`. Dashboard endpoints are unauthenticated on localhost. This is a known MVP limitation and is documented in the README. Share API endpoints (🎟️) need the `gw_participant` cookie set by `POST /share/join`. `join` itself needs `Authorization: Bearer <share link token>`. Every 🎟️ endpoint is scoped to the one execution of the link it came from and takes no execution id. Missing, invalid, expired or revoked credentials → `401 unauthorized`. The 🔑 key and the 🎟️ cookie are never interchangeable. |
+| CORS | Backend allows origin `http://localhost:3000`. The gateway sends no CORS headers; the share API is same-origin only. |
 
 ### Error format (every non-2xx response)
 
@@ -40,8 +40,9 @@ This file is the single source of truth for every byte that crosses the frontend
 |---|---|
 | 400 | `bad_request` |
 | 401 | `unauthorized` |
+| 403 | `forbidden` (a viewer called a controller-only endpoint) |
 | 404 | `not_found` |
-| 409 | `conflict`, `execution_already_terminal` |
+| 409 | `conflict`, `execution_already_terminal`, `controller_link_exists`, `controller_link_claimed`, `run_not_controllable`, `invalid_control_transition` |
 | 422 | `validation_error` (`details` = list of `{loc, msg}`), `side_effect_authorization_required` |
 | 500 | `internal_error` (never leak stack traces) |
 | 503 | `llm_unavailable` (only from investigation endpoints, and only when the rule-based fallback is disabled) |
@@ -73,7 +74,15 @@ type ReplayOutcome     = "same_failure" | "different_failure" | "fixed" | "regre
 type StepChange        = "unchanged" | "status_changed" | "output_changed" | "added" | "removed";
 type ReplaySource      = "recorded" | "executed" | "blocked";
 type EventType         = "step.started" | "step.completed" | "step.failed"
-                       | "execution.completed" | "execution.failed" | "execution.timed_out" | "log";
+                       | "execution.completed" | "execution.failed" | "execution.timed_out" | "log"
+                       | "control.paused" | "control.resumed" | "control.pause_expired"
+                       | "control.instruction_received" | "control.instruction_read";
+type ShareRole          = "viewer" | "controller";
+type ControlState       = "running" | "pause_requested" | "paused" | "resume_requested" | "pause_expired";
+type InterventionAction = "pause" | "resume" | "instruct";
+type InterventionStatus = "sent" | "delivered" | "confirmed" | "cancelled" | "not_applied";
+type PauseExpiryReason  = "max_pause" | "ghostwatch_unreachable";
+type StreamEventName    = "hello" | "changed" | "ping" | "end" | "revoked";
 ```
 
 The frontend must handle every value in every enum (a badge, label and colour for each). No "other" fallbacks hiding unknown values. Log them to the console instead.
@@ -193,9 +202,14 @@ interface ExecutionConfig {
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| POST 🔑 | `/executions` | `{agent_id, input, config, tags?, started_at?, replay_of?, replay_id?}` | `201 ExecutionDetail` with `status: "running"` |
+| POST 🔑 | `/executions` | `{agent_id, input, config, tags?, started_at?, replay_of?, replay_id?, controllable?}` | `201 ExecutionDetail` with `status: "running"` |
 | GET | `/executions` | — | `Page<ExecutionSummary>` |
 | GET | `/executions/{execution_id}` | — | `ExecutionDetail` |
+
+`POST /executions`, run control:
+- `controllable` (default `false`) marks a run that accepts pause, resume and instruct.
+- Its SDK polls `GET /executions/{id}/commands` (§14).
+- Replay executions are never controllable: `controllable: true` together with `replay_of` → `422 validation_error`.
 
 `GET /executions` query params (all optional, combinable):
 `agent_id`, `status` (comma-separated list), `started_after`, `started_before` (Timestamps), `min_duration_ms`, `max_duration_ms`, `has_anomaly` (`true|false`), `is_replay` (`true|false`), `replay_of` (ID), `q` (matches execution id prefix or agent name), `sort` (default `-started_at`; allowed `started_at`, `duration_ms`, `tokens_total`, `cost_usd`, each with optional `-`), `limit`, `offset`.
@@ -224,6 +238,11 @@ interface IngestEvent {
 | `execution.failed` | `{error: ErrorInfo}` |
 | `execution.timed_out` | `{}` |
 | `log` | `{level: "debug"\|"info"\|"warning"\|"error", message: string, step_id: ID \| null}` |
+| `control.paused` | `{intervention_id: ID, before: Checkpoint}` (§14). The agent started holding at this checkpoint. It is sent again, with the same pause id, if the agent holds again after an outage while the run is still paused. |
+| `control.resumed` | `{intervention_id: ID, paused_ms: number}`. `paused_ms` is the length of the hold that just ended. It is 0 if the resume cancelled a pause that hadn't taken effect yet. |
+| `control.pause_expired` | `{intervention_id: ID, reason: PauseExpiryReason, paused_ms: number}`. Carries the pause's id and ends the current hold, whose length is in `paused_ms`. From then on, steps without side effects continue and tools with side effects fail with error type `SideEffectBlocked` until a resume. |
+| `control.instruction_received` | `{intervention_id: ID}` |
+| `control.instruction_read` | `{intervention_ids: ID[]}`. The agent's code called `instructions()`. |
 
 | Method | Path | Body | Response |
 |---|---|---|---|
@@ -236,6 +255,14 @@ Processing rules:
 4. A `step.completed`/`step.failed` for an unknown `step_id` gets `422 validation_error`.
 5. On a terminal event, the backend synchronously: computes `ended_at`, `duration_ms`, token totals and cost, then runs the anomaly engine for that execution. If status is `failed` or `timed_out`, or any anomaly ≥ `high` was raised, it queues an investigation with trigger `auto_failure` / `auto_anomaly`.
 6. Execution token totals = sum of step tokens (null if no step reported tokens).
+7. `control.*` events never create steps and never change `status`.
+   - They are accepted only for executions created with `controllable: true`, and only when every intervention id belongs to that execution and is of the right kind: a `pause` for `paused` and `pause_expired`, a `resume` for `resumed`, an `instruct` for `instruction_*`. Otherwise the batch gets `422 validation_error`.
+8. Ingesting a `control.*` event sets the referenced intervention's `confirmed_at` and `confirmed_by_seq` from the first such event, or its `read_at` and `read_by_seq` for `instruction_read`. A `control.resumed` that cancelled a pause sets that pause's status to `cancelled`. It also sets the run's `ControlState`:
+   - `paused` → `paused`
+   - `resumed` → `running`
+   - `pause_expired` → `pause_expired`
+   - `instruction_*` → no state change
+   - Exception: while the state is `resume_requested`, a `paused` or `pause_expired` that arrives late leaves it there. Only `resumed` ends it.
 
 ---
 
@@ -302,7 +329,7 @@ interface Anomaly {
   agent_name: string;
   execution_id: ID | null;   // for agent-level anomalies such as repeated_timeouts: the most recent related execution; null only if none exists
   detected_at: Timestamp;
-  rule_id: string;           // e.g. "duration_spike.v1"
+  rule_id: string;           // e.g. "duration_spike.v2"
   title: string;             // ≤ 80 chars: "Duration 4.2× above baseline"
   explanation: string;       // deterministic template text explaining why the rule fired, including the threshold
   evidence: Evidence[];      // ≥ 1 item, always
@@ -315,20 +342,25 @@ interface Anomaly {
 | GET | `/anomalies/{anomaly_id}` | — | `Anomaly` |
 | PATCH | `/anomalies/{anomaly_id}` | `{status: AnomalyStatus}` | `Anomaly` (P1) |
 
-**Rules (v1, deterministic).** "Baseline" means the agent's last 20 **completed** executions, excluding the one being evaluated and excluding replays. Any rule that needs a baseline is skipped when there are fewer than 5 baseline runs (the backend logs the skip). Thresholds live in one backend config module so they are easy to show and tune.
+**Rules (v1, deterministic).** "Baseline" means the agent's last 20 **completed** executions, excluding the one being evaluated, excluding replays and excluding executions with at least one intervention (§14). Any rule that needs a baseline is skipped when there are fewer than 5 baseline runs (the backend logs the skip). Thresholds live in one backend config module so they are easy to show and tune.
 
 | `type` | Fires when | Severity |
 |---|---|---|
-| `duration_spike` | `duration_ms > max(3 × baseline_median, 1.5 × baseline_p95)` | medium; high if > 5× median |
+| `duration_spike` | `duration_ms − paused_ms > max(3 × baseline_median, 1.5 × baseline_p95)` | medium; high if > 5× median |
 | `token_spike` | `tokens_total > max(2 × baseline_median, baseline_p95)` | medium; high if > 4× median |
 | `repeated_tool_failure` | same `tool_name` has ≥ 3 failed steps in one execution, **or** the agent's last 3 executions all failed on a step with the same `tool_name` | high |
 | `excessive_retries` | any step has `attempt ≥ 3`, or the sum of `(attempt - 1)` over the execution is ≥ 5 | medium |
 | `repeated_timeouts` | ≥ 3 of the agent's last 10 executions are `timed_out` (agent-level, `execution_id` = most recent one) | high |
 | `ghost_completion` | status is `completed` **and** any of: a step is still `running`; `config.expected_steps` contains a name with no `completed` step; zero steps recorded | **critical** (Ghostwatch's signature detection: the agent says it finished but the evidence says it didn't) |
-| `stale_execution` | status `running` with no event received for `config.timeout_ms` (default 300000). The backend sweeper marks it `timed_out` and records this anomaly. | high |
+| `stale_execution` | status `running` with no event received for `config.timeout_ms` (default 300000). The backend sweeper marks it `timed_out` and records this anomaly. While a run is being held, its SDK's polls count too, see below. | high |
 | `unexpected_pattern` | the execution's step-type signature (ordered list of `type:name`) contains a `tool_name` never seen in the baseline, **or** `step_count > 2 × baseline max step_count` | low |
 
 `explanation` example (template-generated, never LLM): `"Execution took 41,250 ms. Baseline median for research-assistant is 9,800 ms over 20 runs (p95 12,400 ms). Rule fires above max(3× median, 1.5× p95) = 29,400 ms."`
+
+**Runs that people can control (§14):**
+- **`duration_spike` (rule id `duration_spike.v2`):** compares `duration_ms − RunControl.paused_ms`, which is `duration_ms` for runs that never paused. When `paused_ms > 0`, the explanation names it: "… of which 41,000 ms were paused and are not counted." The evidence's `observed` is then `{duration_ms, paused_ms}` instead of a number.
+- **`stale_execution` (rule id `stale_execution.v2`):** while a run is really being held, a `GET /executions/{id}/commands` call from its SDK counts as a sign of life. That is from `control.paused` until `control.resumed` or `control.pause_expired`, whatever has been requested in between. The sweeper times the run out `timeout_ms` after the later of its last event and its last poll, and the evidence also has `last_poll_at`. For every other run, the rule is unchanged.
+- **Blocked tools:** a tool call refused with `SideEffectBlocked` is a failed step, so it counts in `repeated_tool_failure` and `excessive_retries` like any other failure.
 
 ---
 
@@ -502,3 +534,190 @@ Lifecycle: `pending` → (worker claims) `claimed` → worker creates an executi
 | 1.0 | 2026-11-14 | Initial contract. Additions over the product spec's suggested endpoints: `/stats/*`, `/executions/{id}/events` (GET), `/investigations` (list), `/replays*`, `/anomalies/{id}`, `/health`. Reason: the dashboard needs aggregates and lists that the suggested endpoints didn't cover, and replay needs a worker handshake. | Jayden, Adit |
 | 1.1 | 2026-11-14 | §8: corrected the comment on `Anomaly.execution_id`. It said the field is null for agent-level anomalies, which contradicted the rule table in the same section (`repeated_timeouts`: `execution_id` = most recent one). It now says the field holds the most recent related execution for agent-level anomalies and is null only if none exists. Clarification only: the type is still `ID \| null`, and no field, endpoint or enum changed. | Jayden (made before Adit's kickoff; Adit to confirm) |
 | 1.2 | 2026-11-15 | §10 sandbox rule clarified, because the v1.1 wording ("no tool executes for real") made outcome `fixed` impossible: a fixed agent runs past the point where the original failed and reaches calls that were never recorded. Now: recorded calls return their recording; an unrecorded call runs only if it is an LLM call or a tool declared `side_effects: false`; any other tool (including one that does not declare `side_effects`) is blocked with `SandboxRecordingMissing`. Additive: enum `ReplaySource`; every step of a replay execution carries `metadata.replay_source`; `StepDiff` gains `replay_source`. No field was removed or renamed. | Jayden (Adit to confirm) |
+| 1.3 | 2026-12-25 | Multiplayer M1. §13 Share API on a separate gateway process; §14 run control (share links, interventions, SDK command poll); 5 `control.*` event types; `POST /executions` gains `controllable`; new error codes and ID prefixes. §8: baselines exclude intervened runs, `duration_spike.v2` uses active time, `stale_execution.v2` treats a paused run's command polls as signs of life (identical for non-controllable runs). No v1.2 field, endpoint or response changed. | Jayden, Adit |
+
+---
+
+## 13. Share API
+
+The base is `/api/v1`, so `/share/join` is `/api/v1/share/join`. Every endpoint here is served only by the share gateway.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| POST | `/share/join` | header `Authorization: Bearer <link token>`; body `{display_name: string}` (1–40 chars, trimmed) | `200 ShareSession` and `Set-Cookie: gw_participant=…`. If the browser already holds a valid cookie for this link, it returns that participant (rejoin). A controller link already claimed by another participant → `409 controller_link_claimed`. |
+| GET 🎟️ | `/share/session` | — | `ShareSession` |
+| GET 🎟️ | `/share/trace` | — | `Trace` (§6) of the link's execution |
+| GET 🎟️ | `/share/events` | `after_seq?`, `limit`, `offset` | Page of the raw events of that execution, in the §6 events shape, sorted by `seq`. With `after_seq`, only later events are returned and counted in `total` |
+| GET 🎟️ | `/share/control` | — | `RunControl` |
+| GET 🎟️ | `/share/interventions` | `limit`, `offset` | `Page<Intervention>`, sorted by `ordinal` |
+| POST 🎟️ | `/share/interventions` | `{action: InterventionAction, text?: string, client_request_id: string}` | `201 Intervention`; `200` with the original row if `client_request_id` was already used by this participant. Viewer → `403 forbidden`. Run not controllable → `409 run_not_controllable`. Not allowed from the current state → `409 invalid_control_transition`. Run terminal → `409 execution_already_terminal`. `text` is required for `instruct` (1–2000 chars) and must be null otherwise. |
+| GET 🎟️ | `/share/hint` | — | `StreamHint` (the polling fallback) |
+| GET 🎟️ | `/share/stream` | — | `text/event-stream`, described below |
+
+**Allowed transitions:**
+- `pause`: from `running`.
+- `resume`: from `pause_requested`, `paused` or `pause_expired`.
+- `instruct`: from any state while the run is not terminal.
+
+**Cookie.** `gw_participant` is an opaque secret, stored hashed.
+- Attributes: `HttpOnly; SameSite=Strict; Path=/api/v1/share`. It is `Secure` when the forwarder says the page was loaded over HTTPS (`X-Forwarded-Proto: https`). The gateway itself only ever sees plain HTTP.
+- `Max-Age` runs until the link expires.
+- There is one per browser. Joining a second link replaces the first seat, and a controller who does that has lost control: the owner has to revoke the link and make a new one. Trying both roles on one computer takes two browser profiles.
+- A browser that rejoins keeps the name it first joined with.
+
+**Requests.**
+- Credentials are checked first, so a request without valid ones gets `401` whatever else is wrong with it.
+- POST bodies must be `application/json` and at most 64 KB, otherwise `400 bad_request`.
+
+**The forwarder** (frontend, `/api/v1/share/*` → the gateway):
+- It passes `Authorization`, `Cookie` and `Set-Cookie` through.
+- It sets `X-Forwarded-Proto` itself, to the scheme of `SHARE_PUBLIC_ORIGIN` (`https` or `http`), and never takes it over from the request. Behind a tunnel the forwarder only ever sees plain HTTP, so it can't find out by itself.
+- `SHARE_PUBLIC_ORIGIN` is the origin people open, for example `https://demo.example`. The backend already uses it to build `join_url`, and the share-only frontend must be started with the same value. If it is empty, there is no public origin and the forwarder sends `http`.
+- With an `https` origin, open the share page through that origin, also on the host's own computer: some browsers refuse a `Secure` cookie on `http://localhost`.
+- It does not buffer or compress the stream, and it closes its request to the gateway when the browser leaves.
+
+**Stream.**
+- Headers: `Cache-Control: no-cache, no-transform` and `X-Accel-Buffering: no`.
+- The server first sends `retry: 3000`, then `event: hello` with a `StreamHint`.
+- After that it sends `event: changed` with a fresh `StreamHint` whenever any field of it has changed. Changes are coalesced, at most one frame per 250 ms.
+- After 15 s without a frame it sends `event: ping`, also with the current `StreamHint`. It is a real event and not an SSE comment, because `EventSource` never shows comments to the page.
+- When the execution is terminal, it sends `event: end` with the final hint and closes. A stream opened after that gets `hello` and then `end`.
+- When the link is revoked or expires, it sends `event: revoked` with data `{}` and closes.
+- Every frame but `revoked` carries the whole snapshot, so there is no `Last-Event-ID`.
+- **Client rules:**
+  - Handle every `StreamHint` the same way, whichever frame or poll it came in. If `last_seq` has moved, refetch the trace (and the events, if shown). If `control_revision` has moved, refetch `/share/control` and `/share/interventions`.
+  - Call `close()` on `end` and on `revoked`. Otherwise `EventSource` reconnects every 3 s.
+  - `EventSource` cannot see a `401`. If the stream does not open, ask `GET /share/session`.
+  - If nothing arrives for 35 s, which is two missed pings, reconnect.
+  - After 2 failed reconnects, poll `/share/hint` every 3 s, and retry the stream every 30 s.
+
+**Known limit (M1).** A shared trace can mention the agent's other runs: an agent-level anomaly lists the ids and statuses of earlier ones, and rules that use a baseline quote its tool names and medians. It never contains their inputs, outputs or errors, and no share route accepts an id. The share page shows such ids as plain text and doesn't link to them. That is acceptable for demo data and has to go before anyone shares real runs.
+
+---
+
+## 14. Run control
+
+```ts
+interface ParticipantRef {
+  id: ID;                          // ptc_
+  display_name: string;
+  name_verified: boolean;          // always false in v1.3: names are typed by the user, never checked
+  role: ShareRole;
+}
+
+interface ShareLink {
+  id: ID;                          // shr_
+  execution_id: ID;
+  role: ShareRole;
+  label: string | null;
+  created_at: Timestamp;
+  expires_at: Timestamp;           // default created_at + 24 h; at most 7 days
+  revoked_at: Timestamp | null;
+  claimed_by: ParticipantRef | null;   // controller links: who claimed it; always null for viewer links
+  participant_count: number;
+}
+
+interface ShareLinkCreated {
+  link: ShareLink;
+  token: string;                   // "gws_" + 43 base64url chars. Returned once, never stored in plain text
+  join_path: string;               // "/live#t=<token>". The token is in the fragment, so it is never sent in a page request
+  join_url: string | null;         // join_path on the backend's configured public origin; null if none is configured
+}
+
+interface ShareSession {
+  participant: ParticipantRef;
+  execution_id: ID;
+  agent_name: string;
+  link_expires_at: Timestamp;
+}
+
+interface Checkpoint {
+  step_type: StepType;
+  name: string;                    // the step, tool or LLM call that was about to start
+}
+
+interface RunControl {
+  execution_id: ID;
+  controllable: boolean;
+  state: ControlState | null;      // null when controllable is false. After the run has ended: its last value
+  paused_ms: number;               // sum of paused_ms over control.resumed and control.pause_expired events; 0 if never paused.
+                                   // A hold still open when the run ends counts up to the terminal event
+  paused_since: Timestamp | null;  // set while state is "paused"; null once the run has ended
+  held_before: Checkpoint | null;  // what the agent is held before; set exactly while paused_since is
+  sdk_last_poll_at: Timestamp | null;
+  controller: ParticipantRef | null;   // v1.3: whoever claimed the active controller link
+  last_intervention_ordinal: number;   // 0 if none
+}
+
+interface Intervention {
+  id: ID;                          // ivn_
+  execution_id: ID;
+  ordinal: number;                 // 1-based within the execution
+  action: InterventionAction;
+  text: string | null;             // the instruction, for "instruct"
+  actor: ParticipantRef;
+  created_at: Timestamp;
+  control_state_before: ControlState;
+  control_state_after: ControlState;   // the requested state, e.g. "pause_requested"
+  status: InterventionStatus;
+  delivered_at: Timestamp | null;      // the SDK fetched it from /commands
+  confirmed_at: Timestamp | null;      // the SDK's control.* event for it was ingested
+  confirmed_by_seq: number | null;     // that event's seq in this execution's event log
+  read_at: Timestamp | null;           // "instruct" only: control.instruction_read was ingested
+  read_by_seq: number | null;
+}
+
+interface StreamHint {
+  execution_id: ID;
+  execution_status: ExecutionStatus;
+  last_seq: number;                    // 0 if no events yet
+  last_intervention_ordinal: number;
+  control_revision: number;            // goes up whenever RunControl or an Intervention changes; see below
+  control_state: ControlState | null;
+}
+
+interface Command {
+  intervention_id: ID;
+  ordinal: number;
+  action: InterventionAction;
+  text: string | null;
+  created_at: Timestamp;
+}
+
+interface CommandBatch {
+  execution_id: ID;
+  control_state: ControlState;
+  commands: Command[];                 // ordinal > after_ordinal, ascending
+}
+```
+
+**Intervention rows.** The identity, action, text, time and before/after states of a row never change. Only the delivery fields (`status`, `delivered_at`, `confirmed_*`, `read_*`) are filled in, each once.
+- `status` goes `sent` → `delivered` → `confirmed`.
+- It is `cancelled` for a pause that a later resume superseded before it took effect.
+- It is `not_applied` if the run ended before the SDK confirmed it. `delivered_at` shows whether the SDK had fetched it.
+
+**`control_revision`.** It goes up whenever anything in the run's `RunControl` or in one of its `Intervention` rows changes. That includes a command being delivered, confirmed, read, cancelled or not applied, and somebody claiming, losing or being cut off from the controller link.
+- The only exception is `sdk_last_poll_at`. It changes about once a second while the agent runs, and it would wake every page each time. A page that shows it refetches `/share/control` on a timer; pings don't come while other frames do.
+- It never goes down. Only compare it with the value you had: the size of a step means nothing, and it can go up when nothing you can see has changed.
+- A controller link that expires is not a write, so an open stream reports it with its next frame, at most 15 s later.
+- It is 0 for runs that are not controllable.
+
+**After the run has ended.** `state` keeps the last value it had, for good. A completed run can say `running`, or `paused` if it ended during a pause. It says nothing about the run any more, so decide by the execution's status first: `execution_status` in the hint, `status` in the trace. The control bar is then off, whatever `state` says. `paused_since` and `held_before` are null, `paused_ms` is final, and every request that wasn't confirmed is `not_applied`. The same goes for `control_state` in `StreamHint`.
+
+The endpoints below are on the main API, which is local and never served by the gateway. Dashboard endpoints are unauthenticated, per §0.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| POST | `/executions/{execution_id}/share-links` | `{role: ShareRole, label?: string, expires_in_ms?: number}` | `201 ShareLinkCreated`. Errors: an active controller link already exists → `409 controller_link_exists`; controller link for a non-controllable run → `409 run_not_controllable`; controller link for a terminal run → `409 execution_already_terminal`. Viewer links work on any run. An expired controller link does not count as active: making a new one sets the old one's `revoked_at` to its `expires_at`. |
+| GET | `/executions/{execution_id}/share-links` | `limit`, `offset` | `Page<ShareLink>`, default sort `-created_at` |
+| DELETE | `/executions/{execution_id}/share-links/{link_id}` | — | `200 ShareLink` with `revoked_at` set (idempotent). That link's participants get `401` on their next request, and their streams receive `revoked`. |
+| GET | `/executions/{execution_id}/control` | — | `RunControl` (`controllable: false` for ordinary runs) |
+| GET | `/executions/{execution_id}/interventions` | `limit`, `offset` | `Page<Intervention>`, sorted by `ordinal` |
+| GET 🔑 | `/executions/{execution_id}/commands` | `after_ordinal` (default 0) | `CommandBatch`. Sets `delivered_at` on returned rows that don't have it yet. Not controllable → `409 run_not_controllable`. A run that has ended still answers, so the SDK does not mistake the end for an outage. |
+
+**SDK behaviour.** This note is informative: the SDK is documented in `docs/API.md`. It is included because the UI shows its effects.
+- A controllable run polls `/commands` about once a second.
+- It applies commands at checkpoints: before a step, a tool call or an LLM call.
+- `paused` and `pause_expired` both block tools with side effects. Tools that don't declare `side_effects` count as having them.
+- A blocked tool shows in the trace as a failed tool step with error type `SideEffectBlocked`.
+- A pause can hold the agent right before a tool it has already decided to call. After a resume that call runs first, and only then does the agent read an instruction sent during the pause. `RunControl.held_before` says what the agent is held before, so the control bar can warn: "Paused right before issue_refund. Resuming runs it."

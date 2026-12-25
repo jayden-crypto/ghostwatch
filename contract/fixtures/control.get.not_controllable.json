@@ -1,0 +1,11 @@
+{
+  "execution_id": "exe_00000000000000000000000000000008",
+  "controllable": false,
+  "state": null,
+  "paused_ms": 0,
+  "paused_since": null,
+  "held_before": null,
+  "sdk_last_poll_at": null,
+  "controller": null,
+  "last_intervention_ordinal": 0
+}

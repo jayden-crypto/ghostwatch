@@ -1,0 +1,19 @@
+[
+  {
+    "after_ms": 0,
+    "event": "hello",
+    "data": {
+      "execution_id": "exe_0000000000000000000000000000004a",
+      "execution_status": "running",
+      "last_seq": 4,
+      "last_intervention_ordinal": 2,
+      "control_revision": 6,
+      "control_state": "pause_requested"
+    }
+  },
+  {
+    "after_ms": 100,
+    "event": "revoked",
+    "data": {}
+  }
+]
