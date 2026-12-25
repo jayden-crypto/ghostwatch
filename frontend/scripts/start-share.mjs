@@ -18,19 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import next from "next";
 
-/** Exact paths, then prefixes, that the share-only server serves. */
-const SHARE_PATHS = new Set(["/live", "/favicon.ico"]);
-const SHARE_PREFIXES = ["/_next/static/", "/api/v1/share/"];
-
-/**
- * Whether a request path is served. Anything encoded or relative (`%2e`, `%2f`, `..`, a backslash) is
- * refused outright, so no spelling of a dashboard path can slip past the list.
- */
-export function isServedWhenShareOnly(rawPath) {
-  const pathname = rawPath.split("?")[0];
-  if (/%2e|%2f|%5c|\\|\/\.\.?(\/|$)/i.test(pathname)) return false;
-  return SHARE_PATHS.has(pathname) || SHARE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
-}
+import { isServedWhenShareOnly, SHARE_ONLY_MARKER } from "../lib/share-paths.ts";
 
 function option(args, names, fallback) {
   const at = args.findIndex((arg) => names.includes(arg));
@@ -42,7 +30,7 @@ const port = Number(option(args, ["-p", "--port"], process.env.PORT ?? "3001"));
 const hostname = option(args, ["-H", "--hostname"], "127.0.0.1");
 
 process.env.NODE_ENV = "production";
-process.env.SHARE_ONLY = "1"; // read by the forwarder's route handler, in this same process
+globalThis[SHARE_ONLY_MARKER] = true; // read by the forwarder's route handler, in this same process
 
 const app = next({ dev: false, dir: join(dirname(fileURLToPath(import.meta.url)), ".."), hostname, port });
 const handle = app.getRequestHandler();

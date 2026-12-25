@@ -37,7 +37,8 @@ export default defineConfig({
       command: `npm run build && npm run start -- -p ${DASHBOARD_PORT}`,
       url: `http://localhost:${DASHBOARD_PORT}`,
       // Mock mode whatever a local .env.local says: process env wins over env files.
-      env: { NEXT_PUBLIC_API_MODE: "mock" },
+      // SHARE_ONLY=1 must not turn the forwarder on: only start:share can (e2e/share-only.spec.ts).
+      env: { NEXT_PUBLIC_API_MODE: "mock", SHARE_ONLY: "1" },
       reuseExistingServer: false,
       timeout: 240_000,
     },

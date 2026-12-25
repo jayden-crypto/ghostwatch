@@ -3,10 +3,11 @@
  * call, at request time: the dashboard and the share-only server are one production build started
  * twice, so none of this may be fixed when the app is built. Never imported by browser code.
  */
+import { SHARE_ONLY_MARKER } from "./share-paths";
 
-/** True in the share-only server (`npm run start:share`, which sets SHARE_ONLY=1 in its own process). */
+/** True only in the share-only server (`npm run start:share`), which marks its own process before Next starts. */
 export function isShareOnly(): boolean {
-  return process.env.SHARE_ONLY === "1";
+  return (globalThis as Record<symbol, unknown>)[SHARE_ONLY_MARKER] === true;
 }
 
 /** The share gateway's fixed address. It never comes from a request. */

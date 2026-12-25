@@ -1,7 +1,7 @@
 /**
  * The share-only server (plan §2, contract §13): the same build as the dashboard, started with
  * `npm run start:share`, in front of a fake gateway (e2e/fake-share-gateway.mjs). These are HTTP checks
- * against a real `next start`, because buffering and compression only show up there.
+ * against the real server process, because buffering and compression only show up there.
  */
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -46,9 +46,9 @@ test.describe("share-only mode", () => {
       "/_next/data/x/executions.json",
       "/live/x",
       "/nope",
-      // Other spellings of a dashboard path, through an allowed prefix.
+      // Encoded slashes through an allowed prefix (raw dot segments are unit-tested in lib/share-paths.test.ts:
+      // this client resolves them before sending).
       "/_next/static/..%2F..%2Fexecutions",
-      "/_next/static/%2e%2e/%2e%2e/executions",
       "/api/v1/share/..%2Fexecutions",
       "/%6Cive",
     ];
@@ -68,7 +68,8 @@ test.describe("share-only mode", () => {
     const asset = (await home.text()).match(/\/_next\/static\/[^"']+\.js/)?.[0];
     expect(asset).toBeTruthy();
     expect((await request.get(`${SHARE}${asset}`)).status()).toBe(200);
-    // The dashboard has the forwarder route too, but only the share-only server forwards.
+    // The dashboard has the forwarder route too, but only the share-only server forwards, whatever the
+    // environment says (the dashboard server here is started with SHARE_ONLY=1 to show it).
     expect((await request.get(`${DASHBOARD}/api/v1/share/session`)).status()).toBe(404);
     expect((await request.get(`${SHARE}/live`)).status()).not.toBe(500);
   });
