@@ -4,9 +4,9 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from app.schemas.common import ContractModel, EventId, Json, StepId, Timestamp
+from app.schemas.common import ContractModel, EventId, InterventionId, Json, StepId, Timestamp
 from app.schemas.common import InputTimestamp as EventTime
-from app.schemas.enums import EventType, ExecutionStatus, StepType
+from app.schemas.enums import EventType, ExecutionStatus, PauseExpiryReason, StepType
 
 
 class ErrorInfoInput(ContractModel):
@@ -59,6 +59,35 @@ class LogPayload(ContractModel):
     step_id: StepId | None = None
 
 
+class Checkpoint(ContractModel):
+    step_type: StepType
+    name: str
+
+
+class ControlPausedPayload(ContractModel):
+    intervention_id: InterventionId
+    before: Checkpoint
+
+
+class ControlResumedPayload(ContractModel):
+    intervention_id: InterventionId
+    paused_ms: int = Field(ge=0)
+
+
+class ControlPauseExpiredPayload(ContractModel):
+    intervention_id: InterventionId
+    reason: PauseExpiryReason
+    paused_ms: int = Field(ge=0)
+
+
+class ControlInstructionReceivedPayload(ContractModel):
+    intervention_id: InterventionId
+
+
+class ControlInstructionReadPayload(ContractModel):
+    intervention_ids: list[InterventionId] = Field(min_length=1)
+
+
 class _Event(ContractModel):
     seq: int = Field(ge=1)
     timestamp: EventTime
@@ -99,8 +128,44 @@ class Log(_Event):
     payload: LogPayload
 
 
+class ControlPaused(_Event):
+    type: Literal["control.paused"]
+    payload: ControlPausedPayload
+
+
+class ControlResumed(_Event):
+    type: Literal["control.resumed"]
+    payload: ControlResumedPayload
+
+
+class ControlPauseExpired(_Event):
+    type: Literal["control.pause_expired"]
+    payload: ControlPauseExpiredPayload
+
+
+class ControlInstructionReceived(_Event):
+    type: Literal["control.instruction_received"]
+    payload: ControlInstructionReceivedPayload
+
+
+class ControlInstructionRead(_Event):
+    type: Literal["control.instruction_read"]
+    payload: ControlInstructionReadPayload
+
+
+ControlEvent = (
+    ControlPaused | ControlResumed | ControlPauseExpired | ControlInstructionReceived | ControlInstructionRead
+)
+
 IngestEvent = Annotated[
-    StepStarted | StepCompleted | StepFailed | ExecutionCompleted | ExecutionFailed | ExecutionTimedOut | Log,
+    StepStarted
+    | StepCompleted
+    | StepFailed
+    | ExecutionCompleted
+    | ExecutionFailed
+    | ExecutionTimedOut
+    | Log
+    | ControlEvent,
     Field(discriminator="type"),
 ]
 

@@ -26,19 +26,22 @@ class AnomalyDraft:
     title: str
     explanation: str
     evidence: list[dict[str, Any]]
+    version: int = 1  # goes up when the rule's definition changes
 
     @property
     def rule_id(self) -> str:
-        return f"{self.type}.v1"
+        return f"{self.type}.v{self.version}"
 
 
 @dataclass(frozen=True)
 class StaleInfo:
-    """Set by the sweeper when it times out an execution that stopped sending events."""
+    """Set by the sweeper when it times out an execution that stopped giving signs of life."""
 
     last_event_at: datetime
     timeout_ms: int
-    idle_ms: int
+    idle_ms: int  # since the last event or, for a run that was held, since the last poll if that is later
+    held: bool = False  # paused, and held at a checkpoint
+    last_poll_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,7 @@ class RuleInput:
     recent_runs: Sequence[RecentRun]  # newest first; the first one is this execution
     agent_slug: str
     stale: StaleInfo | None = None
+    paused_ms: int = 0
 
 
 def _number(value: float) -> str:
@@ -91,7 +95,10 @@ def _spike(
     p95_factor: float,
     high_factor: float,
     rule_input: RuleInput,
+    paused_ms: int = 0,
+    version: int = 1,
 ) -> AnomalyDraft | None:
+    """`observed` is compared with the baseline. `paused_ms` is what was already taken out of it."""
     threshold = max(median_factor * median, p95_factor * p95)
     if observed <= threshold:
         return None
@@ -103,12 +110,15 @@ def _spike(
         else f"{quantity.capitalize()} above a zero baseline"
     )
     verb = "took" if unit == "ms" else "used"
+    paused = f", of which {_number(paused_ms)} ms were paused and are not counted" if paused_ms else ""
     return AnomalyDraft(
         type=anomaly_type,
+        version=version,
         severity=severity,
         title=title,
         explanation=(
-            f"Execution {verb} {_number(observed)} {unit}. Baseline median for {rule_input.agent_slug} is "
+            f"Execution {verb} {_number(observed + paused_ms)} {unit}{paused}. "
+            f"Baseline median for {rule_input.agent_slug} is "
             f"{_number(median)} {unit} over {_plural(len(values), 'run')} (p95 {_number(p95)} {unit}). "
             f"Rule fires above max({_number(median_factor)}× median, {p95_term}) = "
             f"{_number(threshold)} {unit}. "
@@ -120,7 +130,7 @@ def _spike(
                 f"{quantity.capitalize()} of this execution",
                 ref_id=rule_input.execution.id,
                 field=field,
-                observed=observed,
+                observed={field: observed + paused_ms, "paused_ms": paused_ms} if paused_ms else observed,
                 expected=threshold,
             ),
             _evidence(
@@ -137,12 +147,13 @@ def duration_spike(rule_input: RuleInput) -> AnomalyDraft | None:
     duration, baseline = rule_input.execution.duration_ms, rule_input.baseline
     if duration is None or not baseline.is_sufficient:
         return None
+    paused_ms = rule_input.paused_ms
     return _spike(
         anomaly_type="duration_spike",
         quantity="duration",
         unit="ms",
         field="duration_ms",
-        observed=duration,
+        observed=max(duration - paused_ms, 0),  # time the agent spent waiting for a person is not its own
         values=baseline.durations_ms,
         median=baseline.duration_median,
         p95=baseline.duration_p95,
@@ -150,6 +161,8 @@ def duration_spike(rule_input: RuleInput) -> AnomalyDraft | None:
         p95_factor=t.DURATION_SPIKE_P95_FACTOR,
         high_factor=t.DURATION_SPIKE_HIGH_MEDIAN_FACTOR,
         rule_input=rule_input,
+        paused_ms=paused_ms,
+        version=2,
     )
 
 
@@ -381,24 +394,33 @@ def stale_execution(rule_input: RuleInput) -> AnomalyDraft | None:
     stale = rule_input.stale
     if stale is None:
         return None
+    was, sign = "running", "event"
+    seen = f"last event received at {format_timestamp(stale.last_event_at)}"
+    observed = {"last_event_at": format_timestamp(stale.last_event_at), "idle_ms": stale.idle_ms}
+    if stale.held:
+        # A held agent has nothing to report, so its SDK's polls count as well.
+        last_poll_at = format_timestamp(stale.last_poll_at) if stale.last_poll_at else None
+        was, sign = "paused", "event or command poll"
+        seen += f", last poll at {last_poll_at}" if last_poll_at else ", no poll received"
+        observed["last_poll_at"] = last_poll_at
     return AnomalyDraft(
         type="stale_execution",
+        version=2,
         severity="high",
-        title=f"No event for {_number(stale.idle_ms)} ms; marked timed out",
+        title=f"No {sign} for {_number(stale.idle_ms)} ms; marked timed out",
         explanation=(
-            f"The execution was running and sent no event for {_number(stale.idle_ms)} ms "
-            f"(last event received at "
-            f"{format_timestamp(stale.last_event_at)}). Rule fires after config.timeout_ms = "
-            f"{_number(stale.timeout_ms)} ms without an event; Ghostwatch then marked the execution "
+            f"The execution was {was} and sent no {sign} for {_number(stale.idle_ms)} ms "
+            f"({seen}). Rule fires after config.timeout_ms = "
+            f"{_number(stale.timeout_ms)} ms without an {sign}; Ghostwatch then marked the execution "
             "timed_out."
         ),
         evidence=[
             _evidence(
                 "execution",
-                "Time since the last event was received",
+                f"Time since the last {sign} was received",
                 ref_id=rule_input.execution.id,
                 field="last_event_at",
-                observed={"last_event_at": format_timestamp(stale.last_event_at), "idle_ms": stale.idle_ms},
+                observed=observed,
                 expected={"timeout_ms": stale.timeout_ms},
             )
         ],

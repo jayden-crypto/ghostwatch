@@ -1,0 +1,186 @@
+"""The shared-run demo: the real agent and SDK, steered by a person through a share link.
+
+Everything the person does goes through the gateway with the cookie they got for their link, and
+everything asserted was recorded by the backend from events the agent sent.
+"""
+
+import importlib
+import threading
+from collections.abc import Callable, Iterator
+from types import SimpleNamespace
+
+import httpx2
+import pytest
+
+from app.config import REPO_ROOT, get_settings
+from app.schemas.common import Page
+from app.schemas.run_control import Intervention, StreamHint
+from app.schemas.traces import Trace
+from app.share_gateway import create_share_app
+from tests.conftest import serve
+from tests.test_conformance import validate
+from tests.test_control_e2e import wait_for
+
+WITHIN_POLICY = ["ORD-3101", "ORD-3103", "ORD-3104", "ORD-3106", "ORD-3107", "ORD-3108"]
+AGAINST_POLICY = ["ORD-3102", "ORD-3105"]
+
+
+class Person:
+    """Somebody with a share link and nothing else."""
+
+    def __init__(self, gateway: str, link: str, name: str) -> None:
+        self.http = httpx2.Client(base_url=gateway, timeout=10)
+        token = link.partition("#t=")[2]
+        joined = self.http.post(
+            "/share/join", json={"display_name": name}, headers={"Authorization": f"Bearer {token}"}
+        )
+        assert joined.status_code == 200, joined.text
+        self._requests = 0
+
+    def do(self, action: str, text: str | None = None) -> Intervention:
+        self._requests += 1
+        body = {"action": action, "text": text, "client_request_id": f"r-{self._requests}"}
+        response = self.http.post("/share/interventions", json=body)
+        assert response.status_code == 201, response.text
+        return validate(Intervention, response.content)
+
+    def state(self) -> str:
+        return validate(StreamHint, self.http.get("/share/hint").content).control_state
+
+    def trail(self) -> list[Intervention]:
+        return validate(Page[Intervention], self.http.get("/share/interventions").content).items
+
+    def pause(self) -> None:
+        """Pause, and return once the agent's SDK knows, so that the agent cannot get past it."""
+        asked = self.do("pause")
+        assert wait_for(lambda: self._find(asked.id).status != "sent")
+
+    def _find(self, intervention_id: str) -> Intervention:
+        return next(row for row in self.trail() if row.id == intervention_id)
+
+
+@pytest.fixture
+def demo(live_api: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "demo"))
+    monkeypatch.setenv("GHOSTWATCH_API_URL", live_api)
+    monkeypatch.setenv("GHOSTWATCH_API_KEY", get_settings().ghostwatch_api_key)
+    desk = importlib.import_module("agents.refund_desk")
+    script = importlib.import_module("share_demo")
+    gw = importlib.import_module("ghostwatch")
+    monkeypatch.setattr(importlib.import_module("ghostwatch.control"), "POLL_INTERVAL", 0.05)
+    monkeypatch.setattr(desk.orders, "latency", 0.0)
+    monkeypatch.setattr(desk.llm, "latency", 0.0)
+    desk.orders.refunded.clear()
+    gw.init(
+        agent=desk.AGENT, api_url=live_api, api_key=get_settings().ghostwatch_api_key, flush_interval=0.05
+    )
+    with serve(create_share_app()) as gateway, httpx2.Client(base_url=live_api) as http:
+
+        def trace() -> Trace:
+            assert gw.flush(10)
+            return validate(Trace, http.get(f"/executions/{gw.last_execution().id}/trace").content)
+
+        people: list[Person] = []
+
+        def join(link: str, name: str) -> Person:
+            people.append(Person(gateway, link, name))
+            return people[-1]
+
+        yield SimpleNamespace(desk=desk, script=script, gw=gw, join=join, trace=trace)
+        for person in people:
+            person.http.close()
+
+
+def before_looking_up(
+    demo: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, order_id: str, act: Callable[[], None]
+) -> None:
+    """Call `act` when the agent gets to this order, while the lookup is still running."""
+    look_up = demo.desk.orders.get
+
+    def get(wanted: str) -> dict:
+        if wanted == order_id:
+            act()
+        return look_up(wanted)
+
+    monkeypatch.setattr(demo.desk.orders, "get", get)
+
+
+def test_left_alone_the_agent_follows_its_policy(demo: SimpleNamespace) -> None:
+    output = demo.desk.run({"requests": demo.script.REQUESTS})
+    assert output["refunded"] == demo.desk.orders.refunded == WITHIN_POLICY
+    assert list(output["needs_approval"]) == AGAINST_POLICY
+    trace = demo.trace()
+    assert (trace.execution.status, trace.anomalies) == ("completed", [])
+
+
+def test_people_pause_instruct_and_resume_the_run(
+    demo: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    people: dict[str, Person] = {}
+
+    def everybody_joins(run: object) -> None:
+        links = demo.script.share(run)
+        people.update(
+            dana=demo.join(links["controller"], "Dana"),
+            sam=demo.join(links["viewer"], "Sam"),
+        )
+
+    def while_paused() -> None:
+        dana, sam = people["dana"], people["sam"]
+        assert wait_for(lambda: sam.state() == "paused")  # the viewer sees it too
+        dana.do("instruct", "Leave the rest to me, please.")
+        dana.do("resume")
+
+    helper = threading.Thread(target=while_paused)
+
+    def pause() -> None:
+        people["dana"].pause()
+        helper.start()
+
+    before_looking_up(demo, monkeypatch, "ORD-3104", pause)
+    output = demo.desk.run({"requests": demo.script.REQUESTS}, on_start=everybody_joins)
+    helper.join(10)
+
+    # The pause fell in the middle of the fourth request, whose refund was next.
+    assert output["refunded"] == demo.desk.orders.refunded == ["ORD-3101", "ORD-3103"]
+    assert output["needs_approval"]["ORD-3104"] == 'instructed: "Leave the rest to me, please."'
+    assert set(output["refunded"]) | set(output["needs_approval"]) == {
+        r["order_id"] for r in demo.script.REQUESTS
+    }
+
+    trace = demo.trace()
+    assert (trace.execution.status, trace.anomalies) == ("completed", [])
+    trail = people["sam"].trail()
+    assert [(row.action, row.status, row.actor.display_name) for row in trail] == [
+        ("pause", "confirmed", "Dana"),
+        ("instruct", "confirmed", "Dana"),
+        ("resume", "confirmed", "Dana"),
+    ]
+    assert trail[1].read_at is not None
+    demo.script.report(trace.execution.id)
+    assert '2. Dana: instruct "Leave the rest to me, please." -> confirmed' in capsys.readouterr().out
+
+
+def test_no_refund_is_paid_while_a_pause_is_unresolved(
+    demo: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pause runs into its limit and nobody comes back: the agent goes on, the money does not."""
+    execution = demo.gw.execution
+    monkeypatch.setattr(demo.gw, "execution", lambda **options: execution(**options, max_pause_s=0.3))
+    people: list[Person] = []
+
+    def dana_joins(run: object) -> None:
+        people.append(demo.join(demo.script.share(run)["controller"], "Dana"))
+
+    before_looking_up(demo, monkeypatch, "ORD-3104", lambda: people[0].pause())
+    output = demo.desk.run({"requests": demo.script.REQUESTS}, on_start=dana_joins)
+
+    assert output["refunded"] == demo.desk.orders.refunded == ["ORD-3101", "ORD-3103"]
+    for order_id in set(WITHIN_POLICY) - set(output["refunded"]):
+        assert "issue_refund was not run: this run was paused" in output["needs_approval"][order_id]
+    trace = demo.trace()
+    assert trace.execution.status == "completed"
+    blocked = [step for step in trace.steps if step.name == "issue_refund" and step.status == "failed"]
+    assert [step.error.type for step in blocked] == ["SideEffectBlocked"] * 4
+    # To the rules these are four failed calls of one tool in a row, and they say so.
+    assert {anomaly.type for anomaly in trace.anomalies} == {"repeated_tool_failure", "excessive_retries"}

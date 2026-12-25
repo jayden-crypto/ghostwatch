@@ -1,0 +1,147 @@
+"""Contract §13 and §14 (draft v1.3, not approved yet): sharing a run and controlling it."""
+
+from typing import Annotated, Self
+
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
+
+from app.schemas.common import (
+    ContractModel,
+    ExecutionId,
+    InterventionId,
+    ParticipantId,
+    ShareLinkId,
+    Timestamp,
+)
+from app.schemas.enums import (
+    ControlState,
+    ExecutionStatus,
+    InterventionAction,
+    InterventionStatus,
+    ShareRole,
+)
+from app.schemas.events import Checkpoint
+
+HOUR_MS = 3_600_000
+
+
+def _storable(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("must not contain a NUL character")  # Postgres cannot store one
+    return value
+
+
+Typed = Annotated[str, AfterValidator(_storable)]  # typed in by a person, anywhere on the internet
+
+
+class ShareLinkCreate(ContractModel):
+    role: ShareRole
+    label: Typed | None = None
+    expires_in_ms: int = Field(default=24 * HOUR_MS, ge=1, le=7 * 24 * HOUR_MS)
+
+
+class JoinRequest(ContractModel):
+    display_name: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=40),
+        AfterValidator(_storable),
+    ]
+
+
+class ParticipantRef(ContractModel):
+    id: ParticipantId
+    display_name: str
+    name_verified: bool  # always false: names are typed by the user, never checked
+    role: ShareRole
+
+
+class ShareLink(ContractModel):
+    id: ShareLinkId
+    execution_id: ExecutionId
+    role: ShareRole
+    label: str | None
+    created_at: Timestamp
+    expires_at: Timestamp
+    revoked_at: Timestamp | None
+    claimed_by: ParticipantRef | None
+    participant_count: int
+
+
+class ShareLinkCreated(ContractModel):
+    link: ShareLink
+    token: str
+    join_path: str
+    join_url: str | None
+
+
+class ShareSession(ContractModel):
+    participant: ParticipantRef
+    execution_id: ExecutionId
+    agent_name: str
+    link_expires_at: Timestamp
+
+
+class StreamHint(ContractModel):
+    execution_id: ExecutionId
+    execution_status: ExecutionStatus
+    last_seq: int
+    last_intervention_ordinal: int
+    control_revision: int
+    control_state: ControlState | None
+
+
+class RunControl(ContractModel):
+    execution_id: ExecutionId
+    controllable: bool
+    state: ControlState | None
+    paused_ms: int
+    paused_since: Timestamp | None
+    held_before: Checkpoint | None
+    sdk_last_poll_at: Timestamp | None
+    controller: ParticipantRef | None
+    last_intervention_ordinal: int
+
+
+class InterventionCreate(ContractModel):
+    action: InterventionAction
+    text: Typed | None = Field(default=None, max_length=2000)
+    client_request_id: Typed = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def _text_belongs_to_instruct(self) -> Self:
+        if self.action == "instruct" and not (self.text and self.text.strip()):
+            raise ValueError("text is required for instruct")
+        if self.action != "instruct" and self.text is not None:
+            raise ValueError(f"text must be null for {self.action}")
+        return self
+
+
+class Intervention(ContractModel):
+    id: InterventionId
+    execution_id: ExecutionId
+    ordinal: int
+    action: InterventionAction
+    text: str | None
+    actor: ParticipantRef
+    created_at: Timestamp
+    control_state_before: ControlState
+    control_state_after: ControlState
+    status: InterventionStatus
+    delivered_at: Timestamp | None
+    confirmed_at: Timestamp | None
+    confirmed_by_seq: int | None
+    read_at: Timestamp | None
+    read_by_seq: int | None
+
+
+class Command(ContractModel):
+    intervention_id: InterventionId
+    ordinal: int
+    action: InterventionAction
+    text: str | None
+    created_at: Timestamp
+
+
+class CommandBatch(ContractModel):
+    execution_id: ExecutionId
+    control_state: ControlState
+    commands: list[Command]

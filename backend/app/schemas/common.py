@@ -42,6 +42,9 @@ EventId = _prefixed_id("evt")
 AnomalyId = _prefixed_id("anm")
 InvestigationId = _prefixed_id("inv")
 ReplayId = _prefixed_id("rpl")
+ShareLinkId = _prefixed_id("shr")
+ParticipantId = _prefixed_id("ptc")
+InterventionId = _prefixed_id("ivn")
 AnyId = Annotated[str, StringConstraints(pattern=r"^(agt|exe|stp|evt|anm|inv|rpl)_[0-9a-f]{32}$")]
 
 # Arbitrary JSON. Values come from parsed request bodies or JSONB columns, so they are JSON already.
@@ -108,9 +111,14 @@ class Evidence(ContractModel):
 ErrorCode = Literal[
     "bad_request",
     "unauthorized",
+    "forbidden",
     "not_found",
     "conflict",
     "execution_already_terminal",
+    "controller_link_exists",
+    "controller_link_claimed",
+    "run_not_controllable",
+    "invalid_control_transition",
     "validation_error",
     "side_effect_authorization_required",
     "internal_error",

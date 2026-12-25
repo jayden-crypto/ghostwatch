@@ -39,7 +39,18 @@ EventType = Literal[
     "execution.failed",
     "execution.timed_out",
     "log",
+    "control.paused",
+    "control.resumed",
+    "control.pause_expired",
+    "control.instruction_received",
+    "control.instruction_read",
 ]
+# Multiplayer (draft contract v1.3, not approved yet), including the control.* event types above.
+ShareRole = Literal["viewer", "controller"]
+ControlState = Literal["running", "pause_requested", "paused", "resume_requested", "pause_expired"]
+InterventionAction = Literal["pause", "resume", "instruct"]
+InterventionStatus = Literal["sent", "delivered", "confirmed", "cancelled", "not_applied"]
+PauseExpiryReason = Literal["max_pause", "ghostwatch_unreachable"]
 
 EXECUTION_STATUSES: tuple[str, ...] = get_args(ExecutionStatus)
 TERMINAL_STATUSES: tuple[str, ...] = ("completed", "failed", "timed_out")

@@ -15,6 +15,16 @@
 
 Recording is fail-open: if Ghostwatch is down, slow or misconfigured, the agent runs exactly as it
 would without the SDK. Exceptions raised by the agent are recorded and then re-raised unchanged.
+
+The one exception is a run that opts in to human control:
+
+    with gw.execution(input=..., controllable=True) as run:
+        for text in run.instructions(): ...
+
+People can pause it, resume it and send it instructions. A pause holds the agent at its next step,
+tool call or LLM call. If the pause cannot be resolved (it runs past `max_pause_s`, or Ghostwatch is
+unreachable for `unreachable_s`), the agent goes on, but tools with side effects raise
+SideEffectBlocked until someone resumes the run.
 """
 
 from __future__ import annotations
@@ -29,6 +39,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ghostwatch.client import NullTransport, Transport
+from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import Execution, Step, current_execution
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
@@ -41,6 +52,7 @@ __all__ = [
     "ReplayNotPossible",
     "ReplayWorker",
     "SandboxRecordingMissing",
+    "SideEffectBlocked",
     "Step",
     "current_execution",
     "execution",
@@ -135,11 +147,32 @@ def execution(
     tags: list[str] | None = None,
     replay_of: str | None = None,
     replay_id: str | None = None,
+    controllable: bool = False,
+    max_pause_s: float = 600.0,
+    unreachable_s: float = 30.0,
 ) -> Execution:
-    """Start recording one run: `with ghostwatch.execution(input=...) as run:`."""
+    """Start recording one run: `with ghostwatch.execution(input=...) as run:`.
+
+    `controllable=True` lets people pause and resume the run and send it instructions while it runs.
+    It needs a server with run control (contract v1.3): an older one refuses to record the run.
+    `max_pause_s` is how long one pause may hold the agent in total, and `unreachable_s` how long a
+    paused agent waits for a Ghostwatch it cannot reach. After either limit the agent goes on, and
+    tools with side effects raise SideEffectBlocked until someone resumes the run. A replay is never
+    controllable.
+    """
     if not _sdk.initialised:
         _sdk.warn_once("execution() used before init(); the agent runs normally but nothing is recorded")
-    return Execution(_sdk, input=input, config=config, tags=tags, replay_of=replay_of, replay_id=replay_id)
+    return Execution(
+        _sdk,
+        input=input,
+        config=config,
+        tags=tags,
+        replay_of=replay_of,
+        replay_id=replay_id,
+        controllable=controllable,
+        max_pause_s=max_pause_s,
+        unreachable_s=unreachable_s,
+    )
 
 
 def last_execution() -> Execution | None:

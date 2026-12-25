@@ -1,0 +1,87 @@
+"""Start a Refund Desk run that people can join, and print the links to it.
+
+    cd demo && uv run python share_demo.py      # with the share stack running
+
+The share stack is a database and two servers of their own:
+
+    cd backend && uv run python -m scripts.share_stack
+
+The run waits until you press Enter, so that everybody can join first.
+"""
+
+from __future__ import annotations
+
+import os
+
+import ghostwatch as gw
+
+import settings
+from agents import refund_desk
+from runner import api_get, api_post
+
+# An address in the environment wins; the one in .env belongs to the dev database and is not used here.
+os.environ.setdefault("GHOSTWATCH_API_URL", "http://127.0.0.1:8001/api/v1")
+
+REQUESTS = [
+    {"order_id": "ORD-3101", "reason": "Arrived broken"},
+    {"order_id": "ORD-3102", "reason": "Too big for the room"},
+    {"order_id": "ORD-3103", "reason": "Armrest is loose"},
+    {"order_id": "ORD-3104", "reason": "Ordered twice"},
+    {"order_id": "ORD-3105", "reason": "Changed my mind"},
+    {"order_id": "ORD-3106", "reason": "Picture is blurry"},
+    {"order_id": "ORD-3107", "reason": "Left side is silent"},
+    {"order_id": "ORD-3108", "reason": "Wrong colour"},
+]
+
+
+def share(run: gw.Execution) -> dict[str, str]:
+    """Make one controller link and one viewer link for the run."""
+    if not gw.flush(timeout=15):
+        raise SystemExit("Ghostwatch did not accept the run, so there is nothing to share.")
+    links = {}
+    for role in ("controller", "viewer"):
+        created = api_post(f"/executions/{run.id}/share-links", {"role": role})
+        links[role] = created["join_url"] or created["join_path"]
+    return links
+
+
+def share_and_wait(run: gw.Execution) -> None:
+    for role, link in share(run).items():
+        print(f"{role:<11}: {link}")
+    print("The controller link works for the first person who opens it; the viewer link for anyone.")
+    # Ghostwatch gives up on a run that sends nothing for this long, and a waiting agent sends nothing.
+    minutes = refund_desk.CONFIG["timeout_ms"] // 60_000
+    input(f"\nPress Enter within {minutes} minutes to let the agent start. ")
+
+
+def report(execution_id: str) -> None:
+    """Print what people did and what the agent confirmed, read back from the API."""
+    entries = api_get(f"/executions/{execution_id}/interventions?limit=200")["items"]
+    print(f"\nAudit trail  : {len(entries)} intervention(s)")
+    for entry in entries:
+        text = f' "{entry["text"]}"' if entry["text"] else ""
+        print(
+            f"  {entry['ordinal']:>2}. {entry['actor']['display_name']}: {entry['action']}{text} -> {entry['status']}"
+        )
+
+
+def main() -> None:
+    try:
+        api_get("/health")
+    except OSError as exc:
+        raise SystemExit(
+            f"Cannot reach Ghostwatch at {settings.api_url()} ({exc}).\n"
+            "Start the share stack first: cd backend && uv run python -m scripts.share_stack"
+        ) from None
+    gw.init(agent=refund_desk.AGENT, api_url=settings.api_url(), api_key=settings.api_key())
+    output = refund_desk.run({"requests": REQUESTS}, on_start=share_and_wait)
+    print(f"\nRefunded     : {', '.join(output['refunded']) or 'none'}")
+    for order_id, why in output["needs_approval"].items():
+        print(f"For approval : {order_id} ({why})")
+    if not gw.flush(timeout=15):
+        raise SystemExit("The agent finished, but Ghostwatch has not received all of it.")
+    report(gw.last_execution().id)
+
+
+if __name__ == "__main__":
+    main()

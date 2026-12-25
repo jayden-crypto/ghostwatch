@@ -60,9 +60,15 @@ def earlier(number: int, status: str = "completed", failed_tools: tuple[str, ...
     return RecentRun(f"exe_{number:032x}", status, frozenset(failed_tools))
 
 
+# Rules whose definition changed for runs that people can pause (draft contract v1.3).
+SECOND_VERSION = {"duration_spike", "stale_execution"}
+
+
 def assert_well_formed(draft: AnomalyDraft, anomaly_type: str, severity: str) -> None:
     """Every draft must be a valid contract Anomaly: >= 1 evidence item, title <= 80 chars, real ids."""
-    assert (draft.type, draft.severity, draft.rule_id) == (anomaly_type, severity, f"{anomaly_type}.v1")
+    version = 2 if anomaly_type in SECOND_VERSION else 1
+    assert (draft.type, draft.severity) == (anomaly_type, severity)
+    assert draft.rule_id == f"{anomaly_type}.v{version}"
     AnomalySchema.model_validate(
         {
             "id": "anm_" + "a" * 32,

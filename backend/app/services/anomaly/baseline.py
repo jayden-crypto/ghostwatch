@@ -4,10 +4,10 @@ import math
 import statistics
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
-from app.models import Execution, Step
+from app.models import Execution, Intervention, Step
 from app.schemas.enums import TERMINAL_STATUSES
 from app.services.anomaly import thresholds
 from app.services.executions import tokens_total
@@ -21,7 +21,11 @@ def percentile_95(values: list[int]) -> int:
 
 @dataclass(frozen=True)
 class Baseline:
-    """The agent's last completed, non-replay executions before the one being evaluated."""
+    """The agent's last completed executions before the one being evaluated.
+
+    Replays are left out, and so are runs a person stepped into: how long those took and what they
+    did is not how the agent behaves on its own.
+    """
 
     durations_ms: list[int] = field(default_factory=list)
     token_totals: list[int] = field(default_factory=list)  # only runs that reported tokens
@@ -82,7 +86,11 @@ def _history(execution: Execution):
 def load_baseline(session: Session, execution: Execution) -> Baseline:
     runs = session.scalars(
         _history(execution)
-        .where(Execution.status == "completed", Execution.id != execution.id)
+        .where(
+            Execution.status == "completed",
+            Execution.id != execution.id,
+            ~exists().where(Intervention.execution_id == Execution.id),
+        )
         .order_by(Execution.started_at.desc(), Execution.id.desc())
         .limit(thresholds.BASELINE_SIZE)
     ).all()

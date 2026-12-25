@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app import ids
-from app.models import Agent, Anomaly, Execution, Step
+from app.models import Agent, Anomaly, Execution, RunControl, Step
 from app.services.anomaly import thresholds
 from app.services.anomaly.baseline import load_baseline, load_recent_runs
 from app.services.anomaly.rules import BASELINE_RULES, RULES, RuleInput, StaleInfo
@@ -26,6 +26,7 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
         select(Step).where(Step.execution_id == execution.id).order_by(Step.ordinal)
     ).all()
     baseline = load_baseline(session, execution)
+    control = session.get(RunControl, execution.id)
     rule_input = RuleInput(
         execution=execution,
         steps=steps,
@@ -33,6 +34,7 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
         recent_runs=load_recent_runs(session, execution),
         agent_slug=session.scalar(select(Agent.slug).where(Agent.id == execution.agent_id)),
         stale=stale,
+        paused_ms=control.paused_ms if control else 0,
     )
     if not baseline.is_sufficient:
         logger.info(

@@ -7,22 +7,54 @@ suite on purpose: either add its operation below or rename the fixture.
 The pairs are the names the fixtures in contract/fixtures/ use (X1, PR #35): one name per endpoint.
 Requesting a replay is `replays.create`, the raw event log is `executions.events`, and the ingest
 response is `executions.ingest`.
+
+The run-control and sharing names belong to the draft contract v1.3. They are mapped ahead of their
+fixtures so that the contract change passes this suite as it lands.
 """
 
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 
 from app.schemas.agents import Agent
 from app.schemas.anomalies import Anomaly
-from app.schemas.common import ErrorEnvelope, Page
+from app.schemas.common import ContractModel, ErrorEnvelope, Page
 from app.schemas.events import IngestResponse, StoredEvent
 from app.schemas.executions import ExecutionDetail, ExecutionSummary
 from app.schemas.health import Health
 from app.schemas.investigations import Investigation
 from app.schemas.replays import Replay, ReplayClaim
+from app.schemas.run_control import (
+    CommandBatch,
+    Intervention,
+    RunControl,
+    ShareLink,
+    ShareLinkCreated,
+    ShareSession,
+    StreamHint,
+)
 from app.schemas.stats import StatsOverview, StatsTimeseries
 from app.schemas.traces import Trace
+
+
+class _Nothing(ContractModel):
+    pass
+
+
+class _HintFrame(ContractModel):
+    after_ms: int
+    event: Literal["hello", "changed", "ping", "end"]
+    data: StreamHint
+
+
+class _RevokedFrame(ContractModel):
+    after_ms: int
+    event: Literal["revoked"]
+    data: _Nothing
+
+
+# How a fixture writes down a stream: its frames, and when each arrives after the stream opened.
+StreamFrame = Annotated[_HintFrame | _RevokedFrame, Field(discriminator="event")]
 
 SCHEMAS: dict[tuple[str, str], Any] = {
     ("agents", "list"): Page[Agent],
@@ -47,6 +79,21 @@ SCHEMAS: dict[tuple[str, str], Any] = {
     ("replays", "create"): Replay,
     ("replays", "claim"): ReplayClaim,
     ("health", "get"): Health,
+    ("share_links", "create"): ShareLinkCreated,
+    ("share_links", "list"): Page[ShareLink],
+    ("share_links", "revoke"): ShareLink,
+    ("share", "join"): ShareSession,
+    ("share", "session"): ShareSession,
+    ("share", "trace"): Trace,
+    ("share", "events"): Page[StoredEvent],
+    ("share", "control"): RunControl,
+    ("share", "interventions"): Page[Intervention],
+    ("share", "hint"): StreamHint,
+    ("share", "stream"): list[StreamFrame],
+    ("control", "get"): RunControl,
+    ("interventions", "list"): Page[Intervention],
+    ("interventions", "create"): Intervention,
+    ("commands", "list"): CommandBatch,
 }
 
 

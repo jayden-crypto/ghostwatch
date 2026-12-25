@@ -3,11 +3,12 @@
 The rules quote these values in their explanations, so changing a number here changes the text too.
 """
 
-# Baseline: the agent's most recent completed, non-replay executions before the one being evaluated.
+# Baseline: the agent's most recent completed executions before the one being evaluated, without
+# replays and without runs that have an intervention.
 BASELINE_SIZE = 20
 MIN_BASELINE_RUNS = 5  # rules that need a baseline are skipped below this
 
-# duration_spike: duration_ms > max(3 x median, 1.5 x p95); high above 5 x median.
+# duration_spike: duration_ms - paused_ms > max(3 x median, 1.5 x p95); high above 5 x median.
 DURATION_SPIKE_MEDIAN_FACTOR = 3
 DURATION_SPIKE_P95_FACTOR = 1.5
 DURATION_SPIKE_HIGH_MEDIAN_FACTOR = 5
@@ -31,6 +32,7 @@ TIMEOUTS_LIMIT = 3
 TIMEOUTS_WINDOW = 10
 
 # stale_execution: running with no event for config.timeout_ms; this default applies when it is null.
+# While a paused run is held, its SDK's command polls count like events.
 DEFAULT_TIMEOUT_MS = 300_000
 
 # unexpected_pattern: step_count > 2 x the largest baseline step_count (or a tool never seen before).

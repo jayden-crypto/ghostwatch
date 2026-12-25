@@ -101,15 +101,31 @@ def auth() -> dict[str, str]:
     return {"Authorization": f"Bearer {get_settings().ghostwatch_api_key}"}
 
 
-@pytest.fixture
-def live_api(migrated_database: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """The app served by uvicorn on a free port. It commits for real, so the tables are emptied after."""
+def reset_sdk() -> None:
+    """Stop the SDK's sender and forget the last run, so the next test starts from nothing."""
+    gw._sdk.transport.close(timeout=1)
+    gw._sdk.transport = NullTransport()
+    gw._sdk.initialised = False
+    gw._sdk.last_execution = None
+
+
+def empty_tables() -> None:
+    """For tests that commit for real."""
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("TRUNCATE replays, investigations, anomalies, steps, events, executions, agents CASCADE")
+        )
+
+
+@contextlib.contextmanager
+def serve(app: FastAPI) -> Iterator[str]:
+    """The app served by uvicorn on a free port, as http://127.0.0.1:<port>/api/v1."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    monkeypatch.setenv("SWEEPER_INTERVAL_SECONDS", "0.1")
-    get_settings.cache_clear()
-    server = uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=1)
+    )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
@@ -118,14 +134,19 @@ def live_api(migrated_database: None, monkeypatch: pytest.MonkeyPatch) -> Iterat
             thread.join(0.01)
         yield f"http://127.0.0.1:{port}/api/v1"
     finally:
-        gw._sdk.transport.close(timeout=1)
-        gw._sdk.transport = NullTransport()
-        gw._sdk.initialised = False
-        gw._sdk.last_execution = None
         server.should_exit = True
         thread.join(10)
+
+
+@pytest.fixture
+def live_api(migrated_database: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """The real API over HTTP. It commits for real, so the tables are emptied after."""
+    monkeypatch.setenv("SWEEPER_INTERVAL_SECONDS", "0.1")
+    get_settings.cache_clear()
+    try:
+        with serve(create_app()) as url:
+            yield url
+            reset_sdk()
+    finally:
         get_settings.cache_clear()
-        with get_engine().begin() as connection:
-            connection.execute(
-                text("TRUNCATE replays, investigations, anomalies, steps, events, executions, agents CASCADE")
-            )
+        empty_tables()
