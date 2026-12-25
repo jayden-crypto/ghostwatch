@@ -1,10 +1,12 @@
 """The shared-run demo: the real agent and SDK, steered by a person through a share link.
 
 Everything the person does goes through the gateway with the cookie they got for their link, and
-everything asserted was recorded by the backend from events the agent sent.
+everything asserted was recorded by the backend from events the agent sent. The local model is a fake
+server: these tests are about what the agent does with its answers, not about how good they are.
 """
 
 import importlib
+import json
 import threading
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ from app.schemas.run_control import Intervention, StreamHint
 from app.schemas.traces import Trace
 from app.share_gateway import create_share_app
 from tests.conftest import serve
+from tests.fake_ollama import FakeOllama, decision, fake_ollama
 from tests.test_conformance import validate
 from tests.test_control_e2e import wait_for
 
@@ -184,3 +187,152 @@ def test_no_refund_is_paid_while_a_pause_is_unresolved(
     assert [step.error.type for step in blocked] == ["SideEffectBlocked"] * 4
     # To the rules these are four failed calls of one tool in a row, and they say so.
     assert {anomaly.type for anomaly in trace.anomalies} == {"repeated_tool_failure", "excessive_retries"}
+
+
+# -- with a local model --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def ollama() -> Iterator[FakeOllama]:
+    with fake_ollama() as fake:
+        yield fake
+
+
+def local_model(demo: SimpleNamespace, ollama: FakeOllama) -> object:
+    return demo.desk.LocalModel("small:4b", url=ollama.url)
+
+
+def holds_what_it_is_told_to(facts: dict) -> str:
+    """A model that understands exactly one instruction."""
+    if (
+        "Hold the monitor arm." in facts["instructions_from_supervisors"]
+        and facts["order"]["item"] == "Monitor arm"
+    ):
+        return decision("ask_for_approval", "my supervisor wants to see the monitor arm")
+    return decision("refund")
+
+
+def test_the_model_decides_within_the_policy(demo: SimpleNamespace, ollama: FakeOllama) -> None:
+    """This one answers "refund" to everything, and still nothing is paid against policy."""
+    output = demo.desk.run({"requests": demo.script.REQUESTS}, model=local_model(demo, ollama))
+    assert output["refunded"] == demo.desk.orders.refunded == WITHIN_POLICY
+    assert output["needs_approval"] == {
+        "ORD-3102": "over the 200 limit",
+        "ORD-3105": "delivered more than 30 days ago",
+    }
+    assert "switched_to_script" not in output
+
+    trace = demo.trace()
+    assert (trace.execution.status, trace.anomalies) == ("completed", [])
+    assert (trace.execution.config.model, trace.execution.config.params["mode"]) == (
+        "small:4b",
+        "local_model",
+    )
+    calls = [step for step in trace.steps if step.type == "llm_call"]
+    assert {(c.name, c.model, c.tokens_input, c.tokens_output) for c in calls} == {
+        ("assess_request", "small:4b", 321, 45)
+    }
+    assert len(calls) == len(demo.script.REQUESTS)
+    assert trace.execution.cost_usd is None  # unknown, not free
+
+
+def test_an_instruction_sent_while_the_model_thinks_counts_before_the_refund(
+    demo: SimpleNamespace, ollama: FakeOllama
+) -> None:
+    """The pause holds the agent after the decision and before the money, so the decision is made again."""
+    people: list[Person] = []
+    helpers: list[threading.Thread] = []
+
+    def dana_joins(run: object) -> None:
+        people.append(demo.join(demo.script.share(run)["controller"], "Dana"))
+
+    def while_paused() -> None:
+        assert wait_for(lambda: people[0].state() == "paused")
+        people[0].do("instruct", "Hold the monitor arm.")
+        people[0].do("resume")
+
+    def think(facts: dict) -> str:
+        if facts["order"]["item"] == "Monitor arm" and not helpers:
+            people[0].pause()
+            helpers.append(threading.Thread(target=while_paused))
+            helpers[0].start()
+        return holds_what_it_is_told_to(facts)
+
+    ollama.answer = think
+    output = demo.desk.run(
+        {"requests": demo.script.REQUESTS}, model=local_model(demo, ollama), on_start=dana_joins
+    )
+    helpers[0].join(10)
+
+    assert output["refunded"] == demo.desk.orders.refunded == [o for o in WITHIN_POLICY if o != "ORD-3104"]
+    assert (
+        output["needs_approval"]["ORD-3104"] == "small:4b decided: my supervisor wants to see the monitor arm"
+    )
+    prompts = [json.loads(chat["messages"][-1]["content"]) for chat in ollama.chats]
+    about_it = [p["instructions_from_supervisors"] for p in prompts if p["order"]["item"] == "Monitor arm"]
+    assert about_it == [[], ["Hold the monitor arm."]]
+    trace = demo.trace()
+    assert (trace.execution.status, trace.anomalies) == ("completed", [])
+    assert [(row.action, row.status) for row in people[0].trail()] == [
+        ("pause", "confirmed"),
+        ("instruct", "confirmed"),
+        ("resume", "confirmed"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        ((500, {"error": "out of memory"}), "Ollama answered 500"),
+        ("I would refund it.", "not the JSON it was asked for"),
+        (decision("refund_twice"), "not one of its actions"),
+    ],
+)
+def test_the_script_takes_over_when_the_model_fails(
+    demo: SimpleNamespace, ollama: FakeOllama, answer: str | tuple[int, dict], why: str
+) -> None:
+    ollama.answer = lambda facts: answer if facts["order"]["order_id"] == "ORD-3103" else decision("refund")
+    output = demo.desk.run({"requests": demo.script.REQUESTS}, model=local_model(demo, ollama))
+    assert output["refunded"] == demo.desk.orders.refunded == WITHIN_POLICY
+    assert output["switched_to_script"]["at"] == "ORD-3103"
+    assert why in output["switched_to_script"]["why"]
+    assert len(ollama.chats) == 3  # it is not asked again
+
+    trace = demo.trace()
+    assert (trace.execution.status, trace.anomalies) == ("completed", [])
+    [switch] = [step for step in trace.steps if step.name == "switch_to_script"]
+    assert switch.output == {"why": output["switched_to_script"]["why"]}
+    calls = [step for step in trace.steps if step.type == "llm_call"]
+    assert [step.model for step in calls] == ["small:4b"] * 3 + ["demo-llm-1"] * 6
+    if isinstance(answer, tuple):
+        assert (calls[2].status, calls[2].error.type) == ("failed", "ModelUnavailable")
+    else:  # it did answer, so that is what the trace shows
+        assert (calls[2].status, calls[2].output, calls[2].tokens_input) == (
+            "completed",
+            {"text": answer},
+            321,
+        )
+
+
+def test_after_the_model_fails_an_instruction_holds_every_refund(
+    demo: SimpleNamespace, ollama: FakeOllama
+) -> None:
+    """The model understood that only one order was meant. The script cannot, so it pays nothing more."""
+    people: list[Person] = []
+
+    def dana_instructs(run: object) -> None:
+        people.append(demo.join(demo.script.share(run)["controller"], "Dana"))
+        sent = people[0].do("instruct", "Hold the monitor arm.")
+        assert wait_for(lambda: people[0]._find(sent.id).status != "sent")
+
+    ollama.answer = lambda facts: (
+        (500, {"error": "gone"})
+        if facts["order"]["order_id"] == "ORD-3106"
+        else holds_what_it_is_told_to(facts)
+    )
+    output = demo.desk.run(
+        {"requests": demo.script.REQUESTS}, model=local_model(demo, ollama), on_start=dana_instructs
+    )
+    assert output["refunded"] == demo.desk.orders.refunded == ["ORD-3101", "ORD-3103"]
+    for order_id in ("ORD-3106", "ORD-3107", "ORD-3108"):
+        assert output["needs_approval"][order_id] == 'instructed: "Hold the monitor arm."'
