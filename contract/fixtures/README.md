@@ -63,7 +63,7 @@ Routine healthy runs that form the baselines:
 | `investigations.get.timeout.json` | `timed_out` | Confirmed by signature `timeout_in_step`; has an evidence gap (too few baseline runs) |
 | `investigations.get.probable.json` | `token_spike` | Provider `fable`: two LLM hypotheses, one with a contradicting fact; root cause `probable` |
 | `investigations.get.insufficient_evidence.json` | `replay_different_failure` | No signature matched and no hypothesis: `insufficient_evidence` |
-| `investigations.get.intervened.json` | `steered` | Trigger `manual`: one fact per intervention, with evidence of kind `intervention`; no root cause |
+| `investigations.get.intervened.json` | `steered` | Trigger `manual`: one fact per intervention, with evidence of kind `intervention`; no root cause. Not in `investigations.list.json`: it is from after this snapshot |
 | `investigations.get.failed.json` | `fetch_failed` | The investigation itself failed |
 | `investigations.create.json`, `.get.queued`, `.get.running`, `.get.manual_result` | `rate_limit` | One manual investigation in the states a client polls through. Not in `investigations.list.json`: in this snapshot nobody has started it |
 
