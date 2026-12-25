@@ -21,7 +21,7 @@ export function toQuery(params: object | undefined): string {
 }
 
 export function createLiveApi(baseUrl: string, fetcher: typeof fetch = fetch): GhostwatchApi {
-  async function request<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
+  async function request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
     const url = `${baseUrl}${path}`;
     let response: Response;
     try {
@@ -74,6 +74,11 @@ export function createLiveApi(baseUrl: string, fetcher: typeof fetch = fetch): G
     listReplays: (params) => request("GET", `/replays${toQuery(params)}`),
     getReplay: (replayId) => request("GET", `/replays/${id(replayId)}`),
     createReplay: (executionId, body) => request("POST", `/executions/${id(executionId)}/replay`, body),
+    createShareLink: (executionId, body) => request("POST", `/executions/${id(executionId)}/share-links`, body),
+    listShareLinks: (executionId, params) => request("GET", `/executions/${id(executionId)}/share-links${toQuery(params)}`),
+    revokeShareLink: (executionId, linkId) => request("DELETE", `/executions/${id(executionId)}/share-links/${id(linkId)}`),
+    getControl: (executionId) => request("GET", `/executions/${id(executionId)}/control`),
+    listInterventions: (executionId, params) => request("GET", `/executions/${id(executionId)}/interventions${toQuery(params)}`),
   };
 }
 

@@ -55,6 +55,23 @@ describe("live adapter", () => {
     ]);
   });
 
+  it("calls the §14 share-link and control paths", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => json(200, {}));
+    const api = createLiveApi(BASE, fetcher);
+    await api.createShareLink("exe_1", { role: "viewer", label: "Team" });
+    await api.listShareLinks("exe_1", { limit: 20 });
+    await api.revokeShareLink("exe_1", "shr_1");
+    await api.getControl("exe_1");
+    await api.listInterventions("exe_1", { offset: 50 });
+    expect(fetcher.mock.calls.map(([url, init]) => [init?.method, url, init?.body])).toEqual([
+      ["POST", `${BASE}/executions/exe_1/share-links`, '{"role":"viewer","label":"Team"}'],
+      ["GET", `${BASE}/executions/exe_1/share-links?limit=20`, undefined],
+      ["DELETE", `${BASE}/executions/exe_1/share-links/shr_1`, undefined],
+      ["GET", `${BASE}/executions/exe_1/control`, undefined],
+      ["GET", `${BASE}/executions/exe_1/interventions?offset=50`, undefined],
+    ]);
+  });
+
   it("turns the error envelope into an ApiError carrying its code, message and details", async () => {
     const envelope = { error: { code: "validation_error", message: "Request validation failed.", details: [{ loc: ["body", "mode"], msg: "bad" }] } };
     const api = createLiveApi(BASE, async () => json(422, envelope));
