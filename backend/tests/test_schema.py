@@ -326,7 +326,6 @@ def test_downgrade_and_upgrade_round_trip(migrated_database: None) -> None:
     assert set(inspect(get_engine()).get_table_names()) == TABLES | {"alembic_version"}
 
 
-# The last three are in the draft contract v1.3, which is not approved yet.
 PREFIXES = {
     ids.AGENT, ids.EXECUTION, ids.STEP, ids.EVENT, ids.ANOMALY, ids.INVESTIGATION, ids.REPLAY,
     ids.SHARE_LINK, ids.PARTICIPANT, ids.INTERVENTION,
