@@ -154,6 +154,7 @@ interface ControlRow {
   heldBefore: Checkpoint | null;
   /** The pause the current hold belongs to. */
   heldPause: ID | null;
+  /** Writes to the run's control and interventions. The hint adds the controller changes to it. */
   revision: number;
   lastPollAt: number | null;
 }
@@ -259,28 +260,43 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     if (!control) {
       return { ...fixtures["control.get.not_controllable"], execution_id: id };
     }
-    const ended = isTerminal(id);
+    // Only while paused: after a resume is sent the agent may still be held, but the contract no
+    // longer reports it (backend control.py, `held`). Ended runs report no hold at all.
+    const held = !isTerminal(id) && control.state === "paused" && control.heldSince !== null;
     return {
       execution_id: id,
       controllable: true,
       state: control.state,
       paused_ms: control.pausedMs,
-      paused_since: ended || control.heldSince === null ? null : iso(control.heldSince),
-      held_before: ended || control.heldSince === null ? null : control.heldBefore,
+      paused_since: held ? iso(control.heldSince!) : null,
+      held_before: held ? control.heldBefore : null,
       sdk_last_poll_at: control.lastPollAt === null ? null : iso(control.lastPollAt),
       controller: controllerOf(id),
       last_intervention_ordinal: lastOrdinal(id),
     };
   }
 
+  /**
+   * Who the controller is changes without a write when a link expires, so, as the backend does
+   * (live.py `controller_changes`), the hint counts the seats taken on controller links and the
+   * controller links that ended. Neither count ever goes down.
+   */
+  const controllerChanges = (id: ID) =>
+    [...links.values()]
+      .filter((row) => row.link.execution_id === id && row.link.role === "controller")
+      .reduce((sum, row) => sum + seatsOf(row.link.id).length + (isActive(row) ? 0 : 1), 0);
+
   const hintOf = (id: ID): StreamHint => ({
     execution_id: id,
     execution_status: execution(id)!.status,
     last_seq: lastSeq(id),
     last_intervention_ordinal: lastOrdinal(id),
-    control_revision: controls.get(id)?.revision ?? 0,
+    control_revision: (controls.get(id)?.revision ?? 0) + controllerChanges(id),
     control_state: controls.get(id)?.state ?? null,
   });
+
+  // The fixtures' revisions already include the controller changes of the seeded links.
+  for (const [id, control] of controls) control.revision -= controllerChanges(id);
 
   // ── Change notification ───────────────────────────────────────────────────
   const listeners = new Set<() => void>();
@@ -462,8 +478,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       const row = links.get(linkId);
       if (!row || row.link.execution_id !== id) return fail("not_found", `Share link ${linkId} does not exist.`);
       if (row.link.revoked_at === null) {
-        row.link.revoked_at = iso(now());
-        if (row.link.role === "controller" && seatsOf(linkId).length) bump(id); // the controller is cut off
+        row.link.revoked_at = iso(now()); // counted by the hint, so no bump here
         notify();
       }
       return buildLink(row);
@@ -578,10 +593,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     };
     seats.set(seat.ref.id, seat);
     cookie = seat.ref.id; // one seat per browser: the previous one is left behind
-    if (row.link.role === "controller") {
-      bump(row.link.execution_id); // the run has a controller now
-      notify();
-    }
+    if (row.link.role === "controller") notify(); // the hint counts the new seat
     return sessionOf(seat);
   }
 

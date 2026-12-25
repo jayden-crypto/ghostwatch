@@ -150,6 +150,17 @@ describe("the simulated SDK", () => {
     expect(row.read_by_seq).toBeGreaterThan(row.confirmed_by_seq!);
   });
 
+  it("stops reporting the hold once a resume is sent, while the agent is still held", async () => {
+    const { share } = setup();
+    await ok(share.control());
+    await wait(SDK_POLL_MS); // the seeded pause takes effect
+    const paused = await ok(share.control());
+    expect(paused.state).toBe("paused");
+    expect(paused.held_before).not.toBeNull();
+    await ok(share.createIntervention({ action: "resume", client_request_id: ticket() }));
+    expect(await ok(share.control())).toMatchObject({ state: "resume_requested", paused_since: null, held_before: null });
+  });
+
   it("cancels a pause that a resume overtook", async () => {
     const { share } = setup();
     // The resume comes before the checkpoint that would apply the seeded pause.
@@ -230,6 +241,30 @@ describe("share links", () => {
     expect(created).toMatchObject({ join_path: `/live#t=${created.token}`, join_url: null, link: { role: "controller", label: "Pager" } });
     const joined = await ok(share.join(created.token, { display_name: "Lee" }));
     expect((await ok(api.getControl(RUNNING))).controller).toEqual(joined.participant);
+  });
+
+  it("starts with the fixture hint, and moves it when a claimed controller link expires", async () => {
+    const { api, share } = setup();
+    expect((await ok(share.hint())).control_revision).toBe(fixtures["share.hint"].control_revision);
+
+    await ok(api.revokeShareLink(RUNNING, fixtures["share_links.create.controller"].link.id));
+    const created = await ok(api.createShareLink(RUNNING, { role: "controller", expires_in_ms: 5_500 }));
+    await ok(share.join(created.token, { display_name: "Lee" }));
+    await ok(share.join(VIEWER_TOKEN, { display_name: "Sam" })); // this browser watches from here on
+    expect((await ok(api.getControl(RUNNING))).controller?.display_name).toBe("Lee");
+
+    // The simulated SDK polls on whole seconds, so nothing else changes between these two reads.
+    await wait(5_400);
+    const before = (await ok(share.hint())).control_revision;
+    await wait(200);
+    expect((await ok(api.getControl(RUNNING))).controller).toBeNull();
+    const after = (await ok(share.hint())).control_revision;
+    expect(after).toBe(before + 1);
+
+    // A new controller link marks the expired one revoked; the count must not go down.
+    await wait(200);
+    await ok(api.createShareLink(RUNNING, { role: "controller" }));
+    expect((await ok(share.hint())).control_revision).toBe(after);
   });
 
   it("refuses controller links on runs that cannot be controlled, but shares them for viewing", async () => {
