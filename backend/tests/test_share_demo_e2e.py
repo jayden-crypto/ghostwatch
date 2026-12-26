@@ -280,12 +280,42 @@ def test_an_instruction_sent_while_the_model_thinks_counts_before_the_refund(
     ]
 
 
+def test_a_refund_waits_for_a_person_when_instructions_keep_arriving(
+    demo: SimpleNamespace, ollama: FakeOllama
+) -> None:
+    """Otherwise somebody who keeps writing would keep the model deciding about one refund for ever."""
+    people: list[Person] = []
+
+    def dana_joins(run: object) -> None:
+        people.append(demo.join(demo.script.share(run)["controller"], "Dana"))
+
+    def think(facts: dict) -> str:
+        if facts["order"]["item"] == "Monitor arm":
+            sent = people[0].do("instruct", f"Thought {len(ollama.chats)}")
+            assert wait_for(lambda: people[0]._find(sent.id).status != "sent")
+        return decision("refund")
+
+    ollama.answer = think
+    output = demo.desk.run(
+        {"requests": demo.script.REQUESTS}, model=local_model(demo, ollama), on_start=dana_joins
+    )
+
+    assert output["refunded"] == demo.desk.orders.refunded == [o for o in WITHIN_POLICY if o != "ORD-3104"]
+    assert "instructions kept arriving" in output["needs_approval"]["ORD-3104"]
+    prompts = [json.loads(chat["messages"][-1]["content"]) for chat in ollama.chats]
+    assert sum(p["order"]["item"] == "Monitor arm" for p in prompts) == demo.desk.MAX_DECISIONS
+    # None of them is lost: the next decision is made with all of them.
+    assert len(prompts[-1]["instructions_from_supervisors"]) == demo.desk.MAX_DECISIONS
+    assert (demo.trace().execution.status, demo.trace().anomalies) == ("completed", [])
+
+
 @pytest.mark.parametrize(
     ("answer", "why"),
     [
         ((500, {"error": "out of memory"}), "Ollama answered 500"),
         ("I would refund it.", "not the JSON it was asked for"),
         (decision("refund_twice"), "not one of its actions"),
+        (json.dumps({"reason": "fine", "action": "refund", "reply": None}), "is not text"),
     ],
 )
 def test_the_script_takes_over_when_the_model_fails(
