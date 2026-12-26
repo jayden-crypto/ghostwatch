@@ -48,6 +48,7 @@ CONFIG = {
 
 WITHIN_POLICY = "within policy"
 REFUND, ASK = "refund", "ask_for_approval"
+MAX_DECISIONS = 3  # per request, when instructions keep arriving while the model decides
 SYSTEM_PROMPT = """You work at the refund desk of a shop. For each refund request you choose one action:
 - "refund": the refund is paid now.
 - "ask_for_approval": nothing is paid now, and a person decides later.
@@ -128,8 +129,10 @@ def parse_decision(text: str) -> Decision:
         decision = Decision(answer["action"], answer["reason"], answer["reply"])
     except (ValueError, KeyError, TypeError) as exc:
         raise UnusableAnswer(f"the model's answer is not the JSON it was asked for ({exc!r})") from None
-    if decision.action not in (REFUND, ASK) or not isinstance(decision.reason, str):
+    if decision.action not in (REFUND, ASK):
         raise UnusableAnswer(f"the model chose {decision.action!r}, which is not one of its actions")
+    if not isinstance(decision.reason, str) or not isinstance(decision.reply, str):
+        raise UnusableAnswer("the model's reason or reply is not text")
     return decision
 
 
@@ -177,15 +180,19 @@ def decide_by_model(
 ) -> str | None:
     """The same, decided by the model within the limits of the policy."""
     read_instructions(run, instructions)
-    while True:
+    up_to_date = False
+    for _ in range(MAX_DECISIONS):
         decision = assess_with_model(run, model, customer_reason, order, instructions)
         # The model takes seconds, and people may have written in the meantime. Then the decision is
         # out of date and is made again; it is only ever acted on when nothing new has come in.
-        if not read_instructions(run, instructions):
+        up_to_date = not read_instructions(run, instructions)
+        if up_to_date:
             break
     verdict = check_policy(order)
     if verdict != WITHIN_POLICY:
         return verdict
+    if not up_to_date:
+        return f"new instructions kept arriving while {model.name} was deciding"
     return None if decision.action == REFUND else f"{model.name} decided: {decision.reason}"
 
 
