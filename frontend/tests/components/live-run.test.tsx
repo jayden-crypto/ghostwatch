@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/errors";
 import type { ShareApi, ShareStreamHandlers } from "@/lib/api/share-client";
-import type { ShareSession, StreamHint, Trace } from "@/lib/api/types";
+import type { RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { fixtures } from "@/mocks/fixtures";
 
 const SESSION: ShareSession = fixtures["share.session"];
 const TRACE: Trace = fixtures["share.trace"];
+const CONTROL: RunControl = { ...fixtures["control.get"], state: "running", controller: SESSION.participant };
 
 const hint = (overrides: Partial<StreamHint> = {}): StreamHint => ({
   execution_id: TRACE.execution.id,
@@ -26,6 +27,9 @@ const share = {
   hint: vi.fn<ShareApi["hint"]>(),
   session: vi.fn<ShareApi["session"]>(),
   openStream: vi.fn<ShareApi["openStream"]>(),
+  control: vi.fn<ShareApi["control"]>(),
+  interventions: vi.fn<ShareApi["interventions"]>(),
+  createIntervention: vi.fn<ShareApi["createIntervention"]>(),
 };
 vi.mock("@/lib/api/share-client", () => ({ shareApi: share }));
 const { LiveRun, REFETCH_GAP_MS } = await import("@/components/live/live-run");
@@ -58,6 +62,9 @@ beforeEach(() => {
   share.trace.mockReset().mockResolvedValue(TRACE);
   share.hint.mockReset().mockResolvedValue(hint());
   share.session.mockReset().mockResolvedValue(SESSION);
+  share.control.mockReset().mockResolvedValue(CONTROL);
+  share.interventions.mockReset().mockResolvedValue(fixtures["share.interventions"]);
+  share.createIntervention.mockReset();
   share.openStream.mockReset().mockImplementation((handlers) => {
     streams.push(handlers);
     return { close() {} };
@@ -159,4 +166,43 @@ describe("LiveRun", () => {
     show();
     expect(await screen.findByRole("status")).toHaveTextContent("This link was revoked or has expired");
   });
+
+  it("refetches control and interventions when control_revision moves, not when only events do", async () => {
+    show();
+    await screen.findByRole("region", { name: "Run control" });
+    await frame({ event: "hello", data: hint() });
+    await wait(REFETCH_GAP_MS + 50);
+    const controls = share.control.mock.calls.length;
+    const interventions = share.interventions.mock.calls.length;
+    await frame({ event: "changed", data: hint({ last_seq: 2 }) });
+    await wait(REFETCH_GAP_MS + 50);
+    expect(share.control).toHaveBeenCalledTimes(controls);
+    expect(share.interventions).toHaveBeenCalledTimes(interventions);
+    share.control.mockResolvedValue({ ...CONTROL, state: "pause_requested" });
+    await frame({ event: "changed", data: hint({ last_seq: 2, control_revision: 1, control_state: "pause_requested" }) });
+    await wait(REFETCH_GAP_MS + 50);
+    expect(share.control).toHaveBeenCalledTimes(controls + 1);
+    expect(share.interventions).toHaveBeenCalledTimes(interventions + 1);
+    expect(within(screen.getByRole("region", { name: "Run control" })).getByText("Pause requested")).toBeInTheDocument();
+  });
+
+  it("shows a paused run as paused in the header, not just running", async () => {
+    share.control.mockResolvedValue({ ...fixtures["control.get.paused"], execution_id: TRACE.execution.id, controller: SESSION.participant });
+    show();
+    const run = await screen.findByRole("region", { name: "The shared run" });
+    await vi.waitFor(() => expect(within(run).getByText("Paused")).toBeInTheDocument());
+    expect(within(run).getByText("Running")).toBeInTheDocument();
+  });
+
+  it("keeps refetching control after the run ends until it lands", async () => {
+    show();
+    await screen.findByRole("region", { name: "Run control" });
+    await frame({ event: "hello", data: hint() });
+    await wait(REFETCH_GAP_MS + 50);
+    share.control.mockRejectedValueOnce(new ApiError("network_error", "timed out")).mockResolvedValue({ ...CONTROL, paused_ms: 3_000 });
+    await frame({ event: "end", data: hint({ execution_status: "completed", last_seq: 9, control_revision: 5 }) });
+    await vi.waitFor(() => expect(screen.getByRole("region", { name: "Run control" })).toHaveTextContent(/paused for 3\.0 ?s in all/), {
+      timeout: 8_000,
+    });
+  }, 12_000);
 });
