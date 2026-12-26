@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from scripts.share_stack import end, frontend_environment, start
+from scripts.share_stack import end, environment, frontend_environment, start
 
 
 def is_running(pid: int) -> bool:
@@ -36,8 +36,21 @@ def test_stopping_a_wrapper_also_stops_the_program_it_started():
 
 
 def test_the_frontend_gets_no_secrets(monkeypatch):
-    for name in ("DATABASE_URL", "GHOSTWATCH_API_KEY", "ANTHROPIC_API_KEY"):
+    """Not even one this script has never heard of."""
+    for name in (
+        "DATABASE_URL",
+        "GHOSTWATCH_API_KEY",
+        "TEST_DATABASE_URL",
+        "NODE_AUTH_TOKEN",
+        "SOMETHING_NEW",
+    ):
         monkeypatch.setenv(name, "secret")
     env = frontend_environment("https://demo.example")
     assert "secret" not in env.values()
+    assert env["PATH"] == os.environ["PATH"]  # without it, node and npm find nothing
     assert env["SHARE_PUBLIC_ORIGIN"] == "https://demo.example"
+
+
+@pytest.mark.parametrize("address", ["http://localhost:3000", "http://127.0.0.1:3000"])
+def test_the_dashboard_can_read_the_api_from_either_address(address):
+    assert address in environment()["CORS_ORIGINS"].split(",")

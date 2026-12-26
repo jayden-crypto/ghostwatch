@@ -47,6 +47,11 @@ FRONTEND_URL = (
 )
 DATABASE = "ghostwatch_demo"
 FRONTEND = REPO_ROOT / "frontend"
+# What Node.js and npm need from the shell. None of these is a place for a password or a key.
+FRONTEND_NEEDS = (
+    *("PATH", "HOME", "TMPDIR", "LANG", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "NEXT_TELEMETRY_DISABLED"),
+    *("SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"),  # Windows
+)
 
 
 def environment(public_origin: str | None = None) -> dict[str, str]:
@@ -59,16 +64,16 @@ def environment(public_origin: str | None = None) -> dict[str, str]:
         "GHOSTWATCH_API_KEY": settings.ghostwatch_api_key,
         "GHOSTWATCH_API_URL": API_URL,
         "SHARE_PUBLIC_ORIGIN": public_origin or settings.share_public_origin or FRONTEND_URL,
-        "CORS_ORIGINS": DASHBOARD_URL,  # the one in .env is for the dev API's dashboard
+        # The one in .env is for the dev API's dashboard. Both, because people type either address.
+        "CORS_ORIGINS": f"{DASHBOARD_URL},http://127.0.0.1:{DASHBOARD_PORT}",
         "LLM_PROVIDER": "rule_based",  # investigations here never call a paid API
     }
 
 
 def frontend_environment(public_origin: str) -> dict[str, str]:
-    """For the frontend. Strangers can reach it through the tunnel, so it gets no database URL and no API key."""
-    secrets = ("DATABASE_URL", "GHOSTWATCH_API_KEY", "ANTHROPIC_API_KEY")
+    """For the frontend. Strangers can reach it through the tunnel, so it gets only what is named here."""
     return {
-        **{name: value for name, value in os.environ.items() if name not in secrets},
+        **{name: os.environ[name] for name in FRONTEND_NEEDS if name in os.environ},
         "NEXT_PUBLIC_API_MODE": "live",
         "NEXT_PUBLIC_API_BASE_URL": API_URL,
         "SHARE_GATEWAY_URL": f"http://127.0.0.1:{GATEWAY_PORT}",
