@@ -41,7 +41,7 @@ from app.config import REPO_ROOT, get_settings
 API_PORT, GATEWAY_PORT = 8001, 8002
 DASHBOARD_PORT, SHARE_PORT = 3000, 3001
 API_URL = f"http://127.0.0.1:{API_PORT}/api/v1"
-DASHBOARD_URL = f"http://localhost:{DASHBOARD_PORT}"  # this exact origin is the one the API allows (CORS)
+DASHBOARD_URL = f"http://localhost:{DASHBOARD_PORT}"
 FRONTEND_URL = (
     f"http://localhost:{SHARE_PORT}"  # the frontend in share-only mode, unless a tunnel is in front
 )
@@ -59,6 +59,7 @@ def environment(public_origin: str | None = None) -> dict[str, str]:
         "GHOSTWATCH_API_KEY": settings.ghostwatch_api_key,
         "GHOSTWATCH_API_URL": API_URL,
         "SHARE_PUBLIC_ORIGIN": public_origin or settings.share_public_origin or FRONTEND_URL,
+        "CORS_ORIGINS": DASHBOARD_URL,  # the one in .env is for the dev API's dashboard
         "LLM_PROVIDER": "rule_based",  # investigations here never call a paid API
     }
 
@@ -168,11 +169,14 @@ def tunnel_origin(tailscale: str) -> str:
 
 
 def warn_if_still_open(tailscale: str) -> None:
-    answer = subprocess.run([tailscale, "funnel", "status", "--json"], capture_output=True)
-    if answer.returncode != 0 or b"AllowFunnel" in answer.stdout:
-        print(
-            "\nWARNING: the tunnel may still be open. Look: tailscale funnel status. Close: tailscale funnel reset."
-        )
+    for _ in range(10):  # it may need a moment to close
+        answer = subprocess.run([tailscale, "funnel", "status", "--json"], capture_output=True)
+        if answer.returncode == 0 and answer.stdout.strip() == b"{}":  # nothing is served at all
+            return
+        time.sleep(0.5)
+    print(
+        "\nWARNING: the tunnel may still be open. Look: tailscale funnel status. Close: tailscale funnel reset."
+    )
 
 
 STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM]
