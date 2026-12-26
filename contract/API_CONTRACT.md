@@ -621,7 +621,7 @@ interface ParticipantRef {
   id: ID;                          // ptc_
   display_name: string;
   name_verified: boolean;          // always false: names are typed by the user, never checked
-  role: ShareRole;
+  role: ShareRole;                 // the role of the link they joined with; who has control is RunControl.controller
 }
 
 interface ShareLink {
@@ -738,7 +738,8 @@ interface CommandBatch {
 - **Here or away.** A person is here for 30 s after each sign of life, and away after that. Signs of life are joining, the heartbeat and every other POST. Somebody whose link has ended, or whose browser has joined another link, is gone at once.
 - **Being away does not end control.** The controller keeps it, and can go on using it when they come back, until somebody else takes it. The 30 s are the lease: `lease_remaining_ms` counts them down.
 - **Losing it without a successor.** `controller` becomes null when the controller's link is revoked or expires, or when their browser joins another link. Then the next person who asks gets it.
-- **Asking.** A request ends when that person gets control, when their link ends, when their browser joins another link or when the run ends. It changes nothing by itself: the controller hands control over, or ignores it. There is no "decline". Asking again changes nothing, unless the controller has gone away in the meantime.
+- **Asking.** A request ends when that person gets control, when their link ends, when their browser joins another link or when the run ends. It changes nothing by itself: the controller hands control over, or ignores it. There is no "decline". Asking again changes nothing while the controller is here.
+- **When the controller goes away,** a request that is already there isn't granted by itself, and `control_revision` doesn't move. A page sees it in the answer to its heartbeat, as `lease_remaining_ms: 0`, and can offer to take control again. The first person who asks from then on gets it.
 - **The run doesn't notice.** A change of control leaves the control state, and every intervention already sent, as they are. A new controller can resume what somebody else paused. The SDK is not told. It is not an intervention either, so by itself it doesn't take the run out of the baseline (§8).
 - **What is recorded.** Every time somebody gets control. Asking for it and losing it without a successor leave no row; `previous_controller` is then null in the next one.
 - **Names are not verified.** Control goes to a participant id. "Sam" is whoever typed that name.
@@ -755,7 +756,7 @@ interface CommandBatch {
 **`control_revision`.** It goes up whenever anything in the run's `RunControl` or in one of its `Intervention` rows changes. That includes a command being delivered, confirmed, read, cancelled or not applied, and somebody getting, losing or asking for control. Being away is not a change.
 - The only exception is `sdk_last_poll_at`. It changes about once a second while the agent runs, and it would wake every page each time. A page that shows it refetches `/share/control` on a timer; pings don't come while other frames do.
 - It never goes down. Only compare it with the value you had: the size of a step means nothing, and it can go up when nothing you can see has changed.
-- When the controller's link expires, `controller` becomes null without a write, so an open stream reports it with its next frame, at most 15 s later.
+- When the controller's or a requester's link expires, `RunControl` changes without a write: `controller` becomes null, or the request leaves `control_requests`. An open stream reports it with its next frame, at most 15 s later.
 - It is 0 for runs that are not controllable.
 
 **After the run has ended.** `state` keeps the last value it had, for good. A completed run can say `running`, or `paused` if it ended during a pause. It says nothing about the run any more, so decide by the execution's status first: `execution_status` in the hint, `status` in the trace. The control bar is then off, whatever `state` says. `paused_since` and `held_before` are null, `paused_ms` is final, and every request that wasn't confirmed is `not_applied`. `controller` stays whoever had control last, as long as their link is active, and `control_requests` is empty. The same goes for `control_state` in `StreamHint`.
