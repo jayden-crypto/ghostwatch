@@ -12,7 +12,8 @@
     "sync-fixtures": "tsx scripts/sync-fixtures.ts",
     "test": "npm run -s sync-fixtures && vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "start:share": "node scripts/start-share.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",

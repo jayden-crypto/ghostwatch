@@ -9,12 +9,16 @@
  * Debug override, handled here and nowhere else: `?__state=empty` makes the world empty,
  * `?__state=error` makes every request fail, and `?__state=large` gives every trace 250 generated
  * steps, so each view's empty, error and heavy states can be seen.
+ *
+ * Share links, run control and the share API live in ./mock-share, on the same tables.
  */
 import { withSyntheticSteps } from "@/lib/trace/synthetic";
 import { fixtures } from "@/mocks/fixtures";
 
 import type { GhostwatchApi } from "./client";
 import { ApiError, HTTP_STATUS } from "./errors";
+import { createShareWorld, type StreamMode } from "./mock-share";
+import type { ShareApi } from "./share-client";
 import {
   EXECUTION_SORT_FIELDS,
   type Agent,
@@ -43,6 +47,8 @@ export interface MockOptions {
   clock?: () => number;
   /** Wall-clock milliseconds, used to place executions that are still running. */
   now?: () => number;
+  /** How the mock share stream behaves; by default from `?__stream=`. */
+  streamMode?: () => StreamMode;
 }
 
 const HOUR = 3_600_000;
@@ -82,7 +88,8 @@ function sortBy<T>(items: T[], key: (item: T) => number | string | null, descend
   });
 }
 
-export function createMockApi(options: MockOptions = {}): GhostwatchApi {
+/** The dashboard mock and the share mock, on one set of tables. */
+export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi; share: ShareApi } {
   const latency = options.latency ?? (() => 150 + Math.random() * 250);
   const state = options.state ?? stateFromUrl;
   const clock = options.clock ?? (() => performance.now());
@@ -106,11 +113,13 @@ export function createMockApi(options: MockOptions = {}): GhostwatchApi {
   };
   // The fixtures are a snapshot, but an execution that is still running is "now" by definition.
   // Its timestamps are moved so its latest event happened two seconds ago; nothing else changes.
+  const shifts = new Map<ID, number>();
   for (const execution of db.executions.filter((e) => e.status === "running")) {
     const trace = db.traces.get(execution.id);
     const events = db.events.get(execution.id)?.items ?? [];
     const latest = Math.max(Date.parse(execution.started_at), ...events.map((event) => Date.parse(event.timestamp)));
     const shift = now() - 2_000 - latest;
+    shifts.set(execution.id, shift);
     const move = (timestamp: string) => new Date(Date.parse(timestamp) + shift).toISOString();
     execution.started_at = move(execution.started_at);
     if (trace) {
@@ -135,6 +144,17 @@ export function createMockApi(options: MockOptions = {}): GhostwatchApi {
     replay.requested_at = new Date(Date.parse(replay.requested_at) + shift).toISOString();
     if (replay.claimed_at) replay.claimed_at = new Date(Date.parse(replay.claimed_at) + shift).toISOString();
   }
+
+  const shareWorld = createShareWorld({
+    executions: db.executions,
+    traces: db.traces,
+    events: db.events,
+    shiftOf: (executionId) => shifts.get(executionId) ?? 0,
+    now,
+    latency,
+    failing: () => state() === "error",
+    streamMode: options.streamMode,
+  });
 
   /** Investigations started here that have not completed yet, by execution id. */
   const inFlight = new Map<ID, { startedAt: number; result: Investigation }>();
@@ -191,7 +211,7 @@ export function createMockApi(options: MockOptions = {}): GhostwatchApi {
     return run.result;
   }
 
-  return {
+  const api: GhostwatchApi = {
     health: () => respond(() => fixtures["health.get"]),
 
     listAgents: (params = {}) =>
@@ -394,7 +414,43 @@ export function createMockApi(options: MockOptions = {}): GhostwatchApi {
         if (original) original.replay_ids = [...original.replay_ids, replay.id];
         return replay;
       }),
+
+    createShareLink: (executionId, body) =>
+      respond(() => {
+        executionOrFail(executionId);
+        return shareWorld.dashboard.createLink(executionId, body);
+      }),
+
+    listShareLinks: (executionId, params) =>
+      respond(() => {
+        executionOrFail(executionId);
+        return shareWorld.dashboard.listLinks(executionId, params);
+      }),
+
+    revokeShareLink: (executionId, linkId) =>
+      respond(() => {
+        executionOrFail(executionId);
+        return shareWorld.dashboard.revokeLink(executionId, linkId);
+      }),
+
+    getControl: (executionId) =>
+      respond(() => {
+        executionOrFail(executionId);
+        return shareWorld.dashboard.control(executionId);
+      }),
+
+    listInterventions: (executionId, params) =>
+      respond(() => {
+        executionOrFail(executionId);
+        return shareWorld.dashboard.interventions(executionId, params);
+      }),
   };
+
+  return { api, share: shareWorld.share };
 }
 
-export const mockApi = createMockApi();
+export const createMockApi = (options: MockOptions = {}): GhostwatchApi => createMockWorld(options).api;
+
+const world = createMockWorld();
+export const mockApi = world.api;
+export const mockShareApi = world.share;
