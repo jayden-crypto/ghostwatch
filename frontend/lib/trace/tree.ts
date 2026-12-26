@@ -11,7 +11,10 @@ export interface TraceNode {
   children: TraceNode[];
   /** Every step below this one, at any depth. */
   descendantCount: number;
-  /** For a step that was tried more than once: how many attempts its name has under the same parent. */
+  /**
+   * The highest `attempt` among the steps of this name under the same parent: above 1 only when one of
+   * them was a retry. Steps that merely share a name (an agent looking up several orders) stay at 1.
+   */
   attempts: number;
 }
 
@@ -66,7 +69,9 @@ export function buildTree(steps: Step[]): TraceTree {
 
   const finish = (nodes: TraceNode[], depth: number): number => {
     const attemptsByName = new Map<string, number>();
-    for (const node of nodes) attemptsByName.set(node.step.name, (attemptsByName.get(node.step.name) ?? 0) + 1);
+    for (const node of nodes) {
+      attemptsByName.set(node.step.name, Math.max(attemptsByName.get(node.step.name) ?? 1, node.step.attempt));
+    }
     let total = 0;
     for (const node of nodes) {
       node.depth = depth;

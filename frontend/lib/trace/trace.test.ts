@@ -43,6 +43,13 @@ describe("buildTree", () => {
     expect(tree.roots[0].attempts).toBe(1);
   });
 
+  it("does not count steps that only share a name as attempts", () => {
+    // An agent that looks up four orders: four steps of one name, each a first attempt.
+    const template = rateLimit.steps[0];
+    const lookups: Step[] = [1, 2, 3, 4].map((n) => ({ ...template, id: `stp_lookup_${n}`, ordinal: n, name: "look_up_order", attempt: 1, parent_step_id: null }));
+    expect(buildTree(lookups).roots.map((node) => node.attempts)).toEqual([1, 1, 1, 1]);
+  });
+
   it("orders by ordinal whatever order the steps arrive in", () => {
     const tree = buildTree([step(3, 1), step(1, null), step(2, 1)]);
     expect(tree.roots[0].children.map((node) => node.step.ordinal)).toEqual([2, 3]);
