@@ -23,7 +23,7 @@ InvestigationTrigger = Literal["manual", "auto_failure", "auto_anomaly"]
 InvestigationProvider = Literal["fable", "rule_based"]
 Confidence = Literal["low", "medium", "high"]
 RootCauseStatus = Literal["confirmed", "probable", "insufficient_evidence"]
-EvidenceKind = Literal["step", "event", "metric", "baseline", "execution", "anomaly"]
+EvidenceKind = Literal["step", "event", "metric", "baseline", "execution", "anomaly", "intervention"]
 ReplayMode = Literal["sandbox", "live"]
 ReplayStatus = Literal["pending", "claimed", "completed", "failed"]
 ReplayOutcome = Literal[
@@ -45,12 +45,13 @@ EventType = Literal[
     "control.instruction_received",
     "control.instruction_read",
 ]
-# Multiplayer (contract v1.3), including the control.* event types above.
+# Multiplayer (contract v1.3 and v1.4), including the control.* event types above.
 ShareRole = Literal["viewer", "controller"]
 ControlState = Literal["running", "pause_requested", "paused", "resume_requested", "pause_expired"]
 InterventionAction = Literal["pause", "resume", "instruct"]
 InterventionStatus = Literal["sent", "delivered", "confirmed", "cancelled", "not_applied"]
 PauseExpiryReason = Literal["max_pause", "ghostwatch_unreachable"]
+ControlChangeReason = Literal["joined", "taken", "handed_off"]
 
 EXECUTION_STATUSES: tuple[str, ...] = get_args(ExecutionStatus)
 TERMINAL_STATUSES: tuple[str, ...] = ("completed", "failed", "timed_out")

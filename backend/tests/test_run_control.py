@@ -109,6 +109,7 @@ def test_a_run_is_controllable_only_when_it_says_so(
         "held_before": None,
         "sdk_last_poll_at": None,
         "controller": None,
+        "control_requests": [],
         "last_intervention_ordinal": 0,
     }
     for ordinary in ({}, {"controllable": False}):
