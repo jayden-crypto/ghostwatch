@@ -3,14 +3,16 @@
 import math
 import statistics
 from dataclasses import dataclass, field
+from datetime import datetime
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
-from app.models import Execution, Intervention, Step
+from app.models import Event, Execution, Intervention, RunControl, Step
 from app.schemas.enums import TERMINAL_STATUSES
 from app.services.anomaly import thresholds
 from app.services.executions import tokens_total
+from app.timeutil import milliseconds_between
 
 
 def percentile_95(values: list[int]) -> int:
@@ -27,7 +29,7 @@ class Baseline:
     did is not how the agent behaves on its own.
     """
 
-    durations_ms: list[int] = field(default_factory=list)
+    durations_ms: list[int] = field(default_factory=list)  # without the wait of runs that people can join
     token_totals: list[int] = field(default_factory=list)  # only runs that reported tokens
     step_counts: list[int] = field(default_factory=list)
     tool_names: frozenset[str] = frozenset()
@@ -66,6 +68,24 @@ class Baseline:
 
 
 @dataclass(frozen=True)
+class UncountedTime:
+    """The parts of a run's duration that are not the agent's own (contract §8).
+
+    Both are 0 for a run that nobody can join.
+    """
+
+    paused_ms: int = 0
+    wait_ms: int = 0  # before the first step, while people are still joining
+
+    @property
+    def total_ms(self) -> int:
+        return self.paused_ms + self.wait_ms
+
+
+NOTHING_UNCOUNTED = UncountedTime()
+
+
+@dataclass(frozen=True)
 class RecentRun:
     """One of the agent's recent terminal executions, newest first, including the one being evaluated."""
 
@@ -83,6 +103,36 @@ def _history(execution: Execution):
     )
 
 
+def _first_steps(session: Session, execution_ids: list[str]) -> dict[str, datetime]:
+    """When the first step of each run started. Leaves out runs without a step and runs nobody can join."""
+    rows = session.execute(
+        select(Step.execution_id, func.min(Step.started_at))
+        .join(RunControl, RunControl.execution_id == Step.execution_id)
+        .where(Step.execution_id.in_(execution_ids))
+        .group_by(Step.execution_id)
+    )
+    return {execution_id: started_at for execution_id, started_at in rows}
+
+
+def load_uncounted_time(session: Session, execution: Execution) -> UncountedTime:
+    control = session.get(RunControl, execution.id)
+    if control is None:
+        return NOTHING_UNCOUNTED
+    first_step = _first_steps(session, [execution.id]).get(execution.id)
+    if first_step is None:
+        return UncountedTime(paused_ms=control.paused_ms)
+    # A hold that ended before the first step is in `paused_ms` already.
+    held_ms = session.scalar(
+        select(func.coalesce(func.sum(Event.payload["paused_ms"].as_integer()), 0)).where(
+            Event.execution_id == execution.id,
+            Event.type.in_(["control.resumed", "control.pause_expired"]),
+            Event.timestamp <= first_step,
+        )
+    )
+    wait_ms = max(milliseconds_between(execution.started_at, first_step) - held_ms, 0)
+    return UncountedTime(paused_ms=control.paused_ms, wait_ms=wait_ms)
+
+
 def load_baseline(session: Session, execution: Execution) -> Baseline:
     runs = session.scalars(
         _history(execution)
@@ -94,13 +144,19 @@ def load_baseline(session: Session, execution: Execution) -> Baseline:
         .order_by(Execution.started_at.desc(), Execution.id.desc())
         .limit(thresholds.BASELINE_SIZE)
     ).all()
+    first_steps = _first_steps(session, [run.id for run in runs])  # nobody stepped in, so nothing was held
+
+    def own_time(run: Execution) -> int:
+        wait_ms = milliseconds_between(run.started_at, first_steps.get(run.id, run.started_at))
+        return max(run.duration_ms - wait_ms, 0)
+
     tool_names = session.scalars(
         select(Step.tool_name)
         .where(Step.execution_id.in_([run.id for run in runs]), Step.tool_name.is_not(None))
         .distinct()
     ).all()
     return Baseline(
-        durations_ms=[run.duration_ms for run in runs if run.duration_ms is not None],
+        durations_ms=[own_time(run) for run in runs if run.duration_ms is not None],
         token_totals=[total for run in runs if (total := tokens_total(run)) is not None],
         step_counts=[run.step_count for run in runs],
         tool_names=frozenset(tool_names),

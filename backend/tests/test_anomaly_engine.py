@@ -140,7 +140,7 @@ def test_a_slow_run_is_flagged_when_it_finishes(
     (anomaly,) = trace["anomalies"]
     assert set(anomaly) == ANOMALY_KEYS and all(set(item) == EVIDENCE_KEYS for item in anomaly["evidence"])
     assert (anomaly["type"], anomaly["severity"], anomaly["status"], anomaly["rule_id"]) == (
-        "duration_spike", "medium", "open", "duration_spike.v2",
+        "duration_spike", "medium", "open", "duration_spike.v3",
     )  # fmt: skip
     assert (anomaly["agent_id"], anomaly["agent_name"], anomaly["execution_id"]) == (
         agent.id,
@@ -160,6 +160,19 @@ def test_a_slow_run_is_flagged_when_it_finishes(
         1,
         "healthy",
     )  # a medium anomaly does not degrade health
+
+
+def test_a_slow_start_counts_when_nobody_can_join_the_run(
+    db_client: TestClient, db_session: Session, auth: dict, agent: Agent
+) -> None:
+    seed_baseline(db_session, agent)
+    slow = make_execution(db_session, agent, started_at=T0)
+    step_id = new_step_id()
+    late = [ev.step_started(1, step_id, 3900), ev.step_completed(2, step_id, 3950)]
+    finish_run(db_client, auth, slow, [*late, ev.execution_completed(3, 4000)])
+    anomaly = anomalies_of(db_session, slow.id)["duration_spike"]
+    assert anomaly.explanation.startswith("Execution took 4,000 ms. Baseline median")
+    assert anomaly.evidence[0]["observed"] == 4000
 
 
 def test_a_normal_run_raises_nothing(

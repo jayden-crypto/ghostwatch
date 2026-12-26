@@ -28,6 +28,7 @@ from tests.factories import (
     make_intervention,
     make_participant,
     make_share_link,
+    make_step,
 )
 from tests.test_conformance import validate
 
@@ -470,8 +471,110 @@ def test_paused_time_is_not_the_agents_own(run: Run, paused_ms: int, spike: bool
             "Execution took 10,000 ms, of which 2,000 ms were paused and are not counted. Baseline median"
         )
         assert anomaly.title == "Duration 8.0× above baseline"
-        assert anomaly.evidence[0]["observed"] == {"duration_ms": 10_000, "paused_ms": 2000}
+        assert anomaly.evidence[0]["observed"] == {"duration_ms": 10_000, "paused_ms": 2000, "wait_ms": 0}
         assert anomaly.evidence[0]["expected"] == 3000
+
+
+def work(seq: int, start_ms: int, end_ms: int) -> list[dict]:
+    step_id = ev.new_step_id()
+    return [ev.step_started(seq, step_id, start_ms), ev.step_completed(seq + 1, step_id, end_ms)]
+
+
+@pytest.mark.parametrize(("wait_ms", "spike"), [(9000, False), (7000, False), (6999, True), (2000, True)])
+def test_waiting_for_people_to_join_is_not_the_agents_own_time(run: Run, wait_ms: int, spike: bool) -> None:
+    run.execution.agent_id = baseline(run.session).agent_id  # median 1,000 ms: the rule fires above 3,000
+    run.send(*work(1, wait_ms, 9500), ev.execution_completed(3, 10_000))
+    raised = anomalies(run.session, run.execution)
+    assert ("duration_spike" in raised) == spike
+    if spike:
+        anomaly = raised["duration_spike"]
+        assert anomaly.rule_id == "duration_spike.v3"
+        assert anomaly.explanation.startswith(
+            f"Execution took 10,000 ms, of which {wait_ms:,} ms were before its first step and are not counted. "
+            "Baseline median"
+        )
+        assert anomaly.evidence[0]["observed"] == {"duration_ms": 10_000, "paused_ms": 0, "wait_ms": wait_ms}
+
+
+@pytest.mark.parametrize("end", ["resumed", "pause_expired"])
+def test_a_hold_before_the_first_step_is_left_out_only_once(run: Run, end: str) -> None:
+    run.execution.agent_id = baseline(run.session).agent_id
+    pause, resume = run.ask("pause"), run.ask("resume")
+    ending = {"intervention_id": resume.id} if end == "resumed" else {
+        "intervention_id": pause.id, "reason": "max_pause"
+    }  # fmt: skip
+    run.send(
+        ev.control_paused(1, pause.id, 500),
+        ev.control(2, end, 4500, paused_ms=4000, **ending),
+        *work(3, 5000, 9500),  # 5,000 ms after the start, and held for 4,000 of them
+        ev.execution_completed(5, 10_000),
+    )
+    anomaly = anomalies(run.session, run.execution)["duration_spike"]
+    assert anomaly.explanation.startswith(
+        "Execution took 10,000 ms, of which 4,000 ms were paused and 1,000 ms were before its first step. "
+        "Neither is counted. Baseline median"
+    )
+    assert anomaly.title == "Duration 5.0× above baseline"
+    assert anomaly.evidence[0]["observed"] == {"duration_ms": 10_000, "paused_ms": 4000, "wait_ms": 1000}
+
+
+def test_a_hold_after_the_first_step_does_not_shorten_the_wait(run: Run) -> None:
+    run.execution.agent_id = baseline(run.session).agent_id
+    pause, resume = run.ask("pause"), run.ask("resume")
+    run.send(
+        *work(1, 3000, 3100),
+        ev.control_paused(3, pause.id, 3100),
+        ev.control(4, "resumed", 5100, intervention_id=resume.id, paused_ms=2000),
+        *work(5, 5100, 9500),
+        ev.execution_completed(7, 10_000),
+    )
+    anomaly = anomalies(run.session, run.execution)["duration_spike"]
+    assert anomaly.evidence[0]["observed"] == {"duration_ms": 10_000, "paused_ms": 2000, "wait_ms": 3000}
+
+
+def test_a_run_without_a_step_has_no_wait(run: Run) -> None:
+    """Nobody can tell what its time was spent on, so all of it counts."""
+    run.execution.agent_id = baseline(run.session).agent_id
+    run.send(ev.execution_completed(1, 10_000))
+    assert anomalies(run.session, run.execution)["duration_spike"].evidence[0]["observed"] == 10_000
+
+
+def test_the_baseline_leaves_out_the_wait_of_its_runs(run: Run, db_session: Session) -> None:
+    """But only of runs that people can join: a slow start of any other run is the agent's own."""
+    from app.services.anomaly.baseline import load_baseline
+
+    agent = make_agent(db_session)
+    for minutes, make in ((1, make_controllable_execution), (2, make_execution)):
+        started_at = T0 - timedelta(minutes=minutes)
+        earlier = make(db_session, agent, status="completed", started_at=started_at, duration_ms=50_000)
+        for ordinal, seconds in ((1, 40), (2, 45)):
+            make_step(db_session, earlier, ordinal, started_at=started_at + timedelta(seconds=seconds))
+    run.execution.agent_id = agent.id
+    db_session.flush()
+    assert load_baseline(db_session, run.execution).durations_ms == [10_000, 50_000]
+
+
+def test_an_investigation_compares_the_same_time_as_the_rule(run: Run) -> None:
+    from app.services.investigation.context import load_context
+    from app.services.investigation.facts import build_facts
+
+    run.execution.agent_id = baseline(run.session).agent_id
+    pause, resume = run.ask("pause"), run.ask("resume")
+    run.send(
+        *work(1, 3000, 3100),
+        ev.control_paused(3, pause.id, 3100),
+        ev.control(4, "resumed", 5100, intervention_id=resume.id, paused_ms=2000),
+        *work(5, 5100, 9500),
+        ev.execution_completed(7, 10_000),
+    )
+    facts = build_facts(load_context(run.session, run.execution))
+    (fact,) = [fact for fact in facts.facts if fact["id"] == facts.ids["baseline"]]
+    assert fact["statement"].startswith(
+        "This execution took 10000 ms over 2 steps, or 5000 ms without pauses and the time before its first "
+        "step. Over the last 5 completed runs of"
+    )
+    observed = fact["evidence"][0]["observed"]
+    assert (observed["duration_ms"], observed["paused_ms"], observed["wait_ms"]) == (10_000, 2000, 3000)
 
 
 def test_a_run_that_ends_while_held_is_not_a_spike(run: Run) -> None:
