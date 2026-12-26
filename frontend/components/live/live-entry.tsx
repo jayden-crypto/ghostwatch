@@ -12,6 +12,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { LiveRun } from "@/components/live/live-run";
 import { ApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
 import type { ShareSession } from "@/lib/api/types";
@@ -128,7 +129,8 @@ export function LiveEntry() {
     case "join":
       return <JoinForm token={phase.token} earlier={phase.earlier} onJoined={joined} />;
     case "joined":
-      return <Joined session={phase.session} />;
+      // A new seat starts a new view: its own sync, hints and trace.
+      return <LiveRun key={`${phase.session.execution_id}:${phase.session.participant.id}`} session={phase.session} />;
   }
 }
 
@@ -249,18 +251,5 @@ function EarlierSeat({ session }: { session: ShareSession }) {
     <p className="mb-3 text-sm text-fg-muted">
       This browser joined a run before as {name}. {sameLink}
     </p>
-  );
-}
-
-function Joined({ session }: { session: ShareSession }) {
-  const { participant, agent_name } = session;
-  return (
-    <Panel title={agent_name}>
-      <p className="text-sm text-fg-muted">
-        You joined as <span className="text-fg">{participant.display_name}</span>{" "}
-        <span className="text-fg-subtle">(name not verified)</span>, with a {participant.role} link.
-      </p>
-      <p className="mt-3 text-sm text-fg-muted">The live view of the run is not implemented yet.</p>
-    </Panel>
   );
 }
