@@ -31,3 +31,10 @@ test("pause, resume and an instruction go through, shown only once confirmed", a
   await expect(page.getByTestId("control-note")).toContainText(/^Paused right before/);
   await expect(page.getByRole("region", { name: "The shared run" }).getByText("Paused", { exact: true })).toBeVisible();
 });
+
+test("the dashboard marks a tool the pause blocked, not as an ordinary failure", async ({ page }) => {
+  await page.goto("/executions/exe_0000000000000000000000000000006b");
+  const row = page.getByRole("tree", { name: "Execution steps" }).getByRole("treeitem").filter({ hasText: "send_digest" });
+  await expect(row.getByTitle("Blocked by a pause")).toBeVisible();
+  await expect(row.getByTitle("Failed", { exact: true })).toHaveCount(0);
+});

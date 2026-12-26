@@ -22,6 +22,7 @@ function bar({
   instructions = [] as Intervention[],
   ended = false,
   onSent = vi.fn(),
+  instructionsError = null as unknown,
 } = {}) {
   render(
     <ControlBar
@@ -30,6 +31,8 @@ function bar({
       controlError={null}
       onRetryControl={() => {}}
       instructions={instructions}
+      instructionsError={instructionsError}
+      onRetryInstructions={() => {}}
       ended={ended}
       onSent={onSent}
     />,
@@ -107,6 +110,8 @@ describe("ControlBar", () => {
         controlError={null}
         onRetryControl={() => {}}
         instructions={[]}
+        instructionsError={null}
+        onRetryInstructions={() => {}}
         ended={false}
         onSent={() => {}}
       />,
@@ -174,6 +179,11 @@ describe("ControlBar", () => {
     expect(calls[1].client_request_id).toBe(calls[0].client_request_id);
     expect(calls[2]).toMatchObject({ text: "Something else" });
     expect(calls[2].client_request_id).not.toBe(calls[0].client_request_id);
+  });
+
+  it("says when the instructions could not be loaded, rather than showing none", () => {
+    bar({ instructionsError: new ApiError("network_error", "timed out") });
+    expect(region()).toHaveTextContent("Instructions could not be loaded");
   });
 
   it("shows how far each instruction got", () => {

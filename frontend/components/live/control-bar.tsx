@@ -51,6 +51,8 @@ export function ControlBar({
   controlError,
   onRetryControl,
   instructions,
+  instructionsError,
+  onRetryInstructions,
   ended,
   onSent,
 }: {
@@ -59,6 +61,9 @@ export function ControlBar({
   controlError: unknown;
   onRetryControl: () => void;
   instructions: Intervention[];
+  /** Loading the interventions failed, and none are shown: not the same as there being none. */
+  instructionsError: unknown;
+  onRetryInstructions: () => void;
   /** The run has ended, by its execution status. That wins over whatever `control.state` says. */
   ended: boolean;
   /** A request was answered (accepted or refused): control and interventions should be refetched. */
@@ -212,7 +217,11 @@ export function ControlBar({
         </div>
       )}
 
-      {instructions.length > 0 && <Instructions rows={instructions} />}
+      {instructionsError ? (
+        <ErrorState compact error={instructionsError} onRetry={onRetryInstructions} title="Instructions could not be loaded" />
+      ) : (
+        instructions.length > 0 && <Instructions rows={instructions} />
+      )}
     </section>
   );
 }

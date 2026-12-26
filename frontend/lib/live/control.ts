@@ -55,12 +55,13 @@ export function newRequestId(): string {
 }
 
 /**
- * No answer arrived (a timeout, a lost connection, a 5xx from the forwarder or tunnel), so the request
- * may or may not have been applied. It is retried with the same `client_request_id`, which the server
+ * No answer arrived, or none that could be read (a timeout, a lost connection, a 5xx from the forwarder
+ * or tunnel, a body that isn't the contract's), so the request may or may not have been applied. It is retried with the same `client_request_id`, which the server
  * answers with the original row instead of acting twice.
  */
 export const unanswered = (error: unknown) =>
-  isApiError(error) && (error.code === "network_error" || (error.status !== null && error.status >= 500));
+  isApiError(error) &&
+  (error.code === "network_error" || error.code === "invalid_response" || (error.status !== null && error.status >= 500));
 
 /** Why a request was refused, for the person who sent it. */
 export function refusal(error: unknown): string {

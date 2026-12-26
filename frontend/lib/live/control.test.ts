@@ -69,6 +69,7 @@ describe("requests", () => {
   it("treats only a missing or broken answer as one to resend", () => {
     expect(unanswered(new ApiError("network_error", "no answer"))).toBe(true);
     expect(unanswered(new ApiError("internal_error", "boom", 502))).toBe(true);
+    expect(unanswered(new ApiError("invalid_response", "not JSON", 200))).toBe(true);
     expect(unanswered(new ApiError("invalid_control_transition", "moved", 409))).toBe(false);
     expect(unanswered(new ApiError("forbidden", "viewer", 403))).toBe(false);
     expect(unanswered(new Error("other"))).toBe(false);

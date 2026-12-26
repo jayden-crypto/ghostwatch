@@ -167,6 +167,8 @@ export function LiveRun({ session }: { session: ShareSession }) {
           controlError={controlSync.query.error}
           onRetryControl={reloadControl}
           instructions={(interventionsSync.query.data?.items ?? []).filter((row) => row.action === "instruct")}
+          instructionsError={interventionsSync.query.data ? null : interventionsSync.query.error}
+          onRetryInstructions={reloadInterventions}
           ended={trace.data.execution.status !== "running" || mode === "ended"}
           onSent={reloadControlAndInterventions}
         />
