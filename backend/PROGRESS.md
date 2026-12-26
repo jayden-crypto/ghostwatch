@@ -86,6 +86,11 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - several people with controller rights and one in control: drop the unique indexes `uq_share_links_one_controller` and `uq_participants_one_controller`, and return `409 not_in_control`;
   - `duration_spike.v3`, and evidence of kind `intervention` in investigations.
   - `docs/API.md` lists the same under "Not implemented".
+- **Blank id pages in the dashboard (Adit's flaky `no-frames` e2e test): looked at on macOS on 2026-12-26, trigger not found.** Adit's side owns it. Production build of #68 merged with `multiplayer`, Chrome:
+  - Not reproduced: three runs of the real Playwright setup (48, 20 and 48 pass), about 165 loads at normal speed, six forced arrival orders, and heavy load (up to 8.6 s, all recovered). The server's HTML was the same in all 460 requests.
+  - The four id pages are a static shell: `main` stays empty until the scripts and one extra request (`?_rsc=`) have arrived. At the test's 5 s limit a slow page and a broken one look the same, so "empty main" does not rule out slowness.
+  - A separate, proven gap: if that request or one script fails, the page stays blank with no message until it is reloaded, in a visible window too.
+  - Turning `cacheComponents` off makes it worse: the pages then never appear without animation frames.
 - From Adit's review of #65, not done yet: a cap on how often the model is asked again when instructions keep arriving (then `ask_for_approval`), a check that `reply` is a string in `parse_decision`, and a look at how the failed `llm_call` step of a run that switched to the script reads in the dashboard.
   - **It changes one v1.3 rule:** several people may join with a controller link, and one of them has control at a time.
   - **Checks on the draft as it is** (again at 905a8bf): 22 of 792 backend tests fail: 18 conformance tests, because the schemas don't have the new types yet, and 4 in `test_openapi.py`, because the new endpoints are neither built, listed as not implemented, nor in `docs/API.md`. With trial types in a throwaway copy, all 270 pass, and so does the frontend's fixture validator.
