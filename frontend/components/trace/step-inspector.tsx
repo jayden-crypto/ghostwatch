@@ -153,7 +153,7 @@ export function StepInspector({
   onSelectStep,
 }: {
   step: Step;
-  /** How many attempts this step's name has under the same parent. */
+  /** The highest attempt among the steps of this name under the same parent (see `TraceNode.attempts`). */
   attempts: number;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;

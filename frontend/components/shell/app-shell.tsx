@@ -2,6 +2,7 @@ import { Suspense, type ReactNode } from "react";
 
 import { Breadcrumbs } from "./breadcrumbs";
 import { CommandPalette } from "./command-palette";
+import { LoadFailedNotice } from "./load-failed-notice";
 import { ModeBadge } from "./mode-badge";
 import { Sidebar, SidebarFallback } from "./sidebar";
 
@@ -27,6 +28,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <ModeBadge />
           <CommandPalette />
         </header>
+        <LoadFailedNotice />
         <main id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
           {children}
         </main>
