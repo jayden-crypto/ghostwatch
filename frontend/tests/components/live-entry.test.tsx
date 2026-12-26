@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,13 +13,24 @@ const SAM: ShareSession = { ...DANA, participant: { ...DANA.participant, id: "pt
 const TOKEN = "gws_TESTTOKEN";
 const noSeat = () => Promise.reject(new ApiError("unauthorized", "No participant.", 401));
 
-const share = { session: vi.fn<ShareApi["session"]>(), join: vi.fn<ShareApi["join"]>() };
+// The live view, shown once joined, gets a trace that never arrives and a stream that never speaks.
+const share = {
+  session: vi.fn<ShareApi["session"]>(),
+  join: vi.fn<ShareApi["join"]>(),
+  trace: vi.fn<ShareApi["trace"]>(() => new Promise(() => {})),
+  hint: vi.fn<ShareApi["hint"]>(() => new Promise(() => {})),
+  openStream: vi.fn<ShareApi["openStream"]>(() => ({ close() {} })),
+};
 vi.mock("@/lib/api/share-client", () => ({ shareApi: share }));
 const { LiveEntry } = await import("@/components/live/live-entry");
 
 function openAt(hash: string) {
   window.history.replaceState(null, "", `/live${hash}`);
-  render(<LiveEntry />);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <LiveEntry />
+    </QueryClientProvider>,
+  );
 }
 
 beforeEach(() => {
@@ -39,7 +51,7 @@ describe("LiveEntry", () => {
     share.session.mockResolvedValue(DANA);
     openAt("");
     expect(await screen.findByText(/You joined as/)).toHaveTextContent("You joined as Dana (name not verified), with a controller link.");
-    expect(screen.getByText("The live view of the run is not implemented yet.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading the run")).toBeInTheDocument();
   });
 
   it("joins with the token and the trimmed name, then drops the fragment", async () => {
