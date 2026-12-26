@@ -20,17 +20,29 @@ const forward = (request: Request, path: string[], fetcher: typeof fetch, proto:
 describe("the share forwarder", () => {
   it("passes on only the §13 endpoints with their methods", async () => {
     const { calls, fetcher } = recorder();
-    for (const path of [["executions"], ["share"], ["trace", "x"], [], ["__proto__"], ["constructor"]]) {
+    const unknown = [["executions"], ["share"], ["trace", "x"], [], ["__proto__"], ["constructor"], ["control", "x"], ["control", "request", "x"], ["control/request"], ["control", ""]];
+    for (const path of unknown) {
       const response = await forward(new Request(`http://localhost:3001/api/v1/share/${path.join("/")}`), path, fetcher);
       expect(response.status).toBe(404);
     }
     const wrongMethod = await forward(new Request("http://localhost:3001/api/v1/share/join"), ["join"], fetcher);
     expect(wrongMethod.status).toBe(405);
     expect(wrongMethod.headers.get("Allow")).toBe("POST");
+    const handOffByGet = await forward(new Request("http://localhost:3001/api/v1/share/control/hand-off"), ["control", "hand-off"], fetcher);
+    expect(handOffByGet.status).toBe(405);
     expect(calls).toHaveLength(0);
 
     await forward(new Request("http://localhost:3001/api/v1/share/events?after_seq=4&limit=50"), ["events"], fetcher);
-    expect(calls.map((call) => call.url)).toEqual([`${GATEWAY}/api/v1/share/events?after_seq=4&limit=50`]);
+    await forward(new Request("http://localhost:3001/api/v1/share/control/changes?limit=10"), ["control", "changes"], fetcher);
+    const post = (path: string[]) => new Request(`http://localhost:3001/api/v1/share/${path.join("/")}`, { method: "POST" });
+    for (const path of [["control", "request"], ["control", "hand-off"], ["heartbeat"]]) await forward(post(path), path, fetcher);
+    expect(calls.map((call) => call.url)).toEqual([
+      `${GATEWAY}/api/v1/share/events?after_seq=4&limit=50`,
+      `${GATEWAY}/api/v1/share/control/changes?limit=10`,
+      `${GATEWAY}/api/v1/share/control/request`,
+      `${GATEWAY}/api/v1/share/control/hand-off`,
+      `${GATEWAY}/api/v1/share/heartbeat`,
+    ]);
   });
 
   it("sends only the headers the gateway reads, and sets X-Forwarded-Proto itself", async () => {

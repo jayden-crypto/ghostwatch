@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "ordinal": 1,
+      "changed_at": "2026-11-14T12:31:08.038Z",
+      "reason": "joined",
+      "controller": {
+        "id": "ptc_00000000000000000000000000000003",
+        "display_name": "Priya",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "previous_controller": null
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

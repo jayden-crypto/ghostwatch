@@ -61,7 +61,7 @@ export type Confidence = (typeof CONFIDENCES)[number];
 export const ROOT_CAUSE_STATUSES = ["confirmed", "probable", "insufficient_evidence"] as const;
 export type RootCauseStatus = (typeof ROOT_CAUSE_STATUSES)[number];
 
-export const EVIDENCE_KINDS = ["step", "event", "metric", "baseline", "execution", "anomaly"] as const;
+export const EVIDENCE_KINDS = ["step", "event", "metric", "baseline", "execution", "anomaly", "intervention"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 export const REPLAY_MODES = ["sandbox", "live"] as const;
@@ -118,10 +118,14 @@ export const ERROR_CODES = [
   "internal_error",
   "llm_unavailable",
   "forbidden",
+  /** Not returned since v1.4, but still valid codes. */
   "controller_link_exists",
+  /** Not returned since v1.4, but still valid codes. */
   "controller_link_claimed",
   "run_not_controllable",
   "invalid_control_transition",
+  /** A controller link, but somebody else has control; details.controller is who has it, or null. */
+  "not_in_control",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -137,6 +141,8 @@ export const PAUSE_EXPIRY_REASONS = ["max_pause", "ghostwatch_unreachable"] as c
 export type PauseExpiryReason = (typeof PAUSE_EXPIRY_REASONS)[number];
 export const STREAM_EVENT_NAMES = ["hello", "changed", "ping", "end", "revoked"] as const;
 export type StreamEventName = (typeof STREAM_EVENT_NAMES)[number];
+export const CONTROL_CHANGE_REASONS = ["joined", "taken", "handed_off"] as const;
+export type ControlChangeReason = (typeof CONTROL_CHANGE_REASONS)[number];
 
 export const STATS_WINDOWS = ["24h", "7d", "30d"] as const;
 export type StatsWindow = (typeof STATS_WINDOWS)[number];
@@ -488,8 +494,9 @@ export interface Health {
 export interface ParticipantRef {
   id: ID; // ptc_
   display_name: string;
-  /** Always false in v1.3: names are typed by the user, never checked. */
+  /** Always false: names are typed by the user, never checked. */
   name_verified: boolean;
+  /** The role of the link they joined with. Who has control is RunControl.controller. */
   role: ShareRole;
 }
 
@@ -501,7 +508,7 @@ export interface ShareLink {
   created_at: Timestamp;
   expires_at: Timestamp;
   revoked_at: Timestamp | null;
-  /** Controller links: who claimed it. Always null for viewer links. */
+  /** Controller links: the first person who joined with it. Always null for viewer links. */
   claimed_by: ParticipantRef | null;
   participant_count: number;
 }
@@ -541,8 +548,37 @@ export interface RunControl {
   held_before: Checkpoint | null;
   /** Not counted in control_revision: refetch /share/control on a timer to show it. */
   sdk_last_poll_at: Timestamp | null;
+  /** Who has control of the run; null if nobody has (contract §14, "Who has control"). */
   controller: ParticipantRef | null;
+  /** Who has asked for control and not got it yet, oldest request first. */
+  control_requests: ControlRequest[];
   last_intervention_ordinal: number;
+}
+
+export interface ControlRequest {
+  participant: ParticipantRef;
+  requested_at: Timestamp;
+}
+
+/** One row per time somebody got control. */
+export interface ControlChange {
+  /** 1-based within the execution. */
+  ordinal: number;
+  changed_at: Timestamp;
+  reason: ControlChangeReason;
+  /** Who got control. */
+  controller: ParticipantRef;
+  /** Who had it until then; null if nobody did. */
+  previous_controller: ParticipantRef | null;
+}
+
+/** POST /share/heartbeat and GET /executions/{execution_id}/presence. Never part of control_revision. */
+export interface Presence {
+  execution_id: ID;
+  /** Everybody who is here, in the order they joined. */
+  people: ParticipantRef[];
+  /** Until others may take control from the controller; 0 if they already may; null if nobody has control or the run has ended. */
+  lease_remaining_ms: number | null;
 }
 
 export interface Intervention {
@@ -570,7 +606,7 @@ export interface Intervention {
   read_by_seq: number | null;
 }
 
-/** Every stream frame and GET /share/hint. Refetch the trace when last_seq moves, control and interventions when control_revision moves. */
+/** Every stream frame and GET /share/hint. Refetch the trace when last_seq moves; control, interventions and control changes when control_revision moves. */
 export interface StreamHint {
   execution_id: ID;
   execution_status: ExecutionStatus;

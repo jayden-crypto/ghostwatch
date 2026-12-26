@@ -45,7 +45,7 @@ ReplayId = _prefixed_id("rpl")
 ShareLinkId = _prefixed_id("shr")
 ParticipantId = _prefixed_id("ptc")
 InterventionId = _prefixed_id("ivn")
-AnyId = Annotated[str, StringConstraints(pattern=r"^(agt|exe|stp|evt|anm|inv|rpl)_[0-9a-f]{32}$")]
+AnyId = Annotated[str, StringConstraints(pattern=r"^(agt|exe|stp|evt|anm|inv|rpl|ivn)_[0-9a-f]{32}$")]
 
 # Arbitrary JSON. Values come from parsed request bodies or JSONB columns, so they are JSON already.
 Json = Any
@@ -117,6 +117,7 @@ ErrorCode = Literal[
     "execution_already_terminal",
     "controller_link_exists",
     "controller_link_claimed",
+    "not_in_control",
     "run_not_controllable",
     "invalid_control_transition",
     "validation_error",

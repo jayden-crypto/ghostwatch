@@ -7,5 +7,6 @@
   "held_before": null,
   "sdk_last_poll_at": null,
   "controller": null,
+  "control_requests": [],
   "last_intervention_ordinal": 0
 }

@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "ordinal": 1,
+      "changed_at": "2026-11-14T17:59:58.050Z",
+      "reason": "joined",
+      "controller": {
+        "id": "ptc_00000000000000000000000000000001",
+        "display_name": "Dana",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "previous_controller": null
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

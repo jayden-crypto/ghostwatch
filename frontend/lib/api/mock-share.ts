@@ -272,6 +272,8 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       held_before: held ? control.heldBefore : null,
       sdk_last_poll_at: control.lastPollAt === null ? null : iso(control.lastPollAt),
       controller: controllerOf(id),
+      // v1.4: one person per controller link here until M2, so nobody is ever waiting for control.
+      control_requests: [],
       last_intervention_ordinal: lastOrdinal(id),
     };
   }

@@ -1,0 +1,27 @@
+{
+  "execution_id": "exe_0000000000000000000000000000004a",
+  "controllable": true,
+  "state": "pause_requested",
+  "paused_ms": 0,
+  "paused_since": null,
+  "held_before": null,
+  "sdk_last_poll_at": "2026-11-14T18:00:00.700Z",
+  "controller": {
+    "id": "ptc_00000000000000000000000000000001",
+    "display_name": "Dana",
+    "name_verified": false,
+    "role": "controller"
+  },
+  "control_requests": [
+    {
+      "participant": {
+        "id": "ptc_00000000000000000000000000000004",
+        "display_name": "Omar",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "requested_at": "2026-11-14T18:00:01.400Z"
+    }
+  ],
+  "last_intervention_ordinal": 2
+}
