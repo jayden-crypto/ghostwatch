@@ -162,6 +162,7 @@ def get_control(session: Session, execution_id: str) -> RunControl:
         held_before=control.held_before if held else None,
         sdk_last_poll_at=control.sdk_last_poll_at if control else None,
         controller=participant_ref(controller) if controller else None,
+        control_requests=[],  # nobody can ask for control yet: POST /share/control/request is not built
         last_intervention_ordinal=_last_ordinal(session, execution_id),
     )
 

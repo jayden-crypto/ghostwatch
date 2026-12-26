@@ -14,7 +14,7 @@ short executions, shares one of them and steers it, requests one sandbox replay,
 one anomaly and then puts its status back.
 
 Nothing in the generated examples is written by hand. Responses are shortened mechanically (see
-`shorten`) and the tokens of share links are left out, and the document says so.
+`shorten`), and the tokens of share links and the local folder are left out. The document says so.
 """
 
 import json
@@ -304,7 +304,7 @@ def build() -> str:
         document = document.replace(placeholder, rendered)
     if "{{" in document:
         raise SystemExit("the template has a placeholder with no example")
-    return document
+    return document.replace(str(REPO_ROOT), "/path/to/ghostwatch")  # stack traces name the local folder
 
 
 TEMPLATE = """\
@@ -317,8 +317,8 @@ Human-readable reference for the backend. Two other documents matter more than t
 
 Every example below is a real response from a local instance seeded with `demo/seed.py --all`, captured by
 `backend/scripts/api_docs.py`. Responses are shortened mechanically: lists show their first items followed by
-`"… N more"`, and long strings are cut with `…`. The tokens of share links are left out too (`gws_…`). Nothing
-else is changed.
+`"… N more"`, and long strings are cut with `…`. The tokens of share links are left out too (`gws_…`), and the
+folder this ran in is shown as `/path/to/ghostwatch`. Nothing else is changed.
 
 ## Running it
 
@@ -919,7 +919,25 @@ This is the start of a stream on the paused run, up to the moment somebody asked
 
 ## Not implemented
 
-Nothing: every endpoint in the contract is implemented.
+Contract v1.4 lets several people hold controller links and hand control over (multiplayer M2). It is agreed but
+not built yet. These endpoints answer `404 not_found`:
+
+| Endpoint | What it is for |
+|---|---|
+| `GET /executions/{execution_id}/control/changes` | Who got control of the run, when and why |
+| `GET /executions/{execution_id}/presence` | Who is on the run right now |
+| `POST /share/control/request` 🎟️ | Asking for control, or taking it when the controller is away |
+| `POST /share/control/hand-off` 🎟️ | Giving control to somebody else |
+| `GET /share/control/changes` 🎟️ | The same list of changes, for the share page |
+| `POST /share/heartbeat` 🎟️ | Saying "I am here", and learning who else is |
+
+Until they are built, these v1.4 rules don't hold either:
+
+- A run still has at most one active controller link, for one person: `409 controller_link_exists` and
+  `409 controller_link_claimed`.
+- `control_requests` is always empty, and nothing answers `409 not_in_control`.
+- `duration_spike` is at `.v2`: it doesn't leave out a controllable run's wait before its first step.
+- Investigations don't cite evidence of kind `intervention`.
 """
 
 if __name__ == "__main__":
