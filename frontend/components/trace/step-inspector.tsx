@@ -7,7 +7,7 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { ReplaySourceBadge, StepStatusBadge, StepTypeBadge } from "@/components/data/badges";
+import { ReplaySourceBadge, StepOutcomeBadge, StepTypeBadge } from "@/components/data/badges";
 import { JsonViewer } from "@/components/data/json-viewer";
 import { CopyButton, Duration, IdChip, Timestamp, Tokens } from "@/components/data/values";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,7 @@ function Overview({ step, attempts, onSelectStep }: { step: Step; attempts: numb
   return (
     <dl>
       <Field label="Status">
-        <StepStatusBadge status={step.status} />
+        <StepOutcomeBadge step={step} />
       </Field>
       {replaySource && (
         <Field label="In this replay">
@@ -199,7 +199,7 @@ export function StepInspector({
             {step.name}
           </h2>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <StepStatusBadge status={step.status} />
+            <StepOutcomeBadge step={step} />
             <StepTypeBadge type={step.type} />
             <Duration ms={step.duration_ms} />
           </div>

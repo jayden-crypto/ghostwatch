@@ -8,23 +8,27 @@
  * A hint whose `last_seq` or status has moved refetches the trace, at most once a second. When the page
  * becomes visible again (a phone after a call, a tab brought back), it refetches at once and reopens the
  * stream, because a hidden page may have been frozen and missed frames.
+ *
+ * Its control (plan A5) follows `control_revision` the same way: `/share/control` and
+ * `/share/interventions` are refetched when it moves, and after this page's own requests.
  */
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ghost, Radio, RefreshCw, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { StatusBadge } from "@/components/data/badges";
+import { ControlStateBadge, StatusBadge } from "@/components/data/badges";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorState } from "@/components/data/states";
 import { Duration } from "@/components/data/values";
+import { ControlBar } from "@/components/live/control-bar";
 import { StepInspector, type InspectorTab } from "@/components/trace/step-inspector";
 import { Waterfall } from "@/components/trace/waterfall";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
-import type { ID, ShareSession, StreamHint, Trace } from "@/lib/api/types";
+import type { ControlState, ID, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { pluralize } from "@/lib/format";
 import { startHintSync, type SyncMode } from "@/lib/live/hint-sync";
+import { useSyncedQuery } from "@/lib/live/use-synced-query";
 import { traceSpan } from "@/lib/trace/layout";
 import { buildTree, visibleRows } from "@/lib/trace/tree";
 import { cn } from "@/lib/utils";
@@ -32,10 +36,17 @@ import { cn } from "@/lib/utils";
 /** One cache entry per run and seat, so joining another link never shows the previous run. */
 export const traceKey = (session: Pick<ShareSession, "execution_id" | "participant">) =>
   ["share", "trace", session.execution_id, session.participant.id] as const;
-/** The least time between two trace refetches caused by hints. */
-export const REFETCH_GAP_MS = 1_000;
-/** How often a run the sync saw end is refetched, while the trace on screen still disagrees. */
-export const RETRY_ENDED_MS = 3_000;
+export { REFETCH_GAP_MS, RETRY_ENDED_MS } from "@/lib/live/use-synced-query";
+export const controlKey = (session: Pick<ShareSession, "execution_id" | "participant">) =>
+  ["share", "control", session.execution_id, session.participant.id] as const;
+export const interventionsKey = (session: Pick<ShareSession, "execution_id" | "participant">) =>
+  ["share", "interventions", session.execution_id, session.participant.id] as const;
+/** The trace follows the run's events, and its status. */
+const traceMark = (hint: StreamHint) => `${hint.last_seq}:${hint.execution_status}`;
+/** Control and interventions follow `control_revision`, and the status: the end changes both. */
+const controlMark = (hint: StreamHint) => `${hint.control_revision}:${hint.execution_status}`;
+/** Every intervention of a run; a demo run has a handful. */
+const fetchInterventions = () => shareApi.interventions({ limit: 200 });
 
 function useTicker(active: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -84,94 +95,42 @@ export function SyncBadge({ mode }: { mode: SyncMode }) {
   );
 }
 
-/** Runs `fn` at most once per `gap` ms; a call inside the gap runs once when it is over. */
-function useThrottled(fn: () => void, gap: number): () => void {
-  const last = useRef(0);
-  const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latest = useRef(fn);
-  useEffect(() => {
-    latest.current = fn;
-  }, [fn]);
-  useEffect(() => () => clearTimeout(pending.current), []);
-  return useCallback(() => {
-    if (pending.current !== undefined) return;
-    const wait = last.current + gap - Date.now();
-    const run = () => {
-      pending.current = undefined;
-      last.current = Date.now();
-      latest.current();
-    };
-    if (wait <= 0) run();
-    else pending.current = setTimeout(run, wait);
-  }, [gap]);
-}
-
 export function LiveRun({ session }: { session: ShareSession }) {
-  const queryClient = useQueryClient();
   const key = useMemo(() => traceKey(session), [session]);
-  /** The newest hint, and the `last_seq` that was newest when the trace on screen was asked for. */
+  /** The newest hint, shared by every query of the view. */
   const seen = useRef<StreamHint | null>(null);
-  const fetchedFor = useRef<number | null>(null);
-  const trace = useQuery({
-    queryKey: key,
-    queryFn: async () => {
-      const asked = seen.current?.last_seq ?? null;
-      const result = await shareApi.trace();
-      fetchedFor.current = asked;
-      return result;
-    },
-  });
+  const latest = useCallback(() => seen.current, []);
   const [mode, setMode] = useState<SyncMode>("connecting");
-
-  /**
-   * Whether the trace on screen is behind the newest hint. Decided from the trace itself, not from the
-   * hint before, so a refetch that failed is tried again on the next hint (pings included).
-   */
-  const isBehind = useCallback(() => {
-    const hint = seen.current;
-    if (hint === null) return false;
-    if (queryClient.getQueryState(key)?.status === "error") return true;
-    const shown = queryClient.getQueryData<Trace>(key);
-    return shown !== undefined && (shown.execution.status !== hint.execution_status || fetchedFor.current !== hint.last_seq);
-  }, [queryClient, key]);
-
-  const refetchTrace = useThrottled(
-    // A refetch still on its way is left to finish: cancelling it for the next hint would, on a connection
-    // slower than REFETCH_GAP_MS, mean none ever lands. The effect below catches up once it does.
-    useCallback(() => void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false }), [queryClient, key]),
-    REFETCH_GAP_MS,
-  );
-
-  // A hint that came while a refetch was on its way is caught up once that refetch lands.
-  const landed = trace.dataUpdatedAt;
-  useEffect(() => {
-    if (landed && isBehind()) refetchTrace();
-  }, [landed, isBehind, refetchTrace]);
-
-  // After the last hint (the run ended) nothing else prompts a refetch, so keep trying until it lands.
   const ended = mode === "ended";
-  useEffect(() => {
-    if (!ended) return;
-    const timer = setInterval(() => {
-      if (isBehind()) refetchTrace();
-    }, RETRY_ENDED_MS);
-    return () => clearInterval(timer);
-  }, [ended, isBehind, refetchTrace]);
+  const synced = useSyncedQuery({ key, fetch: shareApi.trace, markOf: traceMark, latest, ended });
+  const trace = synced.query;
+  const { onHint: traceHint, reload: reloadTrace } = synced;
+  const controlKeyOf = useMemo(() => controlKey(session), [session]);
+  const interventionsKeyOf = useMemo(() => interventionsKey(session), [session]);
+  const controlSync = useSyncedQuery({ key: controlKeyOf, fetch: shareApi.control, markOf: controlMark, latest, ended });
+  const interventionsSync = useSyncedQuery({ key: interventionsKeyOf, fetch: fetchInterventions, markOf: controlMark, latest, ended });
+  const { onHint: controlHint, reload: reloadControl } = controlSync;
+  const { onHint: interventionsHint, reload: reloadInterventions } = interventionsSync;
+  const reloadControlAndInterventions = useCallback(() => {
+    reloadControl();
+    reloadInterventions();
+  }, [reloadControl, reloadInterventions]);
 
   useEffect(() => {
     const sync = startHintSync({
       api: shareApi,
       onHint(hint) {
         seen.current = hint;
-        if (isBehind()) refetchTrace();
-        // control_revision drives /share/control and /share/interventions, which arrive with A5 and A6.
+        traceHint();
+        controlHint();
+        interventionsHint();
       },
       onMode: setMode,
     });
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      // A request from before the page was hidden may hang (a phone after a call), so this one replaces it.
-      void queryClient.invalidateQueries({ queryKey: key });
+      reloadTrace();
+      reloadControlAndInterventions();
       sync.resync();
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -179,7 +138,7 @@ export function LiveRun({ session }: { session: ShareSession }) {
       document.removeEventListener("visibilitychange", onVisible);
       sync.stop();
     };
-  }, [queryClient, key, isBehind, refetchTrace]);
+  }, [traceHint, reloadTrace, controlHint, interventionsHint, reloadControlAndInterventions]);
 
   const signedOut = mode === "revoked" || (trace.isError && isApiError(trace.error) && trace.error.code === "unauthorized");
 
@@ -201,8 +160,27 @@ export function LiveRun({ session }: { session: ShareSession }) {
         </p>
       )}
 
+      {trace.data && !signedOut && (
+        <ControlBar
+          session={session}
+          control={controlSync.query.data}
+          controlError={controlSync.query.error}
+          onRetryControl={reloadControl}
+          instructions={(interventionsSync.query.data?.items ?? []).filter((row) => row.action === "instruct")}
+          ended={trace.data.execution.status !== "running" || mode === "ended"}
+          onSent={reloadControlAndInterventions}
+        />
+      )}
+
       {trace.data ? (
-        <RunBody trace={trace.data} />
+        <RunBody
+          trace={trace.data}
+          controlState={
+            controlSync.query.data?.controllable && trace.data.execution.status === "running" && mode !== "ended"
+              ? controlSync.query.data.state
+              : null
+          }
+        />
       ) : trace.isError && !signedOut ? (
         <ErrorState error={trace.error} onRetry={() => void trace.refetch()} title="The run could not be loaded" />
       ) : trace.isPending ? (
@@ -224,7 +202,7 @@ function RunSkeleton() {
   );
 }
 
-function RunBody({ trace }: { trace: Trace }) {
+function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlState | null }) {
   const { execution, steps } = trace;
   const running = execution.status === "running";
   const now = useTicker(running);
@@ -252,6 +230,7 @@ function RunBody({ trace }: { trace: Trace }) {
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-semibold tracking-tight">{execution.agent_name}</h1>
         <StatusBadge status={execution.status} />
+        {controlState !== null && controlState !== "running" && <ControlStateBadge state={controlState} />}
         <span className="text-sm text-fg-muted">
           <Duration ms={elapsed} /> · {pluralize(execution.step_count, "step")}
         </span>

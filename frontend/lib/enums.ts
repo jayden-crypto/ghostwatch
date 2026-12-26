@@ -21,6 +21,8 @@ import {
   CircleDot,
   CircleHelp,
   CircleMinus,
+  CirclePause,
+  CirclePlay,
   CircleX,
   Clock,
   ClockAlert,
@@ -38,14 +40,17 @@ import {
   MessageSquareText,
   Minus,
   OctagonAlert,
+  Pause,
   Play,
   Plus,
   Radio,
   RotateCw,
+  Send,
   Route,
   ShieldCheck,
   Shuffle,
   Timer,
+  TimerOff,
   TrendingDown,
   TriangleAlert,
   Unplug,
@@ -59,18 +64,22 @@ import type {
   AnomalyStatus,
   AnomalyType,
   Confidence,
+  ControlState,
   EventType,
   EvidenceKind,
   ExecutionStatus,
   InvestigationProvider,
   InvestigationStatus,
   InvestigationTrigger,
+  InterventionAction,
+  InterventionStatus,
   ReplayMode,
   ReplayOutcome,
   ReplaySource,
   ReplayStatus,
   RootCauseStatus,
   Severity,
+  Step,
   StepChange,
   StepStatus,
   StepType,
@@ -312,6 +321,48 @@ export const EVENT_TYPE: Record<EventType, EnumMeta> = {
   "control.instruction_received": { label: "control.instruction_received", icon: Circle, tone: "muted" },
   "control.instruction_read": { label: "control.instruction_read", icon: Circle, tone: "muted" },
 };
+
+export const CONTROL_STATE: Record<ControlState, EnumMeta> = {
+  running: { label: "Running", icon: CirclePlay, tone: "running" },
+  pause_requested: { label: "Pause requested", icon: Hourglass, tone: "timed-out" },
+  paused: { label: "Paused", icon: CirclePause, tone: "timed-out" },
+  resume_requested: { label: "Resume requested", icon: Hourglass, tone: "running" },
+  pause_expired: { label: "Pause expired", icon: TimerOff, tone: "timed-out" },
+};
+
+export const INTERVENTION_ACTION: Record<InterventionAction, EnumMeta> = {
+  pause: { label: "Pause", icon: Pause, tone: "fg" },
+  resume: { label: "Resume", icon: Play, tone: "fg" },
+  instruct: { label: "Instruction", icon: MessageSquareText, tone: "fg" },
+};
+
+/** Where a request stands; whether an instruction was read is `read_at`, not a status. */
+export const INTERVENTION_STATUS: Record<InterventionStatus, EnumMeta> = {
+  sent: { label: "Sent", icon: Send, tone: "muted" },
+  delivered: { label: "Delivered", icon: CircleDot, tone: "muted" },
+  confirmed: { label: "Confirmed", icon: CircleCheck, tone: "completed" },
+  cancelled: { label: "Cancelled", icon: CircleMinus, tone: "subtle" },
+  not_applied: { label: "Not applied", icon: Ban, tone: "timed-out" },
+};
+
+/**
+ * A failed tool step with error type `SideEffectBlocked` was refused because the run was paused
+ * (contract §14, SDK behaviour). It is still a failure, so this qualifies the failed status instead of
+ * replacing the enum.
+ */
+export const BLOCKED_BY_PAUSE: EnumMeta = {
+  label: "Blocked by a pause",
+  icon: Hand,
+  tone: "timed-out",
+  hint: "A failed step: the tool was not run because the run was paused. Tools with side effects stay blocked until someone resumes.",
+};
+
+export const isBlockedByPause = (step: Pick<Step, "status" | "error">) =>
+  step.status === "failed" && step.error?.type === "SideEffectBlocked";
+
+/** How a step's status is shown: a failure a pause caused looks like one, not like an ordinary failure. */
+export const stepStatusMeta = (step: Pick<Step, "status" | "error">) =>
+  isBlockedByPause(step) ? BLOCKED_BY_PAUSE : metaOf(STEP_STATUS, step.status, "StepStatus");
 
 const reported = new Set<string>();
 

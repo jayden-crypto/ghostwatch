@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ID } from "@/lib/api/types";
-import { metaOf, REPLAY_SOURCE, STEP_STATUS, STEP_TYPE, TONE_TEXT } from "@/lib/enums";
+import { isBlockedByPause, metaOf, REPLAY_SOURCE, stepStatusMeta, STEP_TYPE, TONE_TEXT } from "@/lib/enums";
 import { formatDuration } from "@/lib/format";
 import { replaySourceOf } from "@/lib/json";
 import { axisTicks, barFor, tickLabel } from "@/lib/trace/layout";
@@ -112,7 +112,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
             const row = rows[item.index];
             const { step } = row;
             const type = metaOf(STEP_TYPE, step.type, "StepType");
-            const status = metaOf(STEP_STATUS, step.status, "StepStatus");
+            const status = stepStatusMeta(step);
             const TypeIcon = type.icon;
             const StatusIcon = status.icon;
             // Only steps of a replay execution carry a replay source (contract §10).
@@ -169,7 +169,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
                     <TypeIcon className="size-3.5 text-fg-subtle" aria-hidden="true" />
                     <span className="sr-only">{type.label}</span>
                   </span>
-                  <span className={cn("truncate font-mono text-xs", step.status === "failed" && "text-failed")}>{step.name}</span>
+                  <span className={cn("truncate font-mono text-xs", step.status === "failed" && !isBlockedByPause(step) && "text-failed")}>{step.name}</span>
                   {row.node.attempts > 1 && (
                     <span
                       title={`Attempt ${step.attempt} of ${row.node.attempts}`}

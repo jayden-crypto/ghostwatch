@@ -7,18 +7,21 @@ import type {
   AnomalyStatus,
   AnomalyType,
   Confidence,
+  ControlState,
   EventType,
   EvidenceKind,
   ExecutionStatus,
   InvestigationProvider,
   InvestigationStatus,
   InvestigationTrigger,
+  InterventionStatus,
   ReplayMode,
   ReplayOutcome,
   ReplaySource,
   ReplayStatus,
   RootCauseStatus,
   Severity,
+  Step,
   StepChange,
   StepStatus,
   StepType,
@@ -27,13 +30,17 @@ import {
   AGENT_HEALTH,
   ANOMALY_STATUS,
   ANOMALY_TYPE,
+  BLOCKED_BY_PAUSE,
   CONFIDENCE,
+  CONTROL_STATE,
   EVENT_TYPE,
   EVIDENCE_KIND,
   EXECUTION_STATUS,
   INVESTIGATION_PROVIDER,
   INVESTIGATION_STATUS,
   INVESTIGATION_TRIGGER,
+  INTERVENTION_STATUS,
+  isBlockedByPause,
   metaOf,
   REPLAY_MODE,
   REPLAY_OUTCOME,
@@ -85,6 +92,22 @@ export const StatusBadge = ({ status, ...props }: BadgeProps & { status: Executi
 
 export const StepStatusBadge = ({ status, ...props }: BadgeProps & { status: StepStatus }) => (
   <EnumBadge meta={metaOf(STEP_STATUS, status, "StepStatus")} enumName="StepStatus" {...props} />
+);
+
+/** A step's status, or "Blocked by a pause" for a failure a pause caused. */
+export const StepOutcomeBadge = ({ step, ...props }: BadgeProps & { step: Pick<Step, "status" | "error"> }) =>
+  isBlockedByPause(step) ? (
+    <EnumBadge meta={BLOCKED_BY_PAUSE} enumName="BlockedByPause" {...props} />
+  ) : (
+    <StepStatusBadge status={step.status} {...props} />
+  );
+
+export const ControlStateBadge = ({ state, ...props }: BadgeProps & { state: ControlState }) => (
+  <EnumBadge meta={metaOf(CONTROL_STATE, state, "ControlState")} enumName="ControlState" {...props} />
+);
+
+export const InterventionStatusBadge = ({ status, ...props }: BadgeProps & { status: InterventionStatus }) => (
+  <EnumBadge meta={metaOf(INTERVENTION_STATUS, status, "InterventionStatus")} enumName="InterventionStatus" {...props} />
 );
 
 export const StepTypeBadge = ({ type, ...props }: BadgeProps & { type: StepType }) => (
