@@ -42,3 +42,23 @@ test("a controller link the run already has is refused, and the one in the way i
   await expect(dialog.getByRole("alert")).toContainText("This run already has a controller link");
   await expect(dialog.locator("[data-blocking]")).toHaveCount(1);
 });
+
+for (const width of [375, 1280]) {
+  test(`a long label without spaces stays inside the dialog at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/executions/exe_0000000000000000000000000000004a");
+    await page.getByRole("button", { name: "Share" }).click();
+    const dialog = page.getByRole("dialog", { name: "Share this run" });
+    await expect(dialog.getByTestId("share-link")).toHaveCount(2);
+    const label = "x".repeat(200); // the field's maximum
+    await dialog.getByLabel(/^Label/).fill(label);
+    await dialog.getByRole("button", { name: "Create viewer link" }).click();
+    const row = dialog.getByTestId("share-link").filter({ hasText: label });
+    await expect(row).toHaveAttribute("data-state", "active");
+    // Nothing is wider than the dialog: no sideways scrolling, and the row ends inside it.
+    const sizes = await dialog.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
+    expect(sizes.scroll).toBeLessThanOrEqual(sizes.client);
+    const [box, rowBox] = await Promise.all([dialog.boundingBox(), row.boundingBox()]);
+    expect(rowBox!.x + rowBox!.width).toBeLessThanOrEqual(box!.x + box!.width);
+  });
+}
