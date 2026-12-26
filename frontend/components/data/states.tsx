@@ -126,3 +126,24 @@ export function StatTileSkeleton() {
     </div>
   );
 }
+
+/**
+ * What a page with an id in its path shows until its body is ready (the `<Suspense>` fallback): a title,
+ * a line and a few blocks. Hook-free and prop-light, so it can be part of the page's first HTML. Without
+ * it, a page waiting on a slow script showed an empty main area, which looked like a page with nothing on it.
+ */
+export function PageSkeleton({ label }: { label: string }) {
+  return (
+    <div className="flex flex-col gap-4 px-6 pb-6 pt-5" aria-busy="true" aria-label={label}>
+      <Skeleton className="h-6 w-56" />
+      <Skeleton className="h-4 w-80" />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {Array.from({ length: 4 }, (_, index) => (
+          <StatTileSkeleton key={index} />
+        ))}
+      </div>
+      <Skeleton className="h-40 w-full rounded-lg" />
+      <Skeleton className="h-28 w-full rounded-lg" />
+    </div>
+  );
+}

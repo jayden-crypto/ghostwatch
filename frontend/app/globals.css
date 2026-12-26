@@ -187,6 +187,18 @@
   }
 }
 
+/*
+ * "This page didn't load": hidden until lib/load-watch.ts marks the page, and then only while <main> has
+ * nothing but a page's loading state in it. A failed prefetch of another link's script marks a page that
+ * loaded fine, and the mark stays after a click to a page that loads.
+ */
+[data-load-notice] {
+  display: none;
+}
+[data-load-failed]:not(:has(#main > :not(template, script, [data-page-loading]))) [data-load-notice] {
+  display: flex;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
