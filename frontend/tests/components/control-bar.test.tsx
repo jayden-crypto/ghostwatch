@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -179,6 +179,28 @@ describe("ControlBar", () => {
     expect(calls[1].client_request_id).toBe(calls[0].client_request_id);
     expect(calls[2]).toMatchObject({ text: "Something else" });
     expect(calls[2].client_request_id).not.toBe(calls[0].client_request_id);
+  });
+
+  it("keeps what was typed while an instruction was being sent", async () => {
+    let accept!: (row: Intervention) => void;
+    share.createIntervention.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    bar();
+    const box = screen.getByLabelText("Instruction for the agent");
+    await userEvent.type(box, "Escalate refunds");
+    await userEvent.click(button("Send instruction"));
+    await userEvent.clear(box);
+    await userEvent.type(box, "And check the policy");
+    await act(async () => accept(fixtures["interventions.create.instruct"]));
+    expect(box).toHaveValue("And check the policy");
+  });
+
+  it("clears the box once the instruction it holds is accepted", async () => {
+    share.createIntervention.mockResolvedValueOnce(fixtures["interventions.create.instruct"]);
+    bar();
+    const box = screen.getByLabelText("Instruction for the agent");
+    await userEvent.type(box, "Escalate refunds");
+    await userEvent.click(button("Send instruction"));
+    await vi.waitFor(() => expect(box).toHaveValue(""));
   });
 
   it("says when the instructions could not be loaded, rather than showing none", () => {

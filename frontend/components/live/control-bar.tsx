@@ -91,7 +91,8 @@ export function ControlBar({
     try {
       await shareApi.createIntervention(body);
       setAttempt(null);
-      if (body.action === "instruct") setText("");
+      // Clear the box only if it still holds what was sent: it stays editable while sending.
+      if (body.action === "instruct") setText((now) => (now.trim() === body.text ? "" : now));
       onSent();
     } catch (error) {
       setAttempt({ body, sending: false, error });
