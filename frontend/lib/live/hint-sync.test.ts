@@ -55,6 +55,16 @@ describe("startHintSync", () => {
     expect(modes).toEqual(["connecting", "live"]);
   });
 
+  it("stops saying live as soon as the stream breaks", () => {
+    const { latest, modes } = setup();
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    latest().handlers.onError?.();
+    expect(modes).toEqual(["connecting", "live", "connecting"]);
+    vi.advanceTimersByTime(RECONNECT_MS);
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    expect(modes.at(-1)).toBe("live");
+  });
+
   it("closes on end and on revoked, and opens nothing more", () => {
     const ended = setup();
     ended.latest().handlers.onMessage({ event: "end", data: hint({ execution_status: "completed" }) });

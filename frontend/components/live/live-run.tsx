@@ -29,7 +29,9 @@ import { traceSpan } from "@/lib/trace/layout";
 import { buildTree, visibleRows } from "@/lib/trace/tree";
 import { cn } from "@/lib/utils";
 
-export const TRACE_KEY = ["share", "trace"] as const;
+/** One cache entry per run and seat, so joining another link never shows the previous run. */
+export const traceKey = (session: Pick<ShareSession, "execution_id" | "participant">) =>
+  ["share", "trace", session.execution_id, session.participant.id] as const;
 /** The least time between two trace refetches caused by hints. */
 export const REFETCH_GAP_MS = 1_000;
 /** How often a run the sync saw end is refetched, while the trace on screen still disagrees. */
@@ -106,11 +108,12 @@ function useThrottled(fn: () => void, gap: number): () => void {
 
 export function LiveRun({ session }: { session: ShareSession }) {
   const queryClient = useQueryClient();
+  const key = useMemo(() => traceKey(session), [session]);
   /** The newest hint, and the `last_seq` that was newest when the trace on screen was asked for. */
   const seen = useRef<StreamHint | null>(null);
   const fetchedFor = useRef<number | null>(null);
   const trace = useQuery({
-    queryKey: TRACE_KEY,
+    queryKey: key,
     queryFn: async () => {
       const asked = seen.current?.last_seq ?? null;
       const result = await shareApi.trace();
@@ -127,15 +130,23 @@ export function LiveRun({ session }: { session: ShareSession }) {
   const isBehind = useCallback(() => {
     const hint = seen.current;
     if (hint === null) return false;
-    if (queryClient.getQueryState(TRACE_KEY)?.status === "error") return true;
-    const shown = queryClient.getQueryData<Trace>(TRACE_KEY);
+    if (queryClient.getQueryState(key)?.status === "error") return true;
+    const shown = queryClient.getQueryData<Trace>(key);
     return shown !== undefined && (shown.execution.status !== hint.execution_status || fetchedFor.current !== hint.last_seq);
-  }, [queryClient]);
+  }, [queryClient, key]);
 
   const refetchTrace = useThrottled(
-    useCallback(() => void queryClient.invalidateQueries({ queryKey: TRACE_KEY }), [queryClient]),
+    // A refetch still on its way is left to finish: cancelling it for the next hint would, on a connection
+    // slower than REFETCH_GAP_MS, mean none ever lands. The effect below catches up once it does.
+    useCallback(() => void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false }), [queryClient, key]),
     REFETCH_GAP_MS,
   );
+
+  // A hint that came while a refetch was on its way is caught up once that refetch lands.
+  const landed = trace.dataUpdatedAt;
+  useEffect(() => {
+    if (landed && isBehind()) refetchTrace();
+  }, [landed, isBehind, refetchTrace]);
 
   // After the last hint (the run ended) nothing else prompts a refetch, so keep trying until it lands.
   const ended = mode === "ended";
@@ -159,7 +170,8 @@ export function LiveRun({ session }: { session: ShareSession }) {
     });
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      void queryClient.invalidateQueries({ queryKey: TRACE_KEY });
+      // A request from before the page was hidden may hang (a phone after a call), so this one replaces it.
+      void queryClient.invalidateQueries({ queryKey: key });
       sync.resync();
     };
     document.addEventListener("visibilitychange", onVisible);
@@ -167,7 +179,7 @@ export function LiveRun({ session }: { session: ShareSession }) {
       document.removeEventListener("visibilitychange", onVisible);
       sync.stop();
     };
-  }, [queryClient, isBehind, refetchTrace]);
+  }, [queryClient, key, isBehind, refetchTrace]);
 
   const signedOut = mode === "revoked" || (trace.isError && isApiError(trace.error) && trace.error.code === "unauthorized");
 

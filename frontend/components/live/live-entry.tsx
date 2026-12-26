@@ -129,7 +129,8 @@ export function LiveEntry() {
     case "join":
       return <JoinForm token={phase.token} earlier={phase.earlier} onJoined={joined} />;
     case "joined":
-      return <LiveRun session={phase.session} />;
+      // A new seat starts a new view: its own sync, hints and trace.
+      return <LiveRun key={`${phase.session.execution_id}:${phase.session.participant.id}`} session={phase.session} />;
   }
 }
 

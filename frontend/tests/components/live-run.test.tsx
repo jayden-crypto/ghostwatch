@@ -30,13 +30,24 @@ const share = {
 vi.mock("@/lib/api/share-client", () => ({ shareApi: share }));
 const { LiveRun, REFETCH_GAP_MS } = await import("@/components/live/live-run");
 
-function show() {
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <LiveRun session={SESSION} />
+function show(session: ShareSession = SESSION) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <LiveRun session={session} />
     </QueryClientProvider>,
   );
+  return {
+    showSession: (next: ShareSession) =>
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <LiveRun session={next} />
+        </QueryClientProvider>,
+      ),
+  };
 }
+
+const wait = (ms: number) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
 const frame = async (message: Parameters<ShareStreamHandlers["onMessage"]>[0]) => {
   await act(async () => streams.at(-1)!.onMessage(message));
@@ -98,6 +109,41 @@ describe("LiveRun", () => {
     await frame({ event: "end", data: hint({ execution_status: "completed", last_seq: 9 }) });
     expect(screen.getByTestId("sync-badge")).toHaveAttribute("data-mode", "ended");
     await vi.waitFor(() => expect(screen.getByRole("region", { name: "The shared run" })).toHaveTextContent("Completed"), { timeout: 8_000 });
+  });
+
+  it("lets a slow refetch land while hints keep coming, then catches up", async () => {
+    let served = 0;
+    share.trace.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          const steps = ++served;
+          setTimeout(() => resolve({ ...TRACE, execution: { ...TRACE.execution, step_count: steps } }), 1_500);
+        }),
+    );
+    show();
+    expect(await screen.findByText(/1 step$/, {}, { timeout: 3_000 })).toBeInTheDocument();
+    // A new last_seq every 1.1 s, faster than a refetch takes: cancelling each one for the next would land none.
+    await frame({ event: "hello", data: hint({ last_seq: 2 }) });
+    for (let seq = 3; seq <= 5; seq++) {
+      await wait(REFETCH_GAP_MS + 100);
+      await frame({ event: "changed", data: hint({ last_seq: seq }) });
+    }
+    expect(screen.queryByText(/· 1 step$/)).not.toBeInTheDocument();
+    // Once the hints stop, the view catches up with the last one.
+    await vi.waitFor(() => expect(share.trace.mock.calls.length).toBeGreaterThanOrEqual(4), { timeout: 6_000 });
+    const last = share.trace.mock.calls.length;
+    await vi.waitFor(() => expect(screen.getByText(new RegExp(`${last} steps$`))).toBeInTheDocument(), { timeout: 4_000 });
+    await wait(REFETCH_GAP_MS + 1_700);
+    expect(share.trace).toHaveBeenCalledTimes(last);
+  }, 20_000);
+
+  it("never shows the previous run under a new seat", async () => {
+    const { showSession } = show();
+    expect(await screen.findByRole("heading", { name: TRACE.execution.agent_name })).toBeInTheDocument();
+    share.trace.mockImplementation(() => new Promise(() => {}));
+    showSession({ ...SESSION, execution_id: "exe_other", participant: { ...SESSION.participant, id: "ptc_other" } });
+    expect(await screen.findByLabelText("Loading the run")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: TRACE.execution.agent_name })).not.toBeInTheDocument();
   });
 
   it("says the link has ended when the stream is revoked", async () => {

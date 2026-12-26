@@ -143,6 +143,8 @@ export function startHintSync({ api, onHint, onMode }: HintSyncOptions): HintSyn
     if (finished) return;
     dropStream();
     failures += 1;
+    // Not live any more; polling, if it starts, says so below.
+    if (mode === "live") setMode("connecting");
     // EventSource can't tell a revoked link from an outage.
     api.session().catch((error: unknown) => {
       if (isUnauthorized(error)) finish("revoked");
