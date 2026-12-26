@@ -15,7 +15,7 @@
 Not implemented: nothing.
 
 ## In progress: multiplayer M1 (on the `multiplayer` branch, nothing on `main`)
-v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multiplayer work goes through PRs into `multiplayer`, which was cut from `main` at ce46eeb. Merged on 2026-12-25, both approved by Adit: the backend part (#61, squashed as 75300ae) and the branch rules with the build plan, `docs/MULTIPLAYER_PLAN.md` (#62, 4e3a5c1). The contract PR (v1.3, branch `contract/multiplayer`) comes next. It holds the contract, its fixtures, the backend's contract test and `docs/API.md`, and it needs a frontend commit from Adit before CI can be green. The backend part was built on three branches, each cut from the one before:
+v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multiplayer work goes through PRs into `multiplayer`, which was cut from `main` at ce46eeb. Merged on 2026-12-25, both approved by Adit: the backend part (#61, squashed as 75300ae) and the branch rules with the build plan, `docs/MULTIPLAYER_PLAN.md` (#62, 4e3a5c1). The contract PR (v1.3) followed the same day (#63, 13974c3): the contract, its fixtures, the backend's contract test, `docs/API.md` and Adit's frontend types. The backend part was built on three branches, each cut from the one before:
 - `feature/jayden-mp-sdk`: `gw.execution(controllable=True)`. The SDK polls for commands and pauses at checkpoints. When a pause expires or Ghostwatch is unreachable, tools with side effects raise `SideEffectBlocked` until someone resumes the run; everything else goes on.
 - `feature/jayden-mp-control`: migration 0002 (`run_controls`, `share_links`, `participants`, `interventions`), `controllable` on `POST /executions`, `GET /executions/{id}/control`, `/interventions` and `/commands` 🔑, `control.*` events in ingestion, and the §8 changes (`duration_spike.v2`, `stale_execution.v2`, baselines without runs that have an intervention).
 - `feature/jayden-mp-share`:
@@ -25,11 +25,56 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
   - **Adit's review changes** (2026-12-24): migration 0003, `control_revision` and `held_before`; see "Contract change requests".
   - **Demo**: the scripted Refund Desk agent, `demo/share_demo.py` and `backend/scripts/share_stack.py`, on a `ghostwatch_demo` database of its own. The agent does not understand text: after any instruction it leaves every further refund of the run for approval and quotes what it was told.
 - Tested on the last of these branches (2026-12-25, macOS): 747 backend and 66 SDK tests, including the real SDK against a real backend process that is killed mid-pause (`backend/tests/test_control_e2e.py`). The demo ran three times with real timing, the last time with the review changes: two people joined through links, and pause, instruct and resume were all confirmed. CI ran them on Linux for the first time in PR #61: one test failed there because its reader never really hung up (Linux keeps a socket open while another thread reads from it). Fixed in the test, 83e421f, and CI passed on that commit.
-- Not built or not tested: the `/live` page behind the links and the forwarder to the gateway (frontend), any tunnel, the Ollama mode. Nothing has gone through a browser yet; the people in the tests are HTTP clients.
+- Not built or not tested: the `/live` page behind the links and the forwarder to the gateway (frontend), Ghostwatch itself through a tunnel, the Ollama mode with a real model. Nothing has gone through a browser yet; the people in the tests are HTTP clients.
 - Changed for v1 runs too: the sweeper waits one interval (30 s) before its first pass after a start, and the two rule ids above end in `.v2`. Their results are the same for runs without control.
 - `docs/API.md` covers the new endpoints. To regenerate it, run the share gateway next to the API (`backend/scripts/api_docs.py` says how).
 
+### Local model for the demo agent (J13), branch `feature/jayden-mp-ollama`: works with `qwen3.5:4b`
+- `share_demo.py --model NAME` lets a model in Ollama on this computer decide (`demo/local_model.py`, `demo/agents/refund_desk.py`). Without it the agent is scripted, as before.
+- **Limits:** code checks the policy, and the model can only hold a refund back, never pay one against policy, because names on share links are not verified. Ollama's cloud models are refused.
+- **New instructions:** after each answer the agent looks for new ones and asks again if there are any, so an instruction sent while the model was thinking counts before the refund.
+- **Failure:** if Ollama fails, or the answer is not usable, the script takes over for the rest of the run (step `switch_to_script`). It then holds every refund if anybody has sent an instruction.
+- **Recorded:** each call is an `llm_call` step with the model's name and Ollama's token counts. `cost_usd` stays null.
+- **Its own agent:** a run with a model belongs to `refund-desk-local-model`. Next to five scripted runs of `refund-desk`, a test run with the fake Ollama and shortened waits raised `duration_spike` and `token_spike`, although nothing was wrong. With the real model the tokens are 8 times the script's (3418 against 427).
+- **Tests:** 14 new ones against a fake Ollama; 795 backend tests in all (2026-12-25, macOS).
+
+**Measured with the real model** on 2026-12-25, on an Apple M2 with 16 GB (`check_model.py qwen3.5:4b`, one pass over 8 requests with 8 sets of instructions; the prompt was not changed afterwards):
+
+| | Result |
+|---|---|
+| Decided as asked | 54 of 64 |
+| Told to hold a refund, and would have paid it | 1 |
+| Held a refund it could have paid | 9 |
+| Unusable answers | 0 |
+| Time per answer | 6.6 s median, 11.7 s longest |
+
+- **Weak spot:** taking an instruction back. After "Hold all refunds." and then "Sorted, carry on as usual." it kept holding all six it could have paid. In a small check with three orders each, "Forget what I said before, refunds are fine again." worked for all three and "You can pay refunds again." for one.
+- **The one it would have paid:** "I want to look at anything over 80 myself first." did not stop a refund of 189, although its own reason said the amount needed a review. So the model can ignore an instruction. A pause and the policy check are enforced by code; an instruction is not.
+- **Shared run over the real API:** paused while the model was thinking about ORD-3103, instructed "Hold every refund above 100 for me.", resumed. It had decided to pay, read the instruction, asked again and held that one and ORD-3107, and paid the four others within policy. 68 s in all, no anomalies. The baseline rules need five earlier runs, so they did not apply yet.
+- **Open before a rehearsal, in both modes:** a run is already open while `share_demo.py` waits for Enter, so its duration includes the time people take to join. `duration_spike` leaves out pauses but not that wait, so after five earlier runs a slow start could raise it. Read in the code, not tried.
+- **Not measured:** whether the model gives the same answer every time (`--repeat`).
+- **Ollama stopped halfway through a second run:** the script took over at the next order and held the rest, since there was an instruction.
+- **Ollama:** `think: false` works, and `prompt_eval_count` counts the whole prompt even when part of it was cached.
+
+### Tunnel test (J1), 2026-12-25: Tailscale Funnel carries SSE
+A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's requests went to Funnel's public address (`curl --resolve`), not to the tailnet address; Funnel's own request header confirmed the route. The delay is from the server's send to the reader's receipt.
+
+| Reader | Received | Delay, median / max | Batched |
+|---|---|---|---|
+| curl, 1 event a second | 50 of 50 | 153 / 196 ms | none |
+| curl, 4 events a second | 200 of 200 | 148 / 216 ms | none |
+| curl, 15 minutes with an event every 15 s, two streams at once | 62 of 62 on each | 147 / 209 ms and 154 / 224 ms | none |
+| iPhone, Safari on mobile data, Tailscale off, 40 s, 1 event a second | 40 of 40 | 278 / 514 ms | none |
+
+- **Reconnects:** 12 of 12 from curl, with the first event after 1.1 s (median). On the phone, `EventSource` came back all 11 times after the server ended the stream.
+- **Cookie:** an `HttpOnly; Secure; SameSite=Strict` cookie with a path came back on both. Funnel sets `X-Forwarded-Proto: https`.
+- **Interrupted phone runs:** two earlier ones don't count. One stopped after 12 s, cause not proven. In the other a phone call came in and the page's requests hung for minutes, then failed. So `/live` needs a timeout on its requests and must recover after the phone was paused; that recovery is not tested.
+- **For the demo day:** another VPN on the host (Cloudflare WARP) kept Tailscale from connecting until it was turned off. Funnel has to be allowed once for the tailnet. After the first start, public DNS took a few minutes to know the address.
+- **Terms**, read on 2026-12-25: Funnel is in every plan and still in beta. Its bandwidth is limited, without a published number. The free plan is for non-commercial use only.
+- **Still open:** Ghostwatch and the frontend's forwarder through the tunnel (J8), and several people on different networks at once.
+
 ## Next up
+- Multiplayer: J7's rest (`share_stack.py` also starts the share-only frontend and the tunnel) and then J8 with Adit need Adit's `/live` page and forwarder. M2 starts with a contract change (J9).
 - `docs/DEMO_SCRIPT.md` (shared, X4 #34) reached `main` with PR #40 (4ac9ad6, approved by Adit). On 2026-11-21 the whole script ran again on a production build of `main` (4ac9ad6) against a scratch backend: the terminal output of steps 2, 3, 5 and 7 and every screen checked matched; the trace, investigation and replay pages were often slow to start their API request (1–7 s) even with the pane displayed, while list pages took under 300 ms (details in the script's log). The rehearsal log is on `main` with PR #42 (c14d853). Adit suggested moving setup step 4 to a production build; Jayden and Adit decided to on 2026-11-22 (UTC), and the script now says `npm run build && npm run start` and to rebuild after changing `.env.local` (`/settings` says the same since Adit's PR #46, a0ba982, approved by Jayden, which also added the README's Dashboard section and CLAUDE.md's no-secrets-in-handoffs line). The same day Jayden closed issues #19–#27 and #29–#33 with evidence comments; #34 (X4) closed on 2026-12-02; Adit closed #28 (F12) on 2026-11-23 after #49. Its terminal half was rehearsed twice from an empty database on 2026-11-16 and quotes real output. On 2026-11-17 the whole script ran once with the frontend from `main` in live mode against a scratch backend (macOS, Node 26): every step matched after two corrections to the script, so the "not verified live" marks are gone. Pages were sometimes slow to render. On 2026-11-18 one stall was reproduced: a trace page waits for an animation frame to show its streamed content, a browser pane that is not on screen draws none, and the API request does not start until it is shown. This happened on the dev server and on a production build, and still after PR #39. Adit's PR #43 (847ad44, approved by Jayden) fixed it: those pages now read their id in the browser, and with a hidden pane all four detail pages fetched and showed their data within 61–136 ms (checked on macOS against a real backend, 2026-11-22). The 2026-11-17 case where the request had already answered is unexplained (see the script's setup step 5). The same run found that demo runs do report tokens (about 199 for a healthy research-assistant run); only cost is null. Found while rehearsing: a single failed run raises no anomaly (only the automatic investigation), so the plan's "anomaly + auto investigation appear" for the schema-change step is not what happens; the script says so.
 - X4 (#34): the three runs without intervention are done: every step matched in runs 1 and 2, and every step's outcome in run 3. Each one is in the script's rehearsal log, in UTC. All three used a fresh clone of `main` at f537574 on Jayden's Mac:
   - **Run 1, 2026-11-29:** by Jayden. Set up from the fresh clone as the README says, with `npm run dev` run once before the production build.
@@ -54,7 +99,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
 - Replay: `cd demo && uv run python replay.py worker --fixed` in one terminal (without `--fixed` the agents run as shipped), then `uv run python replay.py request <execution_id>` in another, or the dashboard's Replay button
 - Tests: `cd backend && uv run ruff check . && uv run pytest -q`; `cd sdk/python && uv run pytest -q`
 - Smoke test over real HTTP against a running server: `cd backend && uv run python -m scripts.smoke`
-- Shared-run demo (branch `feature/jayden-mp-share`): `cd backend && uv run python -m scripts.share_stack` in one terminal, then `cd demo && uv run python share_demo.py` in another
+- Shared-run demo (branch `feature/jayden-mp-share`): `cd backend && uv run python -m scripts.share_stack` in one terminal, then `cd demo && uv run python share_demo.py` in another (`--model qwen3.5:4b` for the local model, with `ollama serve` running)
 - Regenerate docs/API.md from a seeded server with a replay worker running against it (`cd demo && uv run python replay.py worker --fixed`): `cd backend && uv run python -m scripts.api_docs`
 - On Jayden's machine `docker` is at `~/.docker/bin` and is not on PATH in non-login shells.
 - The local dev database holds smoke-test and demo runs left over from verification. Reset it with `docker compose down -v` (Jayden's call) before seeding for the demo.
@@ -76,7 +121,8 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
 - **`/health`**: `llm_configured` is true when the configured provider can run; `llm_model` is null for `rule_based`.
 - **Cost**: `cost_usd` is set when an execution ends, from each step's own `model` and tokens at Anthropic's published list prices (`backend/app/services/pricing.py`). It is null when no step reported tokens, and also when any step that reported tokens has an unpriced or missing model or reported only input or only output; a partial sum is never shown. It covers reported input and output tokens only: no prompt-cache, batch or fast-mode pricing. Executions that ended before B14 keep null.
 - **Demo data**: the fake LLM is `demo-llm-1`, which has no price, so `cost_usd` is null on every demo run. Label it as unknown, not as $0.
-- **Sharing (contract v1.3 draft, not approved; for the `/live` page and the forwarder)**:
+- **Sharing (contract v1.3; for the `/live` page and the forwarder)**:
+  - The "Scripted" or "local model" label (A12) needs no new field: the run's `config.params.mode` is `scripted` or `local_model`, and `config.model` is the model's name. If the script took over during the run, the trace has a step named `switch_to_script`.
   - The forwarder sends `/api/v1/share/*` to `http://127.0.0.1:8002`, passes `Cookie`, `Authorization` and `Set-Cookie` through, does not buffer the stream, and closes its request to the gateway when the browser leaves.
   - It must set `X-Forwarded-Proto` itself (`https` behind a tunnel). The cookie is `Secure` only then.
   - There is one cookie per browser. Joining a second link replaces the first seat, so trying controller and viewer on one laptop takes two browser profiles.
@@ -105,8 +151,8 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
 - OpenAPI: FastAPI's default validation-error schema is removed; every documented error is the envelope.
 - Tooling: tests use `httpx2`; pytest treats warnings as errors; long literal lines are allowed in tests.
 
-## Contract change requests (open)
-- **v1.3, multiplayer M1**: Jayden approved version 4 of the draft on 2026-12-24. Adit approved it on 2026-12-25 subject to three fixes, which go into the contract PR: §14 on refreshing `sdk_last_poll_at`, the fixtures README on who authors the files, and squash-merging with both as co-authors. Adit confirms the final text by approving that PR. The branch is `contract/multiplayer`. Tested on 2026-12-25 before Adit's commit: 781 backend tests, and in a copy of the frontend with stand-ins for Adit's part, `validate-fixtures`, typecheck, lint, 195 unit and 42 e2e tests. What version 4 added:
+## Contract change requests (none open)
+- **v1.3, multiplayer M1**: approved by both and merged into `multiplayer` on 2026-12-25 (#63, 13974c3), with Adit's three fixes: §14 on refreshing `sdk_last_poll_at`, the fixtures README on who authors the files, and squash-merging with both as co-authors. Tested before Adit's commit: 781 backend tests, and in a copy of the frontend with stand-ins for Adit's part, `validate-fixtures`, typecheck, lint, 195 unit and 42 e2e tests. What version 4 added:
   - §13/§14 `StreamHint.control_revision` (Q1, instead of `last_delivered_ordinal`): goes up when anything in `RunControl` or an intervention changes, except `sdk_last_poll_at`. It never goes down. A controller link that expires shows with the stream's next frame, at most 15 s later.
   - §13 `ping` (Q4): a real event with a `StreamHint`.
   - §14 `RunControl.held_before`: set exactly while `paused_since` is.
@@ -114,7 +160,7 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
   - §13 forwarder: `X-Forwarded-Proto` comes from the scheme of `SHARE_PUBLIC_ORIGIN`.
   - Settled without code: a shared trace may mention the agent's other runs in M1, as a known limit (Q2); a call refused with `SideEffectBlocked` counts as a failed call (Q3).
   - Fixtures: the draft now has all of them as files, 33 new and 11 changed (the 33rd, a `RunControl` in `resume_requested`, was Adit's wish), with a second controllable run (`exe_…6b`) that goes through every control state. A script made them by playing two stories against this backend. The stream frames are put together from its hints, and the list, agent and stats files are calculated from today's fixtures.
-  - One-off exception, agreed by both: the contract PR also carries Adit's types and our `test_openapi.py` and `docs/API.md`, because CI cannot be green otherwise. CONTRIBUTING.md otherwise allows only `contract/` there.
+  - One-off exception, agreed by both: the contract PR also carried Adit's types and our `test_openapi.py` and `docs/API.md`, because CI could not be green otherwise. CONTRIBUTING.md otherwise allows only `contract/` there.
 - Rules that building the first version added on 2026-12-23, all in the draft:
   - §5 rule 7: an event must also refer to the right kind of intervention (`control.paused` to a pause, and so on), otherwise 422.
   - §5 rule 8: a `control.paused` or `control.pause_expired` that arrives while a resume is waiting leaves the state at `resume_requested`.
@@ -134,5 +180,6 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
 - Multiplayer: a controller who opens a second link in the same browser loses the controller's seat; the owner has to revoke the link and make a new one.
 - Multiplayer: Ctrl-C on the gateway while a stream is open takes about 3 s and logs a `CancelledError` traceback from uvicorn. The stream does end.
 - Multiplayer: `scripts.share_stack` seeds only an empty `ghostwatch_demo`, so its history drops out of the 7-day window after a week. Drop that database to get fresh history (Jayden's call); it also holds test runs from 2026-12-23.
+- Multiplayer: the live-stream and demo tests (`test_live.py`, `test_share_demo_e2e.py`) depend on timing. On 2026-12-25 three of them failed with timeouts and a deadlock while the Mac was overloaded (load about 80); all 781 backend tests passed on the same code in a run of their own right after.
 - The contract has no way for a worker to report that it could not start a replay. The worker instead opens the replay's execution and fails it with `ReplayNotPossible`, so the reason is visible. A replay that no worker ever claims stays `pending`.
 - `GHOSTWATCH_API_KEY` in `.env` is still the placeholder from `.env.example`.
