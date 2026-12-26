@@ -12,6 +12,7 @@ const schemaChange = fixtures["executions.trace.exe_0000000000000000000000000000
 const tokenSpike = fixtures["executions.trace.exe_00000000000000000000000000000007"];
 const rateLimit = fixtures["executions.trace.exe_00000000000000000000000000000048"];
 const ghost = fixtures["executions.trace.exe_00000000000000000000000000000028"];
+const intervened = fixtures["executions.trace.exe_0000000000000000000000000000006b"];
 
 const traces = new Map<string, Trace>();
 vi.mock("@/lib/api/client", () => ({
@@ -72,6 +73,13 @@ describe("StepInspector", () => {
     expect(screen.getByText("'results'")).toBeInTheDocument();
     expect(screen.getByText(/Traceback \(most recent call last\)/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy stack trace" })).toBeInTheDocument();
+  });
+
+  it("shows a tool the pause blocked as blocked, not as an ordinary failure", () => {
+    const blocked = intervened.steps.find((step) => step.error?.type === "SideEffectBlocked")!;
+    render(<StepInspector step={blocked} attempts={1} tab="overview" onTabChange={() => undefined} onClose={() => undefined} onSelectStep={() => undefined} />);
+    expect(screen.getAllByText("Blocked by a pause").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Failed")).not.toBeInTheDocument();
   });
 
   it("says so when a step recorded no error", () => {
