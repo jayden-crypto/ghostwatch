@@ -80,3 +80,22 @@ test("a slow page script is not a failed one", async ({ browser, page }) => {
   await expect(page.locator("main")).toContainText(agent.name, { timeout: 60_000 });
   await expect(notice(page)).toBeHidden();
 });
+
+test("a failed script that only another page needs doesn't mark a page that loaded", async ({ browser, page }) => {
+  // The agents list prefetches the agent page's scripts for its links. One failing must not say this page
+  // didn't load (seen by Jayden on 2026-12-26 in 53 of 113 tries).
+  const mine = await ownChunks(browser);
+  const blocked: string[] = [];
+  await page.route(
+    (url) => mine.includes(url.pathname),
+    (route) => {
+      blocked.push(new URL(route.request().url()).pathname);
+      return route.abort();
+    },
+  );
+  await page.goto("/agents");
+  await expect(page.locator("main")).toContainText(agent.name);
+  await expect.poll(() => blocked.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.waitForLoadState("networkidle");
+  await expect(notice(page)).toBeHidden();
+});

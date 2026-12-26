@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Agent" };
 export default function AgentPage() {
   // The id is read in the browser (see AgentRoute).
   return (
-    <Suspense fallback={<PageSkeleton label="Loading agent" />}>
+    <Suspense fallback={<div data-page-loading="" className="contents"><PageSkeleton label="Loading agent" /></div>}>
       <AgentRoute />
     </Suspense>
   );

@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Investigation" };
 export default function InvestigationPage() {
   // The id is read in the browser (see InvestigationRoute).
   return (
-    <Suspense fallback={<PageSkeleton label="Loading investigation" />}>
+    <Suspense fallback={<div data-page-loading="" className="contents"><PageSkeleton label="Loading investigation" /></div>}>
       <InvestigationRoute />
     </Suspense>
   );

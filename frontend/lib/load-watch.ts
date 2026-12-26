@@ -6,10 +6,13 @@
  *   sign is an `error` event on the `<script>` element, which doesn't bubble, so it is caught in the
  *   capture phase.
  * - The page's `?_rsc=` request fails (on first load, or on a click after Next falls back to a full load):
- *   the same, plus an unhandled `TypeError` from `fetch`. A failed prefetch of another link raises nothing.
+ *   the same, plus an unhandled `TypeError` from `fetch`.
+ * - A prefetched script for another link fails the same way, on a page that loaded fine (seen by Jayden on
+ *   2026-12-26), so the mark alone says nothing about this page.
  *
  * Only an observed failure counts, never a timer: a slow script is not a failed one. When one is seen, the
- * root element gets `data-load-failed`, which shows the notice (`LoadFailedNotice`). Nothing reloads by
+ * root element gets `data-load-failed`. The notice (`LoadFailedNotice`) shows only while that mark is set
+ * and `<main>` holds nothing but a page's loading state (`data-page-loading`; see app/globals.css). Nothing reloads by
  * itself, so the cause stays visible. `/live` has its own page and is left alone.
  *
  * It runs as an inline script in the root layout's `<head>`, before Next's own scripts can fail.
