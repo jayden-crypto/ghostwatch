@@ -7,7 +7,7 @@
  * The token lives only in this component's memory and in the fragment until the join succeeds. It is
  * never put in a query string, a query key, a log line or an error message.
  */
-import { Loader2 } from "lucide-react";
+import { Loader2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -182,11 +182,7 @@ function JoinForm({
   return (
     <Panel title="Join a shared run">
       <form onSubmit={(event) => void submit(event)} noValidate>
-        {earlier && (
-          <p className="mb-3 text-sm text-fg-muted">
-            This browser joined a run before as <span className="text-fg">{earlier.participant.display_name}</span>.
-          </p>
-        )}
+        {earlier && <EarlierSeat session={earlier} />}
         <label htmlFor={nameId} className="text-sm font-medium">
           Your name
         </label>
@@ -220,6 +216,39 @@ function JoinForm({
         </Button>
       </form>
     </Panel>
+  );
+}
+
+/**
+ * This browser already has a seat. One browser holds one seat (contract §13, Cookie): joining a
+ * different link gives the old one up, and a controller seat can't be had back. The same link keeps
+ * the seat and its first name. Which of the two this is, the page can't tell before the join.
+ */
+function EarlierSeat({ session }: { session: ShareSession }) {
+  const name = <span className="text-fg">{session.participant.display_name}</span>;
+  const sameLink = <>
+      {"If it's the link you joined with before, you stay "}
+      {name}
+      {": a new name isn't used."}
+    </>;
+  if (session.participant.role === "controller") {
+    return (
+      <div role="note" className="mb-4 rounded-md border border-timed-out/50 p-3 text-sm text-fg-muted">
+        <p className="flex gap-2 text-fg">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-timed-out" aria-hidden />
+          <span>
+            You have a controller seat in this browser, as {name}. If this is a different link, joining it gives up that
+            seat, and you can{"'"}t get it back.
+          </span>
+        </p>
+        <p className="mt-2 pl-6">{sameLink}</p>
+      </div>
+    );
+  }
+  return (
+    <p className="mb-3 text-sm text-fg-muted">
+      This browser joined a run before as {name}. {sameLink}
+    </p>
   );
 }
 

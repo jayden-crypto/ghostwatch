@@ -20,6 +20,7 @@ test("joins with a viewer link, then drops the token from the address", async ({
   await expect(page.getByRole("navigation")).toHaveCount(0); // no dashboard sidebar
   const name = page.getByRole("textbox", { name: "Your name" });
   await expect(name).toHaveValue("Dana"); // this browser already has a seat
+  await expect(page.getByRole("note")).toContainText("You have a controller seat in this browser, as Dana.");
   await name.fill("Sam");
   await page.getByRole("button", { name: "Join" }).click();
   await expect(page.getByText(/You joined as/)).toHaveText("You joined as Sam (name not verified), with a viewer link.");

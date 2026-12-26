@@ -56,11 +56,23 @@ describe("LiveEntry", () => {
     expect(window.location.pathname).toBe("/live");
   });
 
-  it("offers the earlier name when this browser has a seat already", async () => {
+  it("warns before a join could give up a controller seat", async () => {
     share.session.mockResolvedValue(DANA);
     openAt(`#t=${TOKEN}`);
     expect(await screen.findByRole("textbox", { name: "Your name" })).toHaveValue("Dana");
-    expect(screen.getByText(/joined a run before as/)).toHaveTextContent("Dana");
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("You have a controller seat in this browser, as Dana.");
+    expect(note).toHaveTextContent("joining it gives up that seat, and you can't get it back");
+    expect(note).toHaveTextContent("you stay Dana: a new name isn't used");
+  });
+
+  it("only mentions an earlier viewer seat", async () => {
+    share.session.mockResolvedValue(SAM);
+    openAt(`#t=${TOKEN}`);
+    expect(await screen.findByText(/joined a run before as/)).toHaveTextContent(
+      "This browser joined a run before as Sam. If it's the link you joined with before, you stay Sam",
+    );
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("checks the name before sending it", async () => {
