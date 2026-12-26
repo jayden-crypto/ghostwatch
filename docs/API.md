@@ -205,13 +205,13 @@ curl -s -X POST "http://localhost:8000/api/v1/agents" \
 
 ```json
 {
- "id": "agt_6f439ca60f9e4c4ab33ace4acfed2133",
+ "id": "agt_5641291c9de54955aa7de368324acf8f",
  "name": "Research Assistant",
  "slug": "research-assistant",
  "description": "Answers a question from web search results.",
  "framework": "custom",
  "metadata": {},
- "created_at": "2026-12-26T20:32:07.149Z",
+ "created_at": "2026-12-26T20:36:04.201Z",
  "stats": {
   "total_executions": 26,
   "completed": 25,
@@ -222,13 +222,13 @@ curl -s -X POST "http://localhost:8000/api/v1/agents" \
   "avg_duration_ms": 810,
   "open_anomalies": 0,
   "last_execution": {
-   "id": "exe_ad1db0eb48264390ab77809e991ab584",
-   "agent_id": "agt_6f439ca60f9e4c4ab33ace4acfed2133",
+   "id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
+   "agent_id": "agt_5641291c9de54955aa7de368324acf8f",
    "agent_name": "Research Assistant",
    "status": "failed",
-   "started_at": "2026-12-26T20:02:07.142Z",
-   "ended_at": "2026-12-26T20:02:07.528Z",
-   "duration_ms": 386,
+   "started_at": "2026-12-26T20:06:04.196Z",
+   "ended_at": "2026-12-26T20:06:04.583Z",
+   "duration_ms": 387,
    "step_count": 3,
    "tokens_total": null,
    "cost_usd": null,
@@ -265,13 +265,13 @@ curl -s "http://localhost:8000/api/v1/agents?health=failing,degraded&sort=name"
 {
  "items": [
   {
-   "id": "agt_f1fb3fdc273646c893ef9d8e48aa57ca",
+   "id": "agt_d562717d89aa48f2a31a78b5b95e1d7a",
    "name": "Invoice Processor",
    "slug": "invoice-processor",
    "description": "Extracts invoice fields, validates them and submits the invoice for payment.",
    "framework": "custom",
    "metadata": {},
-   "created_at": "2026-12-26T20:32:07.859Z",
+   "created_at": "2026-12-26T20:36:04.857Z",
    "stats": {
     "total_executions": 26,
     "completed": 26,
@@ -279,15 +279,15 @@ curl -s "http://localhost:8000/api/v1/agents?health=failing,degraded&sort=name"
     "timed_out": 0,
     "running": 0,
     "success_rate": 1.0,
-    "avg_duration_ms": 507,
+    "avg_duration_ms": 508,
     "open_anomalies": 1,
     "last_execution": {
-     "id": "exe_5418e33e3f4f49149161596b2ed1be55",
-     "agent_id": "agt_f1fb3fdc273646c893ef9d8e48aa57ca",
+     "id": "exe_d63300de6dd9474083bcda1100bf3c27",
+     "agent_id": "agt_d562717d89aa48f2a31a78b5b95e1d7a",
      "agent_name": "Invoice Processor",
      "status": "completed",
-     "started_at": "2026-12-26T20:12:07.142Z",
-     "ended_at": "2026-12-26T20:12:07.365Z",
+     "started_at": "2026-12-26T20:16:04.196Z",
+     "ended_at": "2026-12-26T20:16:04.419Z",
      "duration_ms": 223,
      "step_count": 2,
      "tokens_total": null,
@@ -337,18 +337,18 @@ rule). `config.timeout_ms` is how long the run may send nothing before it is tim
 curl -s -X POST "http://localhost:8000/api/v1/executions" \
   -H "Authorization: Bearer $GHOSTWATCH_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"agent_id": "agt_6f439ca60f9e4c4ab33ace4acfed2133", "input": {"question": "How do teams trace what an AI agent did?"}, "config": {"model": "demo-llm-1", "expected_steps": ["web_search"]}, "tags": ["docs"], "started_at": "2026-12-26T20:32:07.931Z"}'
+  -d '{"agent_id": "agt_5641291c9de54955aa7de368324acf8f", "input": {"question": "How do teams trace what an AI agent did?"}, "config": {"model": "demo-llm-1", "expected_steps": ["web_search"]}, "tags": ["docs"], "started_at": "2026-12-26T20:36:05.733Z"}'
 ```
 
 `201`
 
 ```json
 {
- "id": "exe_c6325ca3acf94bda9afa85b97d69e0cb",
- "agent_id": "agt_6f439ca60f9e4c4ab33ace4acfed2133",
+ "id": "exe_8a186ef9f7d5477abc9faabb3c212c6d",
+ "agent_id": "agt_5641291c9de54955aa7de368324acf8f",
  "agent_name": "Research Assistant",
  "status": "running",
- "started_at": "2026-12-26T20:32:07.931Z",
+ "started_at": "2026-12-26T20:36:05.733Z",
  "ended_at": null,
  "duration_ms": null,
  "step_count": 0,
@@ -407,13 +407,13 @@ curl -s "http://localhost:8000/api/v1/executions?status=failed&sort=-started_at&
 {
  "items": [
   {
-   "id": "exe_ad1db0eb48264390ab77809e991ab584",
-   "agent_id": "agt_6f439ca60f9e4c4ab33ace4acfed2133",
+   "id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
+   "agent_id": "agt_5641291c9de54955aa7de368324acf8f",
    "agent_name": "Research Assistant",
    "status": "failed",
-   "started_at": "2026-12-26T20:02:07.142Z",
-   "ended_at": "2026-12-26T20:02:07.528Z",
-   "duration_ms": 386,
+   "started_at": "2026-12-26T20:06:04.196Z",
+   "ended_at": "2026-12-26T20:06:04.583Z",
+   "duration_ms": 387,
    "step_count": 3,
    "tokens_total": null,
    "cost_usd": null,
@@ -476,10 +476,10 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
   anomaly of `high` severity or above. Steps still running at that point are left running: that is evidence.
 
 ```bash
-curl -s -X POST "http://localhost:8000/api/v1/executions/exe_c6325ca3acf94bda9afa85b97d69e0cb/events" \
+curl -s -X POST "http://localhost:8000/api/v1/executions/exe_8a186ef9f7d5477abc9faabb3c212c6d/events" \
   -H "Authorization: Bearer $GHOSTWATCH_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"events": [{"seq": 1, "type": "step.started", "timestamp": "2026-12-26T20:32:07.941Z", "payload": {"step_id": "stp_0de7c6b9abfd41a495098564e8cf102b", "name": "web_search", "step_type": "tool_call", "tool_name": "web_search", "input": {"query": "agent tracing"}}}, {"seq": 2, "type": "step.completed", "timestamp": "2026-12-26T20:32:08.311Z", "payload": {"step_id": "stp_0de7c6b9abfd41a495098564e8cf102b", "output": {"results": [], "total": 0}}}, {"seq": 3, "type": "execution.completed", "timestamp": "2026-12-26T20:32:08.331Z", "payload": {"output": {"answer": "…"}}}]}'
+  -d '{"events": [{"seq": 1, "type": "step.started", "timestamp": "2026-12-26T20:36:05.743Z", "payload": {"step_id": "stp_097427204f664c42852ecf79088e8777", "name": "web_search", "step_type": "tool_call", "tool_name": "web_search", "input": {"query": "agent tracing"}}}, {"seq": 2, "type": "step.completed", "timestamp": "2026-12-26T20:36:06.113Z", "payload": {"step_id": "stp_097427204f664c42852ecf79088e8777", "output": {"results": [], "total": 0}}}, {"seq": 3, "type": "execution.completed", "timestamp": "2026-12-26T20:36:06.133Z", "payload": {"output": {"answer": "…"}}}]}'
 ```
 
 `202`
@@ -495,10 +495,10 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_c6325ca3acf94bda9af
 Sending the same batch again:
 
 ```bash
-curl -s -X POST "http://localhost:8000/api/v1/executions/exe_c6325ca3acf94bda9afa85b97d69e0cb/events" \
+curl -s -X POST "http://localhost:8000/api/v1/executions/exe_8a186ef9f7d5477abc9faabb3c212c6d/events" \
   -H "Authorization: Bearer $GHOSTWATCH_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"events": [{"seq": 1, "type": "step.started", "timestamp": "2026-12-26T20:32:07.941Z", "payload": {"step_id": "stp_0de7c6b9abfd41a495098564e8cf102b", "name": "web_search", "step_type": "tool_call", "tool_name": "web_search", "input": {"query": "agent tracing"}}}, {"seq": 2, "type": "step.completed", "timestamp": "2026-12-26T20:32:08.311Z", "payload": {"step_id": "stp_0de7c6b9abfd41a495098564e8cf102b", "output": {"results": [], "total": 0}}}, {"seq": 3, "type": "execution.completed", "timestamp": "2026-12-26T20:32:08.331Z", "payload": {"output": {"answer": "…"}}}]}'
+  -d '{"events": [{"seq": 1, "type": "step.started", "timestamp": "2026-12-26T20:36:05.743Z", "payload": {"step_id": "stp_097427204f664c42852ecf79088e8777", "name": "web_search", "step_type": "tool_call", "tool_name": "web_search", "input": {"query": "agent tracing"}}}, {"seq": 2, "type": "step.completed", "timestamp": "2026-12-26T20:36:06.113Z", "payload": {"step_id": "stp_097427204f664c42852ecf79088e8777", "output": {"results": [], "total": 0}}}, {"seq": 3, "type": "execution.completed", "timestamp": "2026-12-26T20:36:06.133Z", "payload": {"output": {"answer": "…"}}}]}'
 ```
 
 `202`
@@ -514,10 +514,10 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_c6325ca3acf94bda9af
 A new step event after the execution has ended:
 
 ```bash
-curl -s -X POST "http://localhost:8000/api/v1/executions/exe_c6325ca3acf94bda9afa85b97d69e0cb/events" \
+curl -s -X POST "http://localhost:8000/api/v1/executions/exe_8a186ef9f7d5477abc9faabb3c212c6d/events" \
   -H "Authorization: Bearer $GHOSTWATCH_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"events": [{"seq": 4, "type": "step.started", "timestamp": "2026-12-26T20:32:08.831Z", "payload": {"step_id": "stp_fa7398c6ac9149bc820863e73582f95e", "name": "late", "step_type": "custom"}}]}'
+  -d '{"events": [{"seq": 4, "type": "step.started", "timestamp": "2026-12-26T20:36:06.633Z", "payload": {"step_id": "stp_e6ff922ec6ef400f8490ea0d34a07f42", "name": "late", "step_type": "custom"}}]}'
 ```
 
 `409`
@@ -526,7 +526,7 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_c6325ca3acf94bda9af
 {
  "error": {
   "code": "execution_already_terminal",
-  "message": "Execution exe_c6325ca3acf94bda9afa85b97d69e0cb is already completed; only log events are accepted.",
+  "message": "Execution exe_8a186ef9f7d5477abc9faabb3c212c6d is already completed; only log events are accepted.",
   "details": {
    "execution_status": "completed",
    "rejected_seq": 4
@@ -550,7 +550,7 @@ This is the schema-change failure from the demo: `web_search` returned `data` an
 `parse_results` asked for `results`.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991ab584/trace"
+curl -s "http://localhost:8000/api/v1/executions/exe_e18eaf5a06fa4564bed5883d3482f06f/trace"
 ```
 
 `200`
@@ -558,13 +558,13 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
 ```json
 {
  "execution": {
-  "id": "exe_ad1db0eb48264390ab77809e991ab584",
-  "agent_id": "agt_6f439ca60f9e4c4ab33ace4acfed2133",
+  "id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
+  "agent_id": "agt_5641291c9de54955aa7de368324acf8f",
   "agent_name": "Research Assistant",
   "status": "failed",
-  "started_at": "2026-12-26T20:02:07.142Z",
-  "ended_at": "2026-12-26T20:02:07.528Z",
-  "duration_ms": 386,
+  "started_at": "2026-12-26T20:06:04.196Z",
+  "ended_at": "2026-12-26T20:06:04.583Z",
+  "duration_ms": 387,
   "step_count": 3,
   "tokens_total": null,
   "cost_usd": null,
@@ -598,21 +598,21 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
    "demo"
   ],
   "replay_ids": [
-   "rpl_7bf1fa3304ad4bfb920ff3ef17826fe5"
+   "rpl_3522179ed0e44b6caca128cdfa76ecb6"
   ]
  },
  "steps": [
   {
-   "id": "stp_0a4edae1454b47d793e565453941d386",
-   "execution_id": "exe_ad1db0eb48264390ab77809e991ab584",
+   "id": "stp_194f0748a2d24341a1e834e2659b8f03",
+   "execution_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
    "parent_step_id": null,
    "ordinal": 1,
    "depth": 0,
    "name": "plan",
    "type": "reasoning",
    "status": "completed",
-   "started_at": "2026-12-26T20:02:07.143Z",
-   "ended_at": "2026-12-26T20:02:07.144Z",
+   "started_at": "2026-12-26T20:06:04.197Z",
+   "ended_at": "2026-12-26T20:06:04.198Z",
    "duration_ms": 1,
    "offset_ms": 1,
    "input": {
@@ -630,17 +630,17 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
    "metadata": {}
   },
   {
-   "id": "stp_710115504d614fdea1fc02452d2c872d",
-   "execution_id": "exe_ad1db0eb48264390ab77809e991ab584",
+   "id": "stp_c96cda2aaa2d449185aa261eacf15d72",
+   "execution_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
    "parent_step_id": null,
    "ordinal": 2,
    "depth": 0,
    "name": "web_search",
    "type": "tool_call",
    "status": "completed",
-   "started_at": "2026-12-26T20:02:07.145Z",
-   "ended_at": "2026-12-26T20:02:07.525Z",
-   "duration_ms": 380,
+   "started_at": "2026-12-26T20:06:04.199Z",
+   "ended_at": "2026-12-26T20:06:04.580Z",
+   "duration_ms": 381,
    "offset_ms": 3,
    "input": {
     "query": "how do teams trace what an ai agent did"
@@ -679,18 +679,18 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
    }
   },
   {
-   "id": "stp_ee6c04880e97452ba19419d9aa4994c7",
-   "execution_id": "exe_ad1db0eb48264390ab77809e991ab584",
+   "id": "stp_3908f60e47a3437da2988e980668c22e",
+   "execution_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
    "parent_step_id": null,
    "ordinal": 3,
    "depth": 0,
    "name": "parse_results",
    "type": "reasoning",
    "status": "failed",
-   "started_at": "2026-12-26T20:02:07.526Z",
-   "ended_at": "2026-12-26T20:02:07.527Z",
+   "started_at": "2026-12-26T20:06:04.581Z",
+   "ended_at": "2026-12-26T20:06:04.582Z",
    "duration_ms": 1,
-   "offset_ms": 384,
+   "offset_ms": 385,
    "input": {
     "response_keys": [
      "data",
@@ -721,7 +721,7 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
 The raw event log in `seq` order, exactly as stored. Paginated.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991ab584/events?limit=2"
+curl -s "http://localhost:8000/api/v1/executions/exe_e18eaf5a06fa4564bed5883d3482f06f/events?limit=2"
 ```
 
 `200`
@@ -730,11 +730,11 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
 {
  "items": [
   {
-   "id": "evt_44aa5361559b403e814e2052808bda11",
+   "id": "evt_054af222c3af413dbbafb6c2dfc6abe0",
    "seq": 1,
    "type": "step.started",
-   "timestamp": "2026-12-26T20:02:07.143Z",
-   "received_at": "2026-12-26T20:32:07.836Z",
+   "timestamp": "2026-12-26T20:06:04.197Z",
+   "received_at": "2026-12-26T20:36:04.832Z",
    "payload": {
     "name": "plan",
     "input": {
@@ -742,7 +742,7 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
     },
     "model": null,
     "attempt": 1,
-    "step_id": "stp_0a4edae1454b47d793e565453941d386",
+    "step_id": "stp_194f0748a2d24341a1e834e2659b8f03",
     "metadata": {},
     "step_type": "reasoning",
     "tool_name": null,
@@ -750,16 +750,16 @@ curl -s "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991
    }
   },
   {
-   "id": "evt_12403d65cb834c9e9f285fc700d94a28",
+   "id": "evt_5b2484de19524ccf890210a0649aff75",
    "seq": 2,
    "type": "step.completed",
-   "timestamp": "2026-12-26T20:02:07.144Z",
-   "received_at": "2026-12-26T20:32:07.836Z",
+   "timestamp": "2026-12-26T20:06:04.198Z",
+   "received_at": "2026-12-26T20:36:04.832Z",
    "payload": {
     "output": {
      "query": "how do teams trace what an ai agent did"
     },
-    "step_id": "stp_0a4edae1454b47d793e565453941d386",
+    "step_id": "stp_194f0748a2d24341a1e834e2659b8f03",
     "metadata": {},
     "tokens_input": null,
     "tokens_output": null
@@ -879,14 +879,14 @@ curl -s "http://localhost:8000/api/v1/anomalies?severity=critical&limit=1"
 {
  "items": [
   {
-   "id": "anm_a286d0f915494d48bf19a235da412999",
+   "id": "anm_883d9277a794434d863d8d534010d8a9",
    "type": "ghost_completion",
    "severity": "critical",
    "status": "open",
-   "agent_id": "agt_f1fb3fdc273646c893ef9d8e48aa57ca",
+   "agent_id": "agt_d562717d89aa48f2a31a78b5b95e1d7a",
    "agent_name": "Invoice Processor",
-   "execution_id": "exe_5418e33e3f4f49149161596b2ed1be55",
-   "detected_at": "2026-12-26T20:32:08.542Z",
+   "execution_id": "exe_d63300de6dd9474083bcda1100bf3c27",
+   "detected_at": "2026-12-26T20:36:05.744Z",
    "rule_id": "ghost_completion.v1",
    "title": "Reported completed, but submit_invoice never completed",
    "explanation": "The execution reported status completed, but expected 1 step never completed: submit_invoice. Rule fires when a completed execution has a step still running, an expected step (config.expected_steps) with no completed step, or no steps at all.",
@@ -894,7 +894,7 @@ curl -s "http://localhost:8000/api/v1/anomalies?severity=critical&limit=1"
     {
      "kind": "execution",
      "label": "Expected step submit_invoice never started",
-     "ref_id": "exe_5418e33e3f4f49149161596b2ed1be55",
+     "ref_id": "exe_d63300de6dd9474083bcda1100bf3c27",
      "field": "config.expected_steps",
      "observed": [
       "extract_fields",
@@ -927,7 +927,7 @@ and any status may follow any other, so a resolved anomaly can be reopened. Only
 towards `open_anomalies` and towards an agent's `health`.
 
 ```bash
-curl -s -X PATCH "http://localhost:8000/api/v1/anomalies/anm_903400e178cd45b88c0e253696b1e917" \
+curl -s -X PATCH "http://localhost:8000/api/v1/anomalies/anm_5c7def7fd8d84259b3a39fb0e99ed899" \
   -H 'Content-Type: application/json' \
   -d '{"status": "acknowledged"}'
 ```
@@ -936,14 +936,14 @@ curl -s -X PATCH "http://localhost:8000/api/v1/anomalies/anm_903400e178cd45b88c0
 
 ```json
 {
- "id": "anm_903400e178cd45b88c0e253696b1e917",
+ "id": "anm_5c7def7fd8d84259b3a39fb0e99ed899",
  "type": "excessive_retries",
  "severity": "medium",
  "status": "acknowledged",
- "agent_id": "agt_bf26eb2b58394a1eab90e7dd36df8981",
+ "agent_id": "agt_46d491fbb77c4b57ae1018ff59e26b4c",
  "agent_name": "Support Triage",
- "execution_id": "exe_b868a29ff95d4eb58e076c436bd7f152",
- "detected_at": "2026-12-26T20:32:09.290Z",
+ "execution_id": "exe_a2992d363ec945fcad9b58b7ac965d20",
+ "detected_at": "2026-12-26T20:36:07.198Z",
  "rule_id": "excessive_retries.v1",
  "title": "2 retried steps, highest attempt 3",
  "explanation": "The highest attempt number in this execution is 3 and the sum of (attempt - 1) over all steps is 3. Rule fires when any step has attempt >= 3 or the sum is >= 5.",
@@ -951,7 +951,7 @@ curl -s -X PATCH "http://localhost:8000/api/v1/anomalies/anm_903400e178cd45b88c0
   {
    "kind": "step",
    "label": "Step 4 retrieve_kb (attempt 3) is a retry",
-   "ref_id": "stp_aaaf715d7a0c4c04af2e72825adb30dc",
+   "ref_id": "stp_f29cbbe9737745ad964254954a05185e",
    "field": "attempt",
    "observed": 3,
    "expected": "below 3",
@@ -992,25 +992,25 @@ The latest investigation of the execution, or `404`. `report` is `null` until `s
 Poll every 2 s while `status` is `queued` or `running`.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/investigations/exe_ad1db0eb48264390ab77809e991ab584"
+curl -s "http://localhost:8000/api/v1/investigations/exe_e18eaf5a06fa4564bed5883d3482f06f"
 ```
 
 `200`
 
 ```json
 {
- "id": "inv_0d3e587a39164f88b7b8b844c0a4937b",
- "execution_id": "exe_ad1db0eb48264390ab77809e991ab584",
+ "id": "inv_e87bee557b76496d9ad117dacdbb92d9",
+ "execution_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
  "status": "completed",
  "trigger": "auto_failure",
  "provider": "rule_based",
  "model": null,
- "created_at": "2026-12-26T20:32:07.848Z",
- "completed_at": "2026-12-26T20:32:07.869Z",
+ "created_at": "2026-12-26T20:36:04.845Z",
+ "completed_at": "2026-12-26T20:36:04.868Z",
  "error": null,
  "report": {
   "summary": "The execution failed at Step 3 parse_results with KeyError: 'results'. The root cause is confirmed by the deterministic signature missing_key_in_upstream_output.",
-  "failing_step_id": "stp_ee6c04880e97452ba19419d9aa4994c7",
+  "failing_step_id": "stp_3908f60e47a3437da2988e980668c22e",
   "root_cause": {
    "status": "confirmed",
    "statement": "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) does not contain. That output's keys are: data, meta.",
@@ -1020,12 +1020,12 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_ad1db0eb48264390ab77809
   "facts": [
    {
     "id": "F1",
-    "statement": "Execution of research-assistant ended with status failed after 386 ms and 3 steps.",
+    "statement": "Execution of research-assistant ended with status failed after 387 ms and 3 steps.",
     "evidence": [
      {
       "kind": "execution",
       "label": "Final status of the execution",
-      "ref_id": "exe_ad1db0eb48264390ab77809e991ab584",
+      "ref_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
       "field": "status",
       "observed": "failed",
       "expected": null,
@@ -1040,7 +1040,7 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_ad1db0eb48264390ab77809
      {
       "kind": "execution",
       "label": "Terminal error of the execution",
-      "ref_id": "exe_ad1db0eb48264390ab77809e991ab584",
+      "ref_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
       "field": "error.message",
       "observed": "'results'",
       "expected": null,
@@ -1073,8 +1073,8 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_ad1db0eb48264390ab77809
   ],
   "evidence_gaps": [],
   "relevant_step_ids": [
-   "stp_710115504d614fdea1fc02452d2c872d",
-   "stp_ee6c04880e97452ba19419d9aa4994c7"
+   "stp_c96cda2aaa2d449185aa261eacf15d72",
+   "stp_3908f60e47a3437da2988e980668c22e"
   ]
  }
 }
@@ -1087,21 +1087,21 @@ If one is already queued or running, that one is returned. If a completed one ex
 `200` unless `force` is set. `409 conflict` while the execution is still running.
 
 ```bash
-curl -s -X POST "http://localhost:8000/api/v1/investigations/exe_5418e33e3f4f49149161596b2ed1be55"
+curl -s -X POST "http://localhost:8000/api/v1/investigations/exe_d63300de6dd9474083bcda1100bf3c27"
 ```
 
 `200`
 
 ```json
 {
- "id": "inv_a251a0c9be78477481bb345aea74fb11",
- "execution_id": "exe_5418e33e3f4f49149161596b2ed1be55",
+ "id": "inv_2b1b2f4799d246d582761b9b7fa46ad9",
+ "execution_id": "exe_d63300de6dd9474083bcda1100bf3c27",
  "status": "completed",
  "trigger": "auto_anomaly",
  "provider": "rule_based",
  "model": null,
- "created_at": "2026-12-26T20:32:08.545Z",
- "completed_at": "2026-12-26T20:32:08.559Z",
+ "created_at": "2026-12-26T20:36:05.748Z",
+ "completed_at": "2026-12-26T20:36:05.768Z",
  "error": null,
  "report": {
   "summary": "The execution completed. Anomalies raised on it: ghost_completion. The root cause is confirmed by the deterministic signature ghost_completion.",
@@ -1120,7 +1120,7 @@ curl -s -X POST "http://localhost:8000/api/v1/investigations/exe_5418e33e3f4f491
      {
       "kind": "execution",
       "label": "Final status of the execution",
-      "ref_id": "exe_5418e33e3f4f49149161596b2ed1be55",
+      "ref_id": "exe_d63300de6dd9474083bcda1100bf3c27",
       "field": "status",
       "observed": "completed",
       "expected": null,
@@ -1198,7 +1198,7 @@ Every step of a replay's execution carries `metadata.replay_source`:
 Returns `201` with the replay in status `pending`. `409 conflict` while the execution is still running.
 
 ```bash
-curl -s -X POST "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991ab584/replay" \
+curl -s -X POST "http://localhost:8000/api/v1/executions/exe_e18eaf5a06fa4564bed5883d3482f06f/replay" \
   -H 'Content-Type: application/json' \
   -d '{"mode": "sandbox", "note": "After the parse_results fix"}'
 ```
@@ -1207,14 +1207,14 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab7
 
 ```json
 {
- "id": "rpl_7bf1fa3304ad4bfb920ff3ef17826fe5",
- "original_execution_id": "exe_ad1db0eb48264390ab77809e991ab584",
+ "id": "rpl_3522179ed0e44b6caca128cdfa76ecb6",
+ "original_execution_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
  "replay_execution_id": null,
  "mode": "sandbox",
  "status": "pending",
  "side_effects_authorized": false,
  "note": "After the parse_results fix",
- "requested_at": "2026-12-26T20:32:09.955Z",
+ "requested_at": "2026-12-26T20:36:07.748Z",
  "claimed_at": null,
  "completed_at": null,
  "error": null,
@@ -1225,7 +1225,7 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab7
 A `live` replay without authorization:
 
 ```bash
-curl -s -X POST "http://localhost:8000/api/v1/executions/exe_ad1db0eb48264390ab77809e991ab584/replay" \
+curl -s -X POST "http://localhost:8000/api/v1/executions/exe_e18eaf5a06fa4564bed5883d3482f06f/replay" \
   -H 'Content-Type: application/json' \
   -d '{"mode": "live"}'
 ```
@@ -1264,33 +1264,33 @@ This is the schema-change failure replayed in the sandbox after the parser was f
 from the recording, and `summarize`, which the original run never reached, ran for real.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/replays/rpl_7bf1fa3304ad4bfb920ff3ef17826fe5"
+curl -s "http://localhost:8000/api/v1/replays/rpl_3522179ed0e44b6caca128cdfa76ecb6"
 ```
 
 `200`
 
 ```json
 {
- "id": "rpl_7bf1fa3304ad4bfb920ff3ef17826fe5",
- "original_execution_id": "exe_ad1db0eb48264390ab77809e991ab584",
- "replay_execution_id": "exe_75d26f3050bc4008949fa3979aa61d44",
+ "id": "rpl_3522179ed0e44b6caca128cdfa76ecb6",
+ "original_execution_id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
+ "replay_execution_id": "exe_cda9527bbbe64bedb3531ca50ba450a2",
  "mode": "sandbox",
  "status": "completed",
  "side_effects_authorized": false,
  "note": "After the parse_results fix",
- "requested_at": "2026-12-26T20:32:09.955Z",
- "claimed_at": "2026-12-26T20:32:10.536Z",
- "completed_at": "2026-12-26T20:32:11.164Z",
+ "requested_at": "2026-12-26T20:36:07.748Z",
+ "claimed_at": "2026-12-26T20:36:08.538Z",
+ "completed_at": "2026-12-26T20:36:09.210Z",
  "error": null,
  "comparison": {
   "original": {
-   "id": "exe_ad1db0eb48264390ab77809e991ab584",
-   "agent_id": "agt_6f439ca60f9e4c4ab33ace4acfed2133",
+   "id": "exe_e18eaf5a06fa4564bed5883d3482f06f",
+   "agent_id": "agt_5641291c9de54955aa7de368324acf8f",
    "agent_name": "Research Assistant",
    "status": "failed",
-   "started_at": "2026-12-26T20:02:07.142Z",
-   "ended_at": "2026-12-26T20:02:07.528Z",
-   "duration_ms": 386,
+   "started_at": "2026-12-26T20:06:04.196Z",
+   "ended_at": "2026-12-26T20:06:04.583Z",
+   "duration_ms": 387,
    "step_count": 3,
    "tokens_total": null,
    "cost_usd": null,
@@ -1304,31 +1304,31 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_7bf1fa3304ad4bfb920ff3ef17826f
    }
   },
   "replay": {
-   "id": "exe_75d26f3050bc4008949fa3979aa61d44",
-   "agent_id": "agt_6f439ca60f9e4c4ab33ace4acfed2133",
+   "id": "exe_cda9527bbbe64bedb3531ca50ba450a2",
+   "agent_id": "agt_5641291c9de54955aa7de368324acf8f",
    "agent_name": "Research Assistant",
    "status": "completed",
-   "started_at": "2026-12-26T20:32:10.557Z",
-   "ended_at": "2026-12-26T20:32:11.060Z",
+   "started_at": "2026-12-26T20:36:08.561Z",
+   "ended_at": "2026-12-26T20:36:09.064Z",
    "duration_ms": 503,
    "step_count": 4,
    "tokens_total": 199,
    "cost_usd": null,
    "anomaly_count": 0,
    "has_investigation": false,
-   "replay_of": "exe_ad1db0eb48264390ab77809e991ab584",
+   "replay_of": "exe_e18eaf5a06fa4564bed5883d3482f06f",
    "error": null
   },
   "outcome": "fixed",
-  "duration_delta_ms": 117,
+  "duration_delta_ms": 116,
   "tokens_delta": null,
   "step_count_delta": 1,
   "step_diffs": [
    {
     "ordinal": 1,
     "name": "plan",
-    "original_step_id": "stp_0a4edae1454b47d793e565453941d386",
-    "replay_step_id": "stp_9a9562e07ca14c13a0b79547bf20c457",
+    "original_step_id": "stp_194f0748a2d24341a1e834e2659b8f03",
+    "replay_step_id": "stp_45a75ca54a6d4d5fb584e3d68f9e5388",
     "change": "unchanged",
     "original_status": "completed",
     "replay_status": "completed",
@@ -1337,8 +1337,8 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_7bf1fa3304ad4bfb920ff3ef17826f
    {
     "ordinal": 2,
     "name": "web_search",
-    "original_step_id": "stp_710115504d614fdea1fc02452d2c872d",
-    "replay_step_id": "stp_3249c71fae5344bfb80bd2ded017e910",
+    "original_step_id": "stp_c96cda2aaa2d449185aa261eacf15d72",
+    "replay_step_id": "stp_b6f78ca872a742a691fa980dced1f1b0",
     "change": "unchanged",
     "original_status": "completed",
     "replay_status": "completed",
@@ -1347,8 +1347,8 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_7bf1fa3304ad4bfb920ff3ef17826f
    {
     "ordinal": 3,
     "name": "parse_results",
-    "original_step_id": "stp_ee6c04880e97452ba19419d9aa4994c7",
-    "replay_step_id": "stp_c10856eecc1b49c4b654d8cf79204ef0",
+    "original_step_id": "stp_3908f60e47a3437da2988e980668c22e",
+    "replay_step_id": "stp_3c4981e9ebf7447bbe8f0424cbac48b4",
     "change": "status_changed",
     "original_status": "failed",
     "replay_status": "completed",
@@ -1358,7 +1358,7 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_7bf1fa3304ad4bfb920ff3ef17826f
     "ordinal": 4,
     "name": "summarize",
     "original_step_id": null,
-    "replay_step_id": "stp_195360efb74047d8b57be35a7615acb3",
+    "replay_step_id": "stp_53087574af3f42528e9d3212a4a42e2f",
     "change": "added",
     "original_status": null,
     "replay_status": "completed",
@@ -1414,7 +1414,7 @@ browser never sends it when it loads the page. `join_url` is `join_path` on `SHA
 that is not set.
 
 ```bash
-curl -s -X POST "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a48945c33/share-links" \
+curl -s -X POST "http://localhost:8000/api/v1/executions/exe_dbce4b024f3243f2beda323f6e94030d/share-links" \
   -H 'Content-Type: application/json' \
   -d '{"role": "controller", "label": "On-call"}'
 ```
@@ -1424,19 +1424,19 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7
 ```json
 {
  "link": {
-  "id": "shr_68c4489c04b64a2baf29d4803ae27a7b",
-  "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+  "id": "shr_b6554ac0852f490fb40dc2a0077663de",
+  "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
   "role": "controller",
   "label": "On-call",
-  "created_at": "2026-12-26T20:32:11.485Z",
-  "expires_at": "2026-12-27T20:32:11.485Z",
+  "created_at": "2026-12-26T20:36:09.627Z",
+  "expires_at": "2026-12-27T20:36:09.627Z",
   "revoked_at": null,
   "claimed_by": null,
   "participant_count": 0
  },
  "token": "gws_…",
  "join_path": "/live#t=gws_…",
- "join_url": null
+ "join_url": "http://localhost:3001/live#t=gws_…"
 }
 ```
 
@@ -1445,7 +1445,7 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7
 `Page<ShareLink>`, newest first, including expired and revoked links. Tokens are never shown again.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a48945c33/share-links"
+curl -s "http://localhost:8000/api/v1/executions/exe_dbce4b024f3243f2beda323f6e94030d/share-links"
 ```
 
 `200`
@@ -1454,26 +1454,26 @@ curl -s "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a489
 {
  "items": [
   {
-   "id": "shr_914766eb768242d184114dedd37902b2",
-   "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+   "id": "shr_93ab77091cb3405fa177504b74950bf9",
+   "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
    "role": "viewer",
    "label": null,
-   "created_at": "2026-12-26T20:32:11.504Z",
-   "expires_at": "2026-12-27T20:32:11.504Z",
+   "created_at": "2026-12-26T20:36:09.646Z",
+   "expires_at": "2026-12-27T20:36:09.646Z",
    "revoked_at": null,
    "claimed_by": null,
    "participant_count": 0
   },
   {
-   "id": "shr_68c4489c04b64a2baf29d4803ae27a7b",
-   "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+   "id": "shr_b6554ac0852f490fb40dc2a0077663de",
+   "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
    "role": "controller",
    "label": "On-call",
-   "created_at": "2026-12-26T20:32:11.485Z",
-   "expires_at": "2026-12-27T20:32:11.485Z",
+   "created_at": "2026-12-26T20:36:09.627Z",
+   "expires_at": "2026-12-27T20:36:09.627Z",
    "revoked_at": null,
    "claimed_by": {
-    "id": "ptc_3f2af64e86ef4fc9861c201b663cf1a9",
+    "id": "ptc_a7a911d4860c415c9642359e096e9521",
     "display_name": "Dana",
     "name_verified": false,
     "role": "controller"
@@ -1493,22 +1493,22 @@ Revokes a link. Everyone who joined through it gets `401` from their next reques
 Revoking a link again changes nothing.
 
 ```bash
-curl -s -X DELETE "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a48945c33/share-links/shr_68c4489c04b64a2baf29d4803ae27a7b"
+curl -s -X DELETE "http://localhost:8000/api/v1/executions/exe_dbce4b024f3243f2beda323f6e94030d/share-links/shr_b6554ac0852f490fb40dc2a0077663de"
 ```
 
 `200`
 
 ```json
 {
- "id": "shr_68c4489c04b64a2baf29d4803ae27a7b",
- "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+ "id": "shr_b6554ac0852f490fb40dc2a0077663de",
+ "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
  "role": "controller",
  "label": "On-call",
- "created_at": "2026-12-26T20:32:11.485Z",
- "expires_at": "2026-12-27T20:32:11.485Z",
- "revoked_at": "2026-12-26T20:32:12.193Z",
+ "created_at": "2026-12-26T20:36:09.627Z",
+ "expires_at": "2026-12-27T20:36:09.627Z",
+ "revoked_at": "2026-12-26T20:36:10.375Z",
  "claimed_by": {
-  "id": "ptc_3f2af64e86ef4fc9861c201b663cf1a9",
+  "id": "ptc_a7a911d4860c415c9642359e096e9521",
   "display_name": "Dana",
   "name_verified": false,
   "role": "controller"
@@ -1523,25 +1523,25 @@ What the run is doing now. An ordinary run answers with `controllable: false`. A
 keeps its last value, so look at the execution's status first.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a48945c33/control"
+curl -s "http://localhost:8000/api/v1/executions/exe_dbce4b024f3243f2beda323f6e94030d/control"
 ```
 
 `200`
 
 ```json
 {
- "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+ "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
  "controllable": true,
  "state": "paused",
  "paused_ms": 0,
- "paused_since": "2026-12-26T20:32:11.692Z",
+ "paused_since": "2026-12-26T20:36:09.831Z",
  "held_before": {
   "step_type": "tool_call",
   "name": "issue_refund"
  },
- "sdk_last_poll_at": "2026-12-26T20:32:11.683Z",
+ "sdk_last_poll_at": "2026-12-26T20:36:09.820Z",
  "controller": {
-  "id": "ptc_3f2af64e86ef4fc9861c201b663cf1a9",
+  "id": "ptc_a7a911d4860c415c9642359e096e9521",
   "display_name": "Dana",
   "name_verified": false,
   "role": "controller"
@@ -1559,7 +1559,7 @@ effect, and `not_applied` if the run ended first. `confirmed_by_seq` and `read_b
 prove it.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a48945c33/interventions"
+curl -s "http://localhost:8000/api/v1/executions/exe_dbce4b024f3243f2beda323f6e94030d/interventions"
 ```
 
 `200`
@@ -1568,47 +1568,47 @@ curl -s "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a489
 {
  "items": [
   {
-   "id": "ivn_7fb8a3b0bffa4c53a92600b4d41fba90",
-   "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+   "id": "ivn_9408e92d359c469cb32b42948ee4efa5",
+   "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
    "ordinal": 1,
    "action": "pause",
    "text": null,
    "actor": {
-    "id": "ptc_3f2af64e86ef4fc9861c201b663cf1a9",
+    "id": "ptc_a7a911d4860c415c9642359e096e9521",
     "display_name": "Dana",
     "name_verified": false,
     "role": "controller"
    },
-   "created_at": "2026-12-26T20:32:11.673Z",
+   "created_at": "2026-12-26T20:36:09.812Z",
    "control_state_before": "running",
    "control_state_after": "pause_requested",
    "status": "confirmed",
-   "delivered_at": "2026-12-26T20:32:11.683Z",
-   "confirmed_at": "2026-12-26T20:32:11.698Z",
+   "delivered_at": "2026-12-26T20:36:09.820Z",
+   "confirmed_at": "2026-12-26T20:36:09.835Z",
    "confirmed_by_seq": 1,
    "read_at": null,
    "read_by_seq": null
   },
   {
-   "id": "ivn_c82a544d796942cdad859c1978a252f0",
-   "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+   "id": "ivn_98cdc797ff254d5eb42c210020a60645",
+   "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
    "ordinal": 2,
    "action": "instruct",
    "text": "Leave refunds over 200 for a human.",
    "actor": {
-    "id": "ptc_3f2af64e86ef4fc9861c201b663cf1a9",
+    "id": "ptc_a7a911d4860c415c9642359e096e9521",
     "display_name": "Dana",
     "name_verified": false,
     "role": "controller"
    },
-   "created_at": "2026-12-26T20:32:11.736Z",
+   "created_at": "2026-12-26T20:36:09.866Z",
    "control_state_before": "paused",
    "control_state_after": "paused",
    "status": "confirmed",
-   "delivered_at": "2026-12-26T20:32:11.742Z",
-   "confirmed_at": "2026-12-26T20:32:11.749Z",
+   "delivered_at": "2026-12-26T20:36:09.875Z",
+   "confirmed_at": "2026-12-26T20:36:09.888Z",
    "confirmed_by_seq": 2,
-   "read_at": "2026-12-26T20:32:12.096Z",
+   "read_at": "2026-12-26T20:36:10.263Z",
    "read_by_seq": 4
   },
   "… 1 more"
@@ -1625,7 +1625,7 @@ For the SDK, which calls it about once a second. Returns the interventions after
 marks them as delivered. A run that has ended still answers. `409 run_not_controllable` for an ordinary run.
 
 ```bash
-curl -s "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a48945c33/commands?after_ordinal=0" \
+curl -s "http://localhost:8000/api/v1/executions/exe_dbce4b024f3243f2beda323f6e94030d/commands?after_ordinal=0" \
   -H "Authorization: Bearer $GHOSTWATCH_API_KEY"
 ```
 
@@ -1633,15 +1633,15 @@ curl -s "http://localhost:8000/api/v1/executions/exe_9556e36f163c47d09c7be93a489
 
 ```json
 {
- "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+ "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
  "control_state": "pause_requested",
  "commands": [
   {
-   "intervention_id": "ivn_7fb8a3b0bffa4c53a92600b4d41fba90",
+   "intervention_id": "ivn_9408e92d359c469cb32b42948ee4efa5",
    "ordinal": 1,
    "action": "pause",
    "text": null,
-   "created_at": "2026-12-26T20:32:11.673Z"
+   "created_at": "2026-12-26T20:36:09.812Z"
   }
  ]
 }
@@ -1706,14 +1706,14 @@ curl -s -c cookies.txt -X POST "http://localhost:8002/api/v1/share/join" \
 ```json
 {
  "participant": {
-  "id": "ptc_3f2af64e86ef4fc9861c201b663cf1a9",
+  "id": "ptc_a7a911d4860c415c9642359e096e9521",
   "display_name": "Dana",
   "name_verified": false,
   "role": "controller"
  },
- "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+ "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
  "agent_name": "Research Assistant",
- "link_expires_at": "2026-12-27T20:32:11.485Z"
+ "link_expires_at": "2026-12-27T20:36:09.627Z"
 }
 ```
 
@@ -1751,25 +1751,25 @@ For the controller. `201` with the intervention, always in status `sent`.
 ```bash
 curl -s -b cookies.txt -X POST "http://localhost:8002/api/v1/share/interventions" \
   -H 'Content-Type: application/json' \
-  -d '{"action": "pause", "client_request_id": "f8883494b75742aaa2e4df6b9e4fe3b2"}'
+  -d '{"action": "pause", "client_request_id": "285e71f623a348a99045d46d0b96edd0"}'
 ```
 
 `201`
 
 ```json
 {
- "id": "ivn_7fb8a3b0bffa4c53a92600b4d41fba90",
- "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+ "id": "ivn_9408e92d359c469cb32b42948ee4efa5",
+ "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
  "ordinal": 1,
  "action": "pause",
  "text": null,
  "actor": {
-  "id": "ptc_3f2af64e86ef4fc9861c201b663cf1a9",
+  "id": "ptc_a7a911d4860c415c9642359e096e9521",
   "display_name": "Dana",
   "name_verified": false,
   "role": "controller"
  },
- "created_at": "2026-12-26T20:32:11.673Z",
+ "created_at": "2026-12-26T20:36:09.812Z",
  "control_state_before": "running",
  "control_state_after": "pause_requested",
  "status": "sent",
@@ -1808,7 +1808,7 @@ curl -s -b cookies.txt "http://localhost:8002/api/v1/share/hint"
 
 ```json
 {
- "execution_id": "exe_9556e36f163c47d09c7be93a48945c33",
+ "execution_id": "exe_dbce4b024f3243f2beda323f6e94030d",
  "execution_status": "running",
  "last_seq": 2,
  "last_intervention_ordinal": 2,
@@ -1841,10 +1841,10 @@ curl -sN -b cookies.txt "http://localhost:8002/api/v1/share/stream"
 ```text
 retry: 3000
 event: hello
-data: {"execution_id":"exe_9556e36f163c47d09c7be93a48945c33","execution_status":"running","last_seq":2,"last_intervention_ordinal":2,"control_revision":7,"control_state":"paused"}
+data: {"execution_id":"exe_dbce4b024f3243f2beda323f6e94030d","execution_status":"running","last_seq":2,"last_intervention_ordinal":2,"control_revision":7,"control_state":"paused"}
 
 event: changed
-data: {"execution_id":"exe_9556e36f163c47d09c7be93a48945c33","execution_status":"running","last_seq":2,"last_intervention_ordinal":3,"control_revision":8,"control_state":"resume_requested"}
+data: {"execution_id":"exe_dbce4b024f3243f2beda323f6e94030d","execution_status":"running","last_seq":2,"last_intervention_ordinal":3,"control_revision":8,"control_state":"resume_requested"}
 ```
 
 ## Not implemented
