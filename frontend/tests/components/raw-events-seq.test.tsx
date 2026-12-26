@@ -60,3 +60,29 @@ describe("RawEvents focused by seq", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Event 500 is not in this execution's event log.");
   });
 });
+
+describe("RawEvents following ?seq= to an event a cached page doesn't have yet", () => {
+  it("refetches instead of judging from the cache", async () => {
+    // The log as it was cached, then the event that confirmed a pause, written since.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5_000 } } });
+    const view = (focusedSeq: number | null) => (
+      <QueryClientProvider client={client}>
+        <RawEvents key={focusedSeq ?? "none"} executionId="exe_1" focusedEventId={null} focusedSeq={focusedSeq} onOpenStep={() => {}} />
+      </QueryClientProvider>
+    );
+    const before = EVENTS.length;
+    const { rerender } = render(view(null));
+    expect(await screen.findByRole("button", { name: "Show payload of event 12" })).toBeVisible();
+
+    const added = { ...EVENTS[0], id: `evt_${"151x".padStart(32, "0")}`, seq: 151, payload: { level: "info", message: "line 151", step_id: null } };
+    EVENTS.splice(150, 0, added as StoredEvent);
+    try {
+      rerender(view(151));
+      expect(await screen.findByRole("button", { name: "Hide payload of event 151" })).toBeVisible();
+      expect(screen.queryByText(/is not in this execution/)).toBeNull();
+    } finally {
+      EVENTS.splice(150, 1);
+      expect(EVENTS).toHaveLength(before);
+    }
+  });
+});

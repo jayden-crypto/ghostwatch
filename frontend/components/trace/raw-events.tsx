@@ -108,8 +108,14 @@ export function RawEvents({
 }) {
   const [offset, setOffset] = useState(() => (focusedSeq === null ? 0 : latestPageOf(focusedSeq)));
   const [toggled, setToggled] = useState<ReadonlySet<ID>>(new Set());
-  const { data, error, refetch, isPlaceholderData } = useEvents(executionId, { limit: PAGE_SIZE, offset });
-  const loaded = data && !isPlaceholderData ? data : null;
+  // An event a link points at may be newer than the cached page, so that page is fetched again, and
+  // judged only once the fetch has landed.
+  const { data, error, refetch, isPlaceholderData, isFetching } = useEvents(
+    executionId,
+    { limit: PAGE_SIZE, offset },
+    focusedSeq ? { staleTime: 0 } : {},
+  );
+  const loaded = data && !isPlaceholderData && !isFetching ? data : null;
   // Seqs can skip numbers, so the event may be on an earlier page than its seq suggests: past the end,
   // go to the last page; on a page that starts after it, go one page back.
   const target =
