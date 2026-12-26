@@ -106,7 +106,7 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - A separate, proven gap: if that request or one script fails, the page stays blank with no message until it is reloaded, in a visible window too.
   - Best lead: in the failure Adit's side captured, the sidebar and breadcrumb were there. Blocking each script in turn gives that picture only for the page's own scripts (5 of 26 on the agent page, 3 of 29 on the investigation page). A failed extra request also removes the breadcrumb, so it is not what they saw. Whether such a script was slow or failed on Adit's machine is not known.
   - Turning `cacheComponents` off makes it worse: the pages then never appear without animation frames.
-- PR for the review follow-ups of #65 and #70 (built on `feature/jayden-mp-followups`, no PR yet: opening it needs Jayden's yes).
+- The review follow-ups of #65 and #70 are in review: the PR from `feature/jayden-mp-followups` into `multiplayer`.
   - **It changes one v1.3 rule:** several people may join with a controller link, and one of them has control at a time.
   - **Checks on the draft as it is** (again at 905a8bf): 22 of 792 backend tests fail: 18 conformance tests, because the schemas don't have the new types yet, and 4 in `test_openapi.py`, because the new endpoints are neither built, listed as not implemented, nor in `docs/API.md`. With trial types in a throwaway copy, all 270 pass, and so does the frontend's fixture validator.
   - **What the trial showed for the frontend:** a label for evidence kind `intervention` and `control_requests` in the mock are missing (2 type errors, 2 of 224 unit tests). Playwright was not run. The mock still enforces one person per controller link.
