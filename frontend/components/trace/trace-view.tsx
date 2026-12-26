@@ -4,8 +4,9 @@
  * The trace explorer for one execution: header, anomalies, then the waterfall with its step
  * inspector, the raw event log, or the execution's own input and output.
  *
- * All view state is in the URL: `?step=` (selected step), `?tab=` (waterfall | events | io | investigation),
- * `?detail=` (inspector tab), `?anomaly=` (open anomaly) and `?event=` (focused raw event).
+ * All view state is in the URL: `?step=` (selected step), `?tab=` (waterfall | events | io | investigation | control),
+ * `?detail=` (inspector tab), `?anomaly=` (open anomaly), and `?event=` or `?seq=` (focused raw event).
+ * The control tab shows only on a controllable run.
  */
 import { Ghost, SearchX } from "lucide-react";
 import Link from "next/link";
@@ -18,7 +19,7 @@ import { ErrorState, Panel } from "@/components/data/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isNotFound } from "@/lib/api/errors";
-import { useTrace } from "@/lib/api/hooks";
+import { useControl, useTrace } from "@/lib/api/hooks";
 import type { ID, Trace } from "@/lib/api/types";
 import { formatCount } from "@/lib/format";
 import { traceSpan } from "@/lib/trace/layout";
@@ -28,13 +29,15 @@ import { cn } from "@/lib/utils";
 
 import { InvestigationPanel } from "@/components/investigation/investigation-panel";
 
+import { ControlTab } from "./control-tab";
+
 import { AnomalyStrip, evidenceStepIds } from "./anomaly-strip";
 import { RawEvents } from "./raw-events";
 import { INSPECTOR_TABS, StepInspector, type InspectorTab } from "./step-inspector";
 import { TraceHeader } from "./trace-header";
 import { Waterfall } from "./waterfall";
 
-const TABS = ["waterfall", "events", "io", "investigation"] as const;
+const TABS = ["waterfall", "events", "io", "investigation", "control"] as const;
 type Tab = (typeof TABS)[number];
 
 const oneOf = <T extends string>(values: readonly T[], value: string | null, fallback: T): T =>
@@ -94,7 +97,13 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
   const running = execution.status === "running";
   const now = useTicker(running);
 
-  const tab = oneOf(TABS, params.get("tab"), "waterfall");
+  const control = useControl(executionId, running);
+  const controllable = control.data?.controllable === true;
+  const requestedTab = oneOf(TABS, params.get("tab"), "waterfall");
+  // Until the run is known to be controllable, a ?tab=control link waits on the waterfall.
+  const tab = requestedTab === "control" && !controllable ? "waterfall" : requestedTab;
+  const seqParam = Number.parseInt(params.get("seq") ?? "", 10);
+  const focusedSeq = Number.isSafeInteger(seqParam) && seqParam > 0 ? seqParam : null;
   const detail = oneOf(INSPECTOR_TABS, params.get("detail"), "overview");
   const stepParam = params.get("step");
   const anomalyParam = params.get("anomaly");
@@ -196,6 +205,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
     ["events", "Raw events", trace.event_count],
     ["io", "Input & output", null],
     ["investigation", "Investigation", null],
+    ...(controllable ? ([["control", "Control", control.data?.last_intervention_ordinal ?? null]] as [Tab, string, number | null][]) : []),
   ];
 
   return (
@@ -210,7 +220,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
             type="button"
             role="tab"
             aria-selected={tab === name}
-            onClick={() => setParams({ tab: name === "waterfall" ? null : name, event: null }, "push")}
+            onClick={() => setParams({ tab: name === "waterfall" ? null : name, event: null, seq: null }, "push")}
             className={cn(
               "-mb-px flex h-9 items-center gap-1.5 border-b-2 border-transparent text-fg-muted transition-colors duration-150 hover:text-fg",
               tab === name && "border-fg text-fg",
@@ -260,11 +270,23 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
               />
             ))}
           {tab === "events" && (
-            <RawEvents executionId={executionId} focusedEventId={params.get("event")} onOpenStep={(stepId) => setParams({ tab: null, event: null, step: stepId }, "push")} />
+            <RawEvents
+              // A new focus starts on the page that holds it.
+              key={focusedSeq ?? "none"}
+              executionId={executionId}
+              focusedEventId={params.get("event")}
+              focusedSeq={focusedSeq}
+              onOpenStep={(stepId) => setParams({ tab: null, event: null, seq: null, step: stepId }, "push")}
+            />
           )}
           {tab === "investigation" && (
             <div className="h-full overflow-auto p-6">
               <InvestigationPanel executionId={executionId} steps={steps} />
+            </div>
+          )}
+          {tab === "control" && (
+            <div className="h-full overflow-auto p-6">
+              <ControlTab executionId={executionId} running={running} />
             </div>
           )}
           {tab === "io" && (

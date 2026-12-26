@@ -75,6 +75,7 @@ function EventRow({
         <div className="flex flex-col gap-2 px-4 pb-3 pl-[4.75rem]">
           <div className="flex items-center gap-4 text-xs text-fg-subtle">
             <IdChip id={event.id} />
+            <code className="font-mono">{event.type}</code>
             <span>
               recorded <Timestamp value={event.timestamp} mode="utc" />
             </span>
@@ -89,19 +90,43 @@ function EventRow({
   );
 }
 
+/** The page an event with this seq can be on at the latest: seqs start at 1 and strictly increase. */
+export const latestPageOf = (seq: number) => Math.max(0, Math.floor((seq - 1) / PAGE_SIZE)) * PAGE_SIZE;
+
 export function RawEvents({
   executionId,
   focusedEventId,
+  focusedSeq = null,
   onOpenStep,
 }: {
   executionId: ID;
   /** An event to scroll to and open (`?event=evt_…`), for evidence that points at an event. */
   focusedEventId: ID | null;
+  /** The same by seq (`?seq=`), for the control tab: an intervention names the event that confirmed it by seq. */
+  focusedSeq?: number | null;
   onOpenStep: (stepId: ID) => void;
 }) {
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useState(() => (focusedSeq === null ? 0 : latestPageOf(focusedSeq)));
   const [toggled, setToggled] = useState<ReadonlySet<ID>>(new Set());
   const { data, error, refetch, isPlaceholderData } = useEvents(executionId, { limit: PAGE_SIZE, offset });
+  const loaded = data && !isPlaceholderData ? data : null;
+  // Seqs can skip numbers, so the event may be on an earlier page than its seq suggests: past the end,
+  // go to the last page; on a page that starts after it, go one page back.
+  const target =
+    focusedSeq === null || loaded === null || offset === 0
+      ? null
+      : loaded.items.length === 0
+        ? Math.max(0, Math.floor((loaded.total - 1) / PAGE_SIZE) * PAGE_SIZE)
+        : loaded.items[0].seq > focusedSeq
+          ? offset - PAGE_SIZE
+          : null;
+  useEffect(() => {
+    // The page to show follows the data that came back; there is no seq filter to ask for it directly.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (target !== null) setOffset(target);
+  }, [target]);
+  const missingSeq =
+    focusedSeq !== null && loaded !== null && target === null && !loaded.items.some((event) => event.seq === focusedSeq) ? focusedSeq : null;
 
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} title="The event log could not be loaded" className="m-6" />;
   if (!data) {
@@ -138,6 +163,11 @@ export function RawEvents({
 
   return (
     <div className="flex h-full flex-col">
+      {missingSeq !== null && (
+        <p role="status" className="shrink-0 border-b border-line-subtle px-4 py-2 text-sm text-timed-out">
+          Event {missingSeq} is not in this execution&apos;s event log.
+        </p>
+      )}
       <div className={cn(GRID, "h-8 shrink-0 border-b border-line-subtle px-4 text-xs font-medium text-fg-subtle")}>
         <span>Seq</span>
         <span>Type</span>
@@ -147,7 +177,7 @@ export function RawEvents({
       </div>
       <ol className={cn("min-h-0 flex-1 overflow-auto transition-opacity duration-150", isPlaceholderData && "opacity-60")}>
         {data.items.map((event) => {
-          const focused = event.id === focusedEventId;
+          const focused = event.id === focusedEventId || event.seq === focusedSeq;
           // A focused event starts open; toggling flips whichever state a row started in.
           const open = focused !== toggled.has(event.id);
           return <EventRow key={event.id} event={event} open={open} focused={focused} onToggle={() => toggle(event.id)} onOpenStep={onOpenStep} />;

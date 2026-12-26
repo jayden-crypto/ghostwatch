@@ -22,6 +22,7 @@ import type {
   Investigation,
   InvestigationCreateBody,
   InvestigationListParams,
+  PageParams,
   Replay,
   ReplayCreateBody,
   ReplayListParams,
@@ -43,6 +44,8 @@ export const keys = {
   execution: (id: ID) => ["executions", "detail", id] as const,
   trace: (id: ID) => ["executions", "trace", id] as const,
   events: (id: ID, params: EventListParams = {}) => ["executions", "events", id, params] as const,
+  control: (id: ID) => ["executions", "control", id] as const,
+  interventions: (id: ID, params: PageParams = {}) => ["executions", "interventions", id, params] as const,
   statsOverview: (window: StatsWindow) => ["stats", "overview", window] as const,
   statsTimeseries: (params: TimeseriesParams = {}) => ["stats", "timeseries", params] as const,
   anomalies: (params: AnomalyListParams = {}) => ["anomalies", "list", params] as const,
@@ -109,6 +112,22 @@ export const useEvents = (executionId: ID, params: EventListParams = {}, options
     queryFn: () => api.listEvents(executionId, params),
     placeholderData: keepPreviousData,
     enabled: options.enabled,
+  });
+
+/** Polled like the trace while the run is running, so the control tab follows it. */
+export const useControl = (executionId: ID, running: boolean) =>
+  useQuery({
+    queryKey: keys.control(executionId),
+    queryFn: () => api.getControl(executionId),
+    refetchInterval: running ? TRACE_POLL_MS : false,
+  });
+
+export const useInterventions = (executionId: ID, params: PageParams, options: { enabled: boolean; running: boolean }) =>
+  useQuery({
+    queryKey: keys.interventions(executionId, params),
+    queryFn: () => api.listInterventions(executionId, params),
+    enabled: options.enabled,
+    refetchInterval: options.running ? TRACE_POLL_MS : false,
   });
 
 export const useStatsOverview = (window: StatsWindow, live: Live = {}) =>

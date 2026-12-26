@@ -15,6 +15,7 @@
 import { Ghost, Radio, RefreshCw, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { AuditTimeline } from "@/components/control/audit-timeline";
 import { ControlStateBadge, StatusBadge } from "@/components/data/badges";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorState } from "@/components/data/states";
@@ -188,6 +189,26 @@ export function LiveRun({ session }: { session: ShareSession }) {
       ) : trace.isPending ? (
         <RunSkeleton />
       ) : null}
+
+      {trace.data && !signedOut && controlSync.query.data?.controllable && (
+        <section aria-labelledby="audit-heading" className="flex flex-col gap-2 rounded-md border border-line-subtle bg-surface p-4">
+          <h2 id="audit-heading" className="text-sm font-medium">
+            Who did what
+          </h2>
+          {interventionsSync.query.data ? (
+            <AuditTimeline
+              rows={interventionsSync.query.data.items}
+              total={interventionsSync.query.data.total}
+              ended={trace.data.execution.status !== "running" || mode === "ended"}
+            />
+          ) : interventionsSync.query.error ? (
+            <ErrorState compact error={interventionsSync.query.error} onRetry={reloadInterventions} title="The history could not be loaded" />
+          ) : (
+            <Skeleton className="h-4 w-64" />
+          )}
+          <p className="text-xs text-fg-subtle">Event numbers point into the run&apos;s event log, which the Ghostwatch dashboard shows.</p>
+        </section>
+      )}
     </div>
   );
 }

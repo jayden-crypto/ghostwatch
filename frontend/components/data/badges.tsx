@@ -213,11 +213,20 @@ export function ConfidenceBadge({ confidence, className }: { confidence: Confide
   );
 }
 
-/** An event type as recorded, in mono. */
+/**
+ * An event type. Most show as recorded, in mono; the run-control ones have a readable label, with the
+ * recorded type in the tooltip.
+ */
 export function EventTypeLabel({ type, className }: { type: EventType; className?: string }) {
   const meta = metaOf(EVENT_TYPE, type, "EventType");
+  const readable = meta.label !== type;
   return (
-    <span data-enum="EventType" className={cn("whitespace-nowrap font-mono text-xs", TONE_TEXT[meta.tone], className)}>
+    <span
+      data-enum="EventType"
+      data-type={type}
+      title={readable ? `${type}${meta.hint ? `: ${meta.hint}` : ""}` : undefined}
+      className={cn("whitespace-nowrap text-xs", readable ? "font-medium" : "font-mono", TONE_TEXT[meta.tone], className)}
+    >
       {meta.label}
     </span>
   );
