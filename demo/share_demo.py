@@ -3,7 +3,8 @@
     cd demo && uv run python share_demo.py                  # with the share stack running
     cd demo && uv run python share_demo.py --model NAME     # a local model decides, through Ollama
 
-Without --model the agent is scripted. The share stack is a database and two servers of their own:
+Without --model the agent is scripted. The share stack is a database and servers of its own, with the dashboard
+and the page behind the links:
 
     cd backend && uv run python -m scripts.share_stack
 
