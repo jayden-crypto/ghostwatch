@@ -23,6 +23,7 @@ import {
   ANOMALY_STATUSES,
   ANOMALY_TYPES,
   CONFIDENCES,
+  CONTROL_CHANGE_REASONS,
   CONTROL_STATES,
   ERROR_CODES,
   EVENT_TYPES,
@@ -304,6 +305,7 @@ const coverage: [string, readonly string[], Set<Node>][] = [
   ["InterventionStatus", INTERVENTION_STATUSES, valuesAt(everything, "status", ["ordinal", "action", "delivered_at"])],
   ["PauseExpiryReason", PAUSE_EXPIRY_REASONS, valuesAt(all("executions.events."), "reason", ["intervention_id", "paused_ms", "reason"])],
   ["StreamEventName", STREAM_EVENT_NAMES, valuesAt(all("share.stream."), "event", ["after_ms", "data"])],
+  ["ControlChangeReason", CONTROL_CHANGE_REASONS, valuesAt(everything, "reason", ["changed_at", "previous_controller"])],
 ];
 for (const [name, values, found] of coverage) {
   const missing = values.filter((value) => !found.has(value));

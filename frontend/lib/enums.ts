@@ -30,6 +30,7 @@ import {
   FileDiff,
   Gauge,
   Ghost,
+  Hand,
   Hash,
   Hourglass,
   Layers,
@@ -253,6 +254,7 @@ export const EVIDENCE_KIND: Record<EvidenceKind, EnumMeta> = {
   baseline: { label: "Baseline", icon: Equal, tone: "muted" },
   execution: { label: "Execution", icon: Route, tone: "muted" },
   anomaly: { label: "Anomaly", icon: TriangleAlert, tone: "muted" },
+  intervention: { label: "Intervention", icon: Hand, tone: "muted", hint: "Somebody on a shared run paused, resumed or instructed it." },
 };
 
 export const REPLAY_MODE: Record<ReplayMode, EnumMeta> = {
