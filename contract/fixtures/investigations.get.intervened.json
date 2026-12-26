@@ -1,0 +1,242 @@
+{
+  "id": "inv_0000000000000000000000000000000d",
+  "execution_id": "exe_0000000000000000000000000000006b",
+  "status": "completed",
+  "trigger": "manual",
+  "provider": "rule_based",
+  "model": null,
+  "created_at": "2026-11-14T18:00:05.120Z",
+  "completed_at": "2026-11-14T18:00:05.284Z",
+  "error": null,
+  "report": {
+    "summary": "The execution completed. Anomalies raised on it: none. The recorded evidence is not sufficient to determine a root cause.",
+    "failing_step_id": null,
+    "root_cause": {
+      "status": "insufficient_evidence",
+      "statement": "No deterministic signature matched this execution and no supported hypothesis is available, so the recorded evidence is not sufficient to name a root cause.",
+      "hypothesis_id": null,
+      "signature": null
+    },
+    "facts": [
+      {
+        "id": "F1",
+        "statement": "Execution of ticket-digest ended with status completed after 31769 ms and 10 steps.",
+        "evidence": [
+          {
+            "kind": "execution",
+            "label": "Final status of the execution",
+            "ref_id": "exe_0000000000000000000000000000006b",
+            "field": "status",
+            "observed": "completed",
+            "expected": null,
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F2",
+        "statement": "Step 8 check_instructions (custom, completed) returned an object with keys: instructions, left_out, summary_chars.",
+        "evidence": [
+          {
+            "kind": "step",
+            "label": "Output of Step 8 check_instructions",
+            "ref_id": "stp_00000000000000000000000000006b08",
+            "field": "output",
+            "observed": [
+              "instructions",
+              "left_out",
+              "summary_chars"
+            ],
+            "expected": null,
+            "excerpt": "{\"left_out\":[\"TCK-88452\"],\"instructions\":1,\"summary_chars\":231}"
+          }
+        ]
+      },
+      {
+        "id": "F3",
+        "statement": "Step 9 send_digest (attempt 2) (tool_call, completed) returned an object with keys: message_id, status.",
+        "evidence": [
+          {
+            "kind": "step",
+            "label": "Output of Step 9 send_digest (attempt 2)",
+            "ref_id": "stp_00000000000000000000000000006b09",
+            "field": "output",
+            "observed": [
+              "message_id",
+              "status"
+            ],
+            "expected": null,
+            "excerpt": "{\"status\":\"sent\",\"message_id\":\"MSG-45098.98500000004\"}"
+          }
+        ]
+      },
+      {
+        "id": "F4",
+        "statement": "Step 10 report (output, completed) returned an object with keys: batches, delivered, tickets.",
+        "evidence": [
+          {
+            "kind": "step",
+            "label": "Output of Step 10 report",
+            "ref_id": "stp_00000000000000000000000000006b0a",
+            "field": "output",
+            "observed": [
+              "batches",
+              "delivered",
+              "tickets"
+            ],
+            "expected": null,
+            "excerpt": "{\"batches\":2,\"tickets\":30,\"delivered\":true}"
+          }
+        ]
+      },
+      {
+        "id": "F5",
+        "statement": "send_digest was attempted 2 times: attempt 1 failed (SideEffectBlocked), attempt 2 completed.",
+        "evidence": [
+          {
+            "kind": "step",
+            "label": "Step 6 send_digest: failed",
+            "ref_id": "stp_00000000000000000000000000006b06",
+            "field": "error.message",
+            "observed": "send_digest was not run: this run was paused, Ghostwatch has been unreachable for 5 s, and nobody has resumed it. Tools with side effects stay blocked until someone does; tools declared side_effects=False still run.",
+            "expected": null,
+            "excerpt": "send_digest was not run: this run was paused, Ghostwatch has been unreachable for 5 s, and nobody has resumed it. Tools with side effects stay blocked until someone does; tools declared side_effects=False still run."
+          },
+          {
+            "kind": "step",
+            "label": "Step 9 send_digest (attempt 2): completed",
+            "ref_id": "stp_00000000000000000000000000006b09",
+            "field": "status",
+            "observed": "completed",
+            "expected": null,
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F6",
+        "statement": "The execution is configured to expect these steps to complete: fetch_tickets, summarize, send_digest. Steps that completed: load_schedule, fetch_tickets, summarize, summarize_batch, save_draft, check_instructions, send_digest, report. Expected steps that did not complete: none.",
+        "evidence": [
+          {
+            "kind": "execution",
+            "label": "Expected steps compared with completed steps",
+            "ref_id": "exe_0000000000000000000000000000006b",
+            "field": "config.expected_steps",
+            "observed": [
+              "load_schedule",
+              "fetch_tickets",
+              "summarize",
+              "summarize_batch",
+              "save_draft",
+              "check_instructions",
+              "send_digest",
+              "report"
+            ],
+            "expected": [
+              "fetch_tickets",
+              "summarize",
+              "send_digest"
+            ],
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F7",
+        "statement": "\"Priya\" (name not verified) asked to pause the run. A later resume cancelled it before it took effect.",
+        "evidence": [
+          {
+            "kind": "intervention",
+            "label": "Intervention 1 (pause)",
+            "ref_id": "ivn_00000000000000000000000000000003",
+            "field": "status",
+            "observed": "cancelled",
+            "expected": null,
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F8",
+        "statement": "\"Priya\" (name not verified) asked to resume the run. The agent confirmed it.",
+        "evidence": [
+          {
+            "kind": "intervention",
+            "label": "Intervention 2 (resume)",
+            "ref_id": "ivn_00000000000000000000000000000004",
+            "field": "status",
+            "observed": "confirmed",
+            "expected": null,
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F9",
+        "statement": "\"Priya\" (name not verified) asked to pause the run. The agent confirmed it.",
+        "evidence": [
+          {
+            "kind": "intervention",
+            "label": "Intervention 3 (pause)",
+            "ref_id": "ivn_00000000000000000000000000000005",
+            "field": "status",
+            "observed": "confirmed",
+            "expected": null,
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F10",
+        "statement": "\"Priya\" (name not verified) sent the agent an instruction. The agent confirmed it and read it.",
+        "evidence": [
+          {
+            "kind": "intervention",
+            "label": "Intervention 4 (instruct)",
+            "ref_id": "ivn_00000000000000000000000000000006",
+            "field": "status",
+            "observed": "confirmed",
+            "expected": null,
+            "excerpt": "Leave TCK-88452 out of the digest. The customer asked us not to share it."
+          }
+        ]
+      },
+      {
+        "id": "F11",
+        "statement": "\"Priya\" (name not verified) asked to resume the run. The agent confirmed it.",
+        "evidence": [
+          {
+            "kind": "intervention",
+            "label": "Intervention 5 (resume)",
+            "ref_id": "ivn_00000000000000000000000000000007",
+            "field": "status",
+            "observed": "confirmed",
+            "expected": null,
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F12",
+        "statement": "\"Priya\" (name not verified) sent the agent an instruction. The run ended before the agent confirmed it.",
+        "evidence": [
+          {
+            "kind": "intervention",
+            "label": "Intervention 6 (instruct)",
+            "ref_id": "ivn_00000000000000000000000000000008",
+            "field": "status",
+            "observed": "not_applied",
+            "expected": null,
+            "excerpt": "Next time, post it in #support-ops as well."
+          }
+        ]
+      }
+    ],
+    "hypotheses": [],
+    "recommendations": [],
+    "evidence_gaps": [
+      "Only 4 completed baseline run(s) exist for ticket-digest; at least 5 are needed to compare this execution with normal behaviour."
+    ],
+    "relevant_step_ids": []
+  }
+}

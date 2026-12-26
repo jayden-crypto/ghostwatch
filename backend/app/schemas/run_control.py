@@ -13,6 +13,7 @@ from app.schemas.common import (
     Timestamp,
 )
 from app.schemas.enums import (
+    ControlChangeReason,
     ControlState,
     ExecutionStatus,
     InterventionAction,
@@ -51,7 +52,7 @@ class ParticipantRef(ContractModel):
     id: ParticipantId
     display_name: str
     name_verified: bool  # always false: names are typed by the user, never checked
-    role: ShareRole
+    role: ShareRole  # of the link they joined with; who has control is RunControl.controller
 
 
 class ShareLink(ContractModel):
@@ -89,6 +90,25 @@ class StreamHint(ContractModel):
     control_state: ControlState | None
 
 
+class ControlRequest(ContractModel):
+    participant: ParticipantRef
+    requested_at: Timestamp
+
+
+class ControlChange(ContractModel):
+    ordinal: int
+    changed_at: Timestamp
+    reason: ControlChangeReason
+    controller: ParticipantRef
+    previous_controller: ParticipantRef | None
+
+
+class Presence(ContractModel):
+    execution_id: ExecutionId
+    people: list[ParticipantRef]
+    lease_remaining_ms: int | None
+
+
 class RunControl(ContractModel):
     execution_id: ExecutionId
     controllable: bool
@@ -98,6 +118,7 @@ class RunControl(ContractModel):
     held_before: Checkpoint | None
     sdk_last_poll_at: Timestamp | None
     controller: ParticipantRef | None
+    control_requests: list[ControlRequest]
     last_intervention_ordinal: int
 
 

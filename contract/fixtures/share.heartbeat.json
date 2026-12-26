@@ -1,0 +1,18 @@
+{
+  "execution_id": "exe_0000000000000000000000000000004a",
+  "people": [
+    {
+      "id": "ptc_00000000000000000000000000000001",
+      "display_name": "Dana",
+      "name_verified": false,
+      "role": "controller"
+    },
+    {
+      "id": "ptc_00000000000000000000000000000002",
+      "display_name": "Sam",
+      "name_verified": false,
+      "role": "viewer"
+    }
+  ],
+  "lease_remaining_ms": 30000
+}

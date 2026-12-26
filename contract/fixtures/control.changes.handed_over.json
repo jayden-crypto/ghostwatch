@@ -1,0 +1,53 @@
+{
+  "items": [
+    {
+      "ordinal": 1,
+      "changed_at": "2026-11-14T17:59:58.050Z",
+      "reason": "joined",
+      "controller": {
+        "id": "ptc_00000000000000000000000000000001",
+        "display_name": "Dana",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "previous_controller": null
+    },
+    {
+      "ordinal": 2,
+      "changed_at": "2026-11-14T18:00:02.300Z",
+      "reason": "handed_off",
+      "controller": {
+        "id": "ptc_00000000000000000000000000000004",
+        "display_name": "Omar",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "previous_controller": {
+        "id": "ptc_00000000000000000000000000000001",
+        "display_name": "Dana",
+        "name_verified": false,
+        "role": "controller"
+      }
+    },
+    {
+      "ordinal": 3,
+      "changed_at": "2026-11-14T18:00:48.900Z",
+      "reason": "taken",
+      "controller": {
+        "id": "ptc_00000000000000000000000000000001",
+        "display_name": "Dana",
+        "name_verified": false,
+        "role": "controller"
+      },
+      "previous_controller": {
+        "id": "ptc_00000000000000000000000000000004",
+        "display_name": "Omar",
+        "name_verified": false,
+        "role": "controller"
+      }
+    }
+  ],
+  "total": 3,
+  "limit": 50,
+  "offset": 0
+}

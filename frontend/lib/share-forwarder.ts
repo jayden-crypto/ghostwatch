@@ -6,13 +6,17 @@
  * soon as the browser goes away. Kept apart from the route handler so it can be tested without Next.
  */
 
-/** §13's endpoints and their methods. Anything else is answered here and never reaches the gateway. */
+/** §13's endpoints (v1.4) and their methods. Anything else is answered here and never reaches the gateway. */
 const ENDPOINTS: Readonly<Record<string, readonly string[]>> = {
   join: ["POST"],
   session: ["GET"],
   trace: ["GET"],
   events: ["GET"],
   control: ["GET"],
+  "control/request": ["POST"],
+  "control/hand-off": ["POST"],
+  "control/changes": ["GET"],
+  heartbeat: ["POST"],
   interventions: ["GET", "POST"],
   hint: ["GET"],
   stream: ["GET"],
@@ -70,7 +74,9 @@ async function readBody(request: Request): Promise<Uint8Array | null> {
 }
 
 export async function forwardShareRequest(request: Request, path: readonly string[], options: ForwardOptions): Promise<Response> {
-  const endpoint = path.length === 1 ? path[0] : undefined;
+  // Next has already split the path at "/". A segment that still holds one came from an encoded slash.
+  const plainSegments = path.length > 0 && path.every((segment) => segment !== "" && !segment.includes("/"));
+  const endpoint = plainSegments ? path.join("/") : undefined;
   const methods = endpoint !== undefined && Object.hasOwn(ENDPOINTS, endpoint) ? ENDPOINTS[endpoint] : undefined;
   if (!endpoint || !methods) return plain(404, "Not found");
   if (!methods.includes(request.method)) return plain(405, "Method not allowed", { Allow: methods.join(", ") });

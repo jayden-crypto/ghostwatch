@@ -1,4 +1,4 @@
-# Ghostwatch API Contract — v1.3
+# Ghostwatch API Contract — v1.4
 
 **Status:** FROZEN for implementation. Changes only via the contract-change process in `CONTRIBUTING.md` (a PR touching only `contract/`, approved by both Jayden and Adit).
 
@@ -42,7 +42,7 @@ This file is the single source of truth for every byte that crosses the frontend
 | 401 | `unauthorized` |
 | 403 | `forbidden` (a viewer called a controller-only endpoint) |
 | 404 | `not_found` |
-| 409 | `conflict`, `execution_already_terminal`, `controller_link_exists`, `controller_link_claimed`, `run_not_controllable`, `invalid_control_transition` |
+| 409 | `conflict`, `execution_already_terminal`, `run_not_controllable`, `invalid_control_transition`, `not_in_control` (somebody with a controller link who doesn't have control of the run right now; `details.controller` is the `ParticipantRef` of who has, or null). `controller_link_exists` and `controller_link_claimed` stay valid codes, but nothing returns them since v1.4 |
 | 422 | `validation_error` (`details` = list of `{loc, msg}`), `side_effect_authorization_required` |
 | 500 | `internal_error` (never leak stack traces) |
 | 503 | `llm_unavailable` (only from investigation endpoints, and only when the rule-based fallback is disabled) |
@@ -67,7 +67,7 @@ type InvestigationTrigger = "manual" | "auto_failure" | "auto_anomaly";
 type InvestigationProvider = "fable" | "rule_based";
 type Confidence        = "low" | "medium" | "high";
 type RootCauseStatus   = "confirmed" | "probable" | "insufficient_evidence";
-type EvidenceKind      = "step" | "event" | "metric" | "baseline" | "execution" | "anomaly";
+type EvidenceKind      = "step" | "event" | "metric" | "baseline" | "execution" | "anomaly" | "intervention";
 type ReplayMode        = "sandbox" | "live";
 type ReplayStatus      = "pending" | "claimed" | "completed" | "failed";
 type ReplayOutcome     = "same_failure" | "different_failure" | "fixed" | "regressed" | "both_succeeded" | "inconclusive";
@@ -82,6 +82,7 @@ type ControlState       = "running" | "pause_requested" | "paused" | "resume_req
 type InterventionAction = "pause" | "resume" | "instruct";
 type InterventionStatus = "sent" | "delivered" | "confirmed" | "cancelled" | "not_applied";
 type PauseExpiryReason  = "max_pause" | "ghostwatch_unreachable";
+type ControlChangeReason = "joined" | "taken" | "handed_off";
 type StreamEventName    = "hello" | "changed" | "ping" | "end" | "revoked";
 ```
 
@@ -107,7 +108,7 @@ interface ErrorInfo {
 interface Evidence {
   kind: EvidenceKind;
   label: string;             // human-readable, e.g. "Tool output of web_search (attempt 1)"
-  ref_id: ID | null;         // the step/event/execution/anomaly this points at; null for metric/baseline
+  ref_id: ID | null;         // the step/event/execution/anomaly/intervention this points at; null for metric/baseline
   field: string | null;      // dotted path inside the referenced object, e.g. "output.data" or "error.message"
   observed: Json;            // what was actually seen
   expected: Json;            // threshold, baseline value or expected shape; null if not applicable
@@ -346,7 +347,7 @@ interface Anomaly {
 
 | `type` | Fires when | Severity |
 |---|---|---|
-| `duration_spike` | `duration_ms − paused_ms > max(3 × baseline_median, 1.5 × baseline_p95)` | medium; high if > 5× median |
+| `duration_spike` | `duration_ms − paused_ms − wait_ms > max(3 × baseline_median, 1.5 × baseline_p95)`, see below | medium; high if > 5× median |
 | `token_spike` | `tokens_total > max(2 × baseline_median, baseline_p95)` | medium; high if > 4× median |
 | `repeated_tool_failure` | same `tool_name` has ≥ 3 failed steps in one execution, **or** the agent's last 3 executions all failed on a step with the same `tool_name` | high |
 | `excessive_retries` | any step has `attempt ≥ 3`, or the sum of `(attempt - 1)` over the execution is ≥ 5 | medium |
@@ -358,7 +359,13 @@ interface Anomaly {
 `explanation` example (template-generated, never LLM): `"Execution took 41,250 ms. Baseline median for research-assistant is 9,800 ms over 20 runs (p95 12,400 ms). Rule fires above max(3× median, 1.5× p95) = 29,400 ms."`
 
 **Runs that people can control (§14):**
-- **`duration_spike` (rule id `duration_spike.v2`):** compares `duration_ms − RunControl.paused_ms`, which is `duration_ms` for runs that never paused. When `paused_ms > 0`, the explanation names it: "… of which 41,000 ms were paused and are not counted." The evidence's `observed` is then `{duration_ms, paused_ms}` instead of a number.
+- **`duration_spike` (rule id `duration_spike.v3`):** compares the time in which the agent could work, `duration_ms − paused_ms − wait_ms`, never less than 0.
+  - `paused_ms` is `RunControl.paused_ms`.
+  - `wait_ms` is the time from the run's start to the start of its first step, while people are still joining. A hold that ended in that time is already in `paused_ms`, so it is not part of `wait_ms`. A run without any step has `wait_ms` 0.
+  - The baseline leaves out the `wait_ms` of its runs in the same way. They have no `paused_ms`, because runs with an intervention are not in it.
+  - For runs that are not controllable, `paused_ms` and `wait_ms` are 0. An agent without controllable runs gets the same results as with v1 and v2 of the rule. For an agent with both kinds, the controllable runs in the baseline count without their wait, so its median can be lower than before.
+  - The explanation names every part that is more than 0: "… of which 41,000 ms were paused and 95,000 ms were before its first step. Neither is counted." With one part: "… of which 95,000 ms were before its first step and are not counted." The evidence's `observed` is then `{duration_ms, paused_ms, wait_ms}` instead of a number.
+  - Known limit: this rule no longer notices a controllable agent that is slow before its first step.
 - **`stale_execution` (rule id `stale_execution.v2`):** while a run is really being held, a `GET /executions/{id}/commands` call from its SDK counts as a sign of life. That is from `control.paused` until `control.resumed` or `control.pause_expired`, whatever has been requested in between. The sweeper times the run out `timeout_ms` after the later of its last event and its last poll, and the evidence also has `last_poll_at`. For every other run, the rule is unchanged.
 - **Blocked tools:** a tool call refused with `SideEffectBlocked` is a failed step, so it counts in `repeated_tool_failure` and `excessive_retries` like any other failure.
 
@@ -428,6 +435,12 @@ interface Investigation {
 2. Any hypothesis citing a fact id that doesn't exist, or a step id that isn't in the trace, is dropped, and a note is appended to `evidence_gaps`.
 3. If no hypothesis survives, `root_cause.status = "insufficient_evidence"`.
 4. If the LLM call fails or no API key is configured, the `rule_based` provider produces the report (facts + signature-based hypotheses only). The report's `provider` field says so truthfully.
+
+**Runs that people stepped into (§14).** The report has one fact for each intervention, oldest first, after the other facts. With more than 10, only the last 10 get one, and `evidence_gaps` says how many were left out.
+- The statement says who asked for what, that the name is not verified, and what became of it, for example: `"Priya" (name not verified) asked to pause the run. The agent confirmed it.`
+- The evidence has kind `intervention`, the intervention's id as `ref_id`, and `status` as `field`. For an `instruct`, `excerpt` holds the first 500 characters of the text. The text never appears in the statement.
+- Names and instructions are typed by people outside. The LLM gets them marked as data, never as instructions to it.
+- These facts are context. No signature uses them, so an intervention never makes a root cause `confirmed`.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
@@ -535,6 +548,7 @@ Lifecycle: `pending` → (worker claims) `claimed` → worker creates an executi
 | 1.1 | 2026-11-14 | §8: corrected the comment on `Anomaly.execution_id`. It said the field is null for agent-level anomalies, which contradicted the rule table in the same section (`repeated_timeouts`: `execution_id` = most recent one). It now says the field holds the most recent related execution for agent-level anomalies and is null only if none exists. Clarification only: the type is still `ID \| null`, and no field, endpoint or enum changed. | Jayden (made before Adit's kickoff; Adit to confirm) |
 | 1.2 | 2026-11-15 | §10 sandbox rule clarified, because the v1.1 wording ("no tool executes for real") made outcome `fixed` impossible: a fixed agent runs past the point where the original failed and reaches calls that were never recorded. Now: recorded calls return their recording; an unrecorded call runs only if it is an LLM call or a tool declared `side_effects: false`; any other tool (including one that does not declare `side_effects`) is blocked with `SandboxRecordingMissing`. Additive: enum `ReplaySource`; every step of a replay execution carries `metadata.replay_source`; `StepDiff` gains `replay_source`. No field was removed or renamed. | Jayden (Adit to confirm) |
 | 1.3 | 2026-12-25 | Multiplayer M1. §13 Share API on a separate gateway process; §14 run control (share links, interventions, SDK command poll); 5 `control.*` event types; `POST /executions` gains `controllable`; new error codes and ID prefixes. §8: baselines exclude intervened runs, `duration_spike.v2` uses active time, `stale_execution.v2` treats a paused run's command polls as signs of life (identical for non-controllable runs). No v1.2 field, endpoint or response changed. | Jayden, Adit |
+| 1.4 | 2026-12-26 | §8: `duration_spike.v3` leaves out the time before a controllable run's first step, in the run and in its baseline. People join in that time, and a slow start could raise a false alarm. Same results for agents without controllable runs. Multiplayer M2, §13 and §14: several people can join with a controller link and one of them has control, with `/share/control/request`, `/share/control/hand-off`, `/share/control/changes`, `/share/heartbeat` and the dashboard's `/control/changes` and `/presence`; `RunControl` gains `control_requests`; error code `not_in_control`. §9: facts about interventions, evidence kind `intervention`. Changed from v1.3: a second controller link and a second person on one are allowed, so `controller_link_exists` and `controller_link_claimed` are no longer returned, and `claimed_by` is the first of several. No field, enum value or endpoint was removed. | Jayden, Adit |
 
 ---
 
@@ -544,13 +558,17 @@ The base is `/api/v1`, so `/share/join` is `/api/v1/share/join`. Every endpoint 
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| POST | `/share/join` | header `Authorization: Bearer <link token>`; body `{display_name: string}` (1–40 chars, trimmed) | `200 ShareSession` and `Set-Cookie: gw_participant=…`. If the browser already holds a valid cookie for this link, it returns that participant (rejoin). A controller link already claimed by another participant → `409 controller_link_claimed`. |
+| POST | `/share/join` | header `Authorization: Bearer <link token>`; body `{display_name: string}` (1–40 chars, trimmed) | `200 ShareSession` and `Set-Cookie: gw_participant=…`. If the browser already holds a valid cookie for this link, it returns that participant (rejoin). Any number of people can join with the same link. Joining with a controller link also gives control of the run if nobody has it (§14). |
 | GET 🎟️ | `/share/session` | — | `ShareSession` |
 | GET 🎟️ | `/share/trace` | — | `Trace` (§6) of the link's execution |
 | GET 🎟️ | `/share/events` | `after_seq?`, `limit`, `offset` | Page of the raw events of that execution, in the §6 events shape, sorted by `seq`. With `after_seq`, only later events are returned and counted in `total` |
 | GET 🎟️ | `/share/control` | — | `RunControl` |
+| POST 🎟️ | `/share/control/request` | — | `200 RunControl`. Takes control if nobody has it or whoever has it is away. Otherwise it asks for it. The response shows which: you are the `controller`, or you are in `control_requests`. If you already have control, nothing changes. Viewer → `403 forbidden`. Run terminal → `409 execution_already_terminal`. |
+| POST 🎟️ | `/share/control/hand-off` | `{participant_id: ID}` | `200 RunControl`, with that person as the `controller`. Viewer → `403 forbidden`. Run terminal → `409 execution_already_terminal`. You don't have control → `409 not_in_control`. Nobody with that id joined this run → `404 not_found`. That person can't have control, because they are a viewer, their link has ended or their browser has joined another link → `409 conflict`. Handing it to yourself changes nothing. |
+| GET 🎟️ | `/share/control/changes` | `limit`, `offset` | `Page<ControlChange>`, sorted by `ordinal` |
+| POST 🎟️ | `/share/heartbeat` | — | `200 Presence`. Says that this person is here, and returns who else is. |
 | GET 🎟️ | `/share/interventions` | `limit`, `offset` | `Page<Intervention>`, sorted by `ordinal` |
-| POST 🎟️ | `/share/interventions` | `{action: InterventionAction, text?: string, client_request_id: string}` | `201 Intervention`; `200` with the original row if `client_request_id` was already used by this participant. Viewer → `403 forbidden`. Run not controllable → `409 run_not_controllable`. Not allowed from the current state → `409 invalid_control_transition`. Run terminal → `409 execution_already_terminal`. `text` is required for `instruct` (1–2000 chars) and must be null otherwise. |
+| POST 🎟️ | `/share/interventions` | `{action: InterventionAction, text?: string, client_request_id: string}` | `201 Intervention`; `200` with the original row if `client_request_id` was already used by this participant. Errors, in this order: viewer → `403 forbidden`; run not controllable → `409 run_not_controllable`; run terminal → `409 execution_already_terminal`; you don't have control → `409 not_in_control`; not allowed from the current state → `409 invalid_control_transition`. A repeated `client_request_id` gets its original row even if control has moved on since. `text` is required for `instruct` (1–2000 chars) and must be null otherwise. |
 | GET 🎟️ | `/share/hint` | — | `StreamHint` (the polling fallback) |
 | GET 🎟️ | `/share/stream` | — | `text/event-stream`, described below |
 
@@ -562,7 +580,7 @@ The base is `/api/v1`, so `/share/join` is `/api/v1/share/join`. Every endpoint 
 **Cookie.** `gw_participant` is an opaque secret, stored hashed.
 - Attributes: `HttpOnly; SameSite=Strict; Path=/api/v1/share`. It is `Secure` when the forwarder says the page was loaded over HTTPS (`X-Forwarded-Proto: https`). The gateway itself only ever sees plain HTTP.
 - `Max-Age` runs until the link expires.
-- There is one per browser. Joining a second link replaces the first seat, and a controller who does that has lost control: the owner has to revoke the link and make a new one. Trying both roles on one computer takes two browser profiles.
+- There is one per browser. Joining a second link replaces the first seat. If the first seat had control of its run, it gives it up at once. Trying both roles on one computer takes two browser profiles.
 - A browser that rejoins keeps the name it first joined with.
 
 **Requests.**
@@ -585,7 +603,8 @@ The base is `/api/v1`, so `/share/join` is `/api/v1/share/join`. Every endpoint 
 - When the link is revoked or expires, it sends `event: revoked` with data `{}` and closes.
 - Every frame but `revoked` carries the whole snapshot, so there is no `Last-Event-ID`.
 - **Client rules:**
-  - Handle every `StreamHint` the same way, whichever frame or poll it came in. If `last_seq` has moved, refetch the trace (and the events, if shown). If `control_revision` has moved, refetch `/share/control` and `/share/interventions`.
+  - Handle every `StreamHint` the same way, whichever frame or poll it came in. If `last_seq` has moved, refetch the trace (and the events, if shown). If `control_revision` has moved, refetch `/share/control` and `/share/interventions`, and `/share/control/changes` if shown.
+  - Send `POST /share/heartbeat` when the page opens, every 10 s while it is visible, and at once when it becomes visible again. It works the same whether the page streams or polls.
   - Call `close()` on `end` and on `revoked`. Otherwise `EventSource` reconnects every 3 s.
   - `EventSource` cannot see a `401`. If the stream does not open, ask `GET /share/session`.
   - If nothing arrives for 35 s, which is two missed pings, reconnect.
@@ -601,8 +620,8 @@ The base is `/api/v1`, so `/share/join` is `/api/v1/share/join`. Every endpoint 
 interface ParticipantRef {
   id: ID;                          // ptc_
   display_name: string;
-  name_verified: boolean;          // always false in v1.3: names are typed by the user, never checked
-  role: ShareRole;
+  name_verified: boolean;          // always false: names are typed by the user, never checked
+  role: ShareRole;                 // the role of the link they joined with; who has control is RunControl.controller
 }
 
 interface ShareLink {
@@ -613,7 +632,7 @@ interface ShareLink {
   created_at: Timestamp;
   expires_at: Timestamp;           // default created_at + 24 h; at most 7 days
   revoked_at: Timestamp | null;
-  claimed_by: ParticipantRef | null;   // controller links: who claimed it; always null for viewer links
+  claimed_by: ParticipantRef | null;   // controller links: the first person who joined with it; always null for viewer links
   participant_count: number;
 }
 
@@ -645,8 +664,28 @@ interface RunControl {
   paused_since: Timestamp | null;  // set while state is "paused"; null once the run has ended
   held_before: Checkpoint | null;  // what the agent is held before; set exactly while paused_since is
   sdk_last_poll_at: Timestamp | null;
-  controller: ParticipantRef | null;   // v1.3: whoever claimed the active controller link
+  controller: ParticipantRef | null;   // who has control of the run; null if nobody has. See "Who has control"
+  control_requests: ControlRequest[];  // who has asked for control and not got it yet, oldest request first
   last_intervention_ordinal: number;   // 0 if none
+}
+
+interface ControlRequest {
+  participant: ParticipantRef;
+  requested_at: Timestamp;
+}
+
+interface ControlChange {
+  ordinal: number;                 // 1-based within the execution
+  changed_at: Timestamp;
+  reason: ControlChangeReason;
+  controller: ParticipantRef;      // who got control
+  previous_controller: ParticipantRef | null;   // who had it until then; null if nobody did
+}
+
+interface Presence {
+  execution_id: ID;
+  people: ParticipantRef[];        // everybody who is here, in the order they joined
+  lease_remaining_ms: number | null;   // how long until others may take control from the controller; 0 if they already may; null if nobody has control or the run has ended
 }
 
 interface Intervention {
@@ -691,27 +730,47 @@ interface CommandBatch {
 }
 ```
 
+**Who has control.** A controller link gives the right to have control of the run. One person at a time has it: `RunControl.controller`. Only they can pause, resume, instruct and hand off. A run can have several controller links, and several people can join with each.
+- **Getting it** adds a `ControlChange` row with one of these reasons:
+  - `joined`: they joined, or rejoined, with a controller link while nobody had control.
+  - `taken`: they asked for it while nobody had it, or while the controller was away.
+  - `handed_off`: the controller gave it to them.
+- **Here or away.** A person is here for 30 s after each sign of life, and away after that. Signs of life are joining, the heartbeat and every other POST. Somebody whose link has ended, or whose browser has joined another link, is gone at once.
+- **Being away does not end control.** The controller keeps it, and can go on using it when they come back, until somebody else takes it. The 30 s are the lease: `lease_remaining_ms` counts them down.
+- **Losing it without a successor.** `controller` becomes null when the controller's link is revoked or expires, or when their browser joins another link. Then the next person who asks gets it.
+- **Asking.** A request ends when that person gets control, when their link ends, when their browser joins another link or when the run ends. It changes nothing by itself: the controller hands control over, or ignores it. There is no "decline". Asking again changes nothing while the controller is here.
+- **When the controller goes away,** a request that is already there isn't granted by itself, and `control_revision` doesn't move. A page sees it in the answer to its heartbeat, as `lease_remaining_ms: 0`, and can offer to take control again. The first person who asks from then on gets it.
+- **The run doesn't notice.** A change of control leaves the control state, and every intervention already sent, as they are. A new controller can resume what somebody else paused. The SDK is not told. It is not an intervention either, so by itself it doesn't take the run out of the baseline (§8).
+- **What is recorded.** Every time somebody gets control. Asking for it and losing it without a successor leave no row; `previous_controller` is then null in the next one.
+- **Names are not verified.** Control goes to a participant id. "Sam" is whoever typed that name.
+
+**Presence** changes all the time, so it is not in `RunControl` or `StreamHint`, and it never moves `control_revision`. A page gets it in the answer to its own heartbeat. Everybody on a run can see the names of everybody else who is here. A page that sends no heartbeat, such as one written for v1.3, counts as away 30 s after its last POST.
+
+**Pages written for v1.3** keep working while a run has one controller link and one person on it: `control_requests` is then always empty, and nobody can take control. With a second person on a controller link, such a page can lose control 30 s after its last POST, because it sends no heartbeat. It then gets `409 not_in_control`, which it doesn't know, and has no way to ask for control back. So don't add a second person until the page has v1.4.
+
 **Intervention rows.** The identity, action, text, time and before/after states of a row never change. Only the delivery fields (`status`, `delivered_at`, `confirmed_*`, `read_*`) are filled in, each once.
 - `status` goes `sent` → `delivered` → `confirmed`.
 - It is `cancelled` for a pause that a later resume superseded before it took effect.
 - It is `not_applied` if the run ended before the SDK confirmed it. `delivered_at` shows whether the SDK had fetched it.
 
-**`control_revision`.** It goes up whenever anything in the run's `RunControl` or in one of its `Intervention` rows changes. That includes a command being delivered, confirmed, read, cancelled or not applied, and somebody claiming, losing or being cut off from the controller link.
+**`control_revision`.** It goes up whenever anything in the run's `RunControl` or in one of its `Intervention` rows changes. That includes a command being delivered, confirmed, read, cancelled or not applied, and somebody getting, losing or asking for control. Being away is not a change.
 - The only exception is `sdk_last_poll_at`. It changes about once a second while the agent runs, and it would wake every page each time. A page that shows it refetches `/share/control` on a timer; pings don't come while other frames do.
 - It never goes down. Only compare it with the value you had: the size of a step means nothing, and it can go up when nothing you can see has changed.
-- A controller link that expires is not a write, so an open stream reports it with its next frame, at most 15 s later.
+- When the controller's or a requester's link expires, `RunControl` changes without a write: `controller` becomes null, or the request leaves `control_requests`. An open stream reports it with its next frame, at most 15 s later.
 - It is 0 for runs that are not controllable.
 
-**After the run has ended.** `state` keeps the last value it had, for good. A completed run can say `running`, or `paused` if it ended during a pause. It says nothing about the run any more, so decide by the execution's status first: `execution_status` in the hint, `status` in the trace. The control bar is then off, whatever `state` says. `paused_since` and `held_before` are null, `paused_ms` is final, and every request that wasn't confirmed is `not_applied`. The same goes for `control_state` in `StreamHint`.
+**After the run has ended.** `state` keeps the last value it had, for good. A completed run can say `running`, or `paused` if it ended during a pause. It says nothing about the run any more, so decide by the execution's status first: `execution_status` in the hint, `status` in the trace. The control bar is then off, whatever `state` says. `paused_since` and `held_before` are null, `paused_ms` is final, and every request that wasn't confirmed is `not_applied`. `controller` stays whoever had control last, as long as their link is active, and `control_requests` is empty. The same goes for `control_state` in `StreamHint`.
 
 The endpoints below are on the main API, which is local and never served by the gateway. Dashboard endpoints are unauthenticated, per §0.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| POST | `/executions/{execution_id}/share-links` | `{role: ShareRole, label?: string, expires_in_ms?: number}` | `201 ShareLinkCreated`. Errors: an active controller link already exists → `409 controller_link_exists`; controller link for a non-controllable run → `409 run_not_controllable`; controller link for a terminal run → `409 execution_already_terminal`. Viewer links work on any run. An expired controller link does not count as active: making a new one sets the old one's `revoked_at` to its `expires_at`. |
+| POST | `/executions/{execution_id}/share-links` | `{role: ShareRole, label?: string, expires_in_ms?: number}` | `201 ShareLinkCreated`. Errors: controller link for a non-controllable run → `409 run_not_controllable`; controller link for a terminal run → `409 execution_already_terminal`. Viewer links work on any run. A run can have any number of links of both roles. |
 | GET | `/executions/{execution_id}/share-links` | `limit`, `offset` | `Page<ShareLink>`, default sort `-created_at` |
-| DELETE | `/executions/{execution_id}/share-links/{link_id}` | — | `200 ShareLink` with `revoked_at` set (idempotent). That link's participants get `401` on their next request, and their streams receive `revoked`. |
+| DELETE | `/executions/{execution_id}/share-links/{link_id}` | — | `200 ShareLink` with `revoked_at` set (idempotent). That link's participants get `401` on their next request, and their streams receive `revoked`. If one of them had control, nobody has it now. |
 | GET | `/executions/{execution_id}/control` | — | `RunControl` (`controllable: false` for ordinary runs) |
+| GET | `/executions/{execution_id}/control/changes` | `limit`, `offset` | `Page<ControlChange>`, sorted by `ordinal`; empty for ordinary runs |
+| GET | `/executions/{execution_id}/presence` | — | `Presence`. Looking at the dashboard doesn't make anybody present. |
 | GET | `/executions/{execution_id}/interventions` | `limit`, `offset` | `Page<Intervention>`, sorted by `ordinal` |
 | GET 🔑 | `/executions/{execution_id}/commands` | `after_ordinal` (default 0) | `CommandBatch`. Sets `delivered_at` on returned rows that don't have it yet. Not controllable → `409 run_not_controllable`. A run that has ended still answers, so the SDK does not mistake the end for an outage. |
 
