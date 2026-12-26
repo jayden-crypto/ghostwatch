@@ -85,8 +85,19 @@ describe("live share adapter", () => {
     const envelope = { error: { code: "controller_link_claimed", message: "Claimed.", details: null } };
     const error = await failure(createLiveShareApi(BASE, async () => json(409, envelope)).join("gws_x", { display_name: "Sam" }));
     expect(error).toMatchObject({ code: "controller_link_claimed", message: "Claimed.", status: 409 });
-    const html = await failure(createLiveShareApi(BASE, async () => new Response("<html>", { status: 502 })).session());
-    expect(html).toMatchObject({ code: "invalid_response", status: 502 });
+    const html = await failure(createLiveShareApi(BASE, async () => new Response("<html>", { status: 500 })).session());
+    expect(html).toMatchObject({ code: "invalid_response", status: 500 });
+  });
+
+  it("reads a proxy's 502 with no JSON as the gateway being down, not as a bad answer", async () => {
+    for (const status of [502, 503, 504]) {
+      const down = await failure(createLiveShareApi(BASE, async () => new Response("The share gateway did not answer.", { status })).hint());
+      expect(down).toMatchObject({ code: "network_error", status });
+    }
+    // A 503 with the contract's envelope is the gateway's own answer, and is passed on as it is.
+    const envelope = { error: { code: "internal_error", message: "Database down.", details: null } };
+    const own = await failure(createLiveShareApi(BASE, async () => json(503, envelope)).hint());
+    expect(own).toMatchObject({ code: "internal_error", status: 503 });
   });
 
   it("passes the stream's named events on, reports errors and closes", () => {

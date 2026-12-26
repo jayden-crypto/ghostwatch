@@ -1,8 +1,9 @@
 """Start a Refund Desk run that people can join, and print the links to it.
 
-    cd demo && uv run python share_demo.py      # with the share stack running
+    cd demo && uv run python share_demo.py                  # with the share stack running
+    cd demo && uv run python share_demo.py --model NAME     # a local model decides, through Ollama
 
-The share stack is a database and two servers of their own:
+Without --model the agent is scripted. The share stack is a database and two servers of their own:
 
     cd backend && uv run python -m scripts.share_stack
 
@@ -11,12 +12,14 @@ The run waits until you press Enter, so that everybody can join first.
 
 from __future__ import annotations
 
+import argparse
 import os
 
 import ghostwatch as gw
 
 import settings
 from agents import refund_desk
+from local_model import LocalModel, ModelUnavailable
 from runner import api_get, api_post
 
 # An address in the environment wins; the one in .env belongs to the dev database and is not used here.
@@ -65,7 +68,20 @@ def report(execution_id: str) -> None:
         )
 
 
+def load_model(name: str) -> LocalModel:
+    model = LocalModel(name)
+    print(f"Loading {model.name} ...")
+    try:
+        model.load()
+    except ModelUnavailable as exc:
+        raise SystemExit(f"{exc}.\nWithout --model the agent runs scripted.") from None
+    return model
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Start a Refund Desk run that people can join.")
+    parser.add_argument("--model", metavar="NAME", help="a model installed in Ollama (default: scripted)")
+    name = parser.parse_args().model
     try:
         api_get("/health")
     except OSError as exc:
@@ -73,11 +89,15 @@ def main() -> None:
             f"Cannot reach Ghostwatch at {settings.api_url()} ({exc}).\n"
             "Start the share stack first: cd backend && uv run python -m scripts.share_stack"
         ) from None
-    gw.init(agent=refund_desk.AGENT, api_url=settings.api_url(), api_key=settings.api_key())
-    output = refund_desk.run({"requests": REQUESTS}, on_start=share_and_wait)
+    model = load_model(name) if name else None
+    agent = refund_desk.MODEL_AGENT if model else refund_desk.AGENT
+    gw.init(agent=agent, api_url=settings.api_url(), api_key=settings.api_key())
+    output = refund_desk.run({"requests": REQUESTS}, model=model, on_start=share_and_wait)
     print(f"\nRefunded     : {', '.join(output['refunded']) or 'none'}")
     for order_id, why in output["needs_approval"].items():
         print(f"For approval : {order_id} ({why})")
+    if switched := output.get("switched_to_script"):
+        print(f"Scripted     : from {switched['at']} on, because {switched['why']}")
     if not gw.flush(timeout=15):
         raise SystemExit("The agent finished, but Ghostwatch has not received all of it.")
     report(gw.last_execution().id)
