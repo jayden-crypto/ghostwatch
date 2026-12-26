@@ -10,6 +10,7 @@
  */
 import { useEffect, useState, type FormEvent } from "react";
 
+import { PersonName } from "@/components/control/person-name";
 import { ControlStateBadge, InterventionStatusBadge } from "@/components/data/badges";
 import { ErrorState } from "@/components/data/states";
 import { Duration, Timestamp } from "@/components/data/values";
@@ -39,11 +40,7 @@ function useNowWhile(active: boolean): number {
   return now;
 }
 
-const nameOf = (person: { display_name: string }) => (
-  <>
-    <span className="text-fg">{person.display_name}</span> <span className="text-fg-subtle">(name not verified)</span>
-  </>
-);
+const nameOf = (person: { display_name: string }) => <PersonName person={person} />;
 
 export function ControlBar({
   session,

@@ -315,11 +315,13 @@ export const EVENT_TYPE: Record<EventType, EnumMeta> = {
   "execution.failed": { label: "execution.failed", icon: Circle, tone: "failed" },
   "execution.timed_out": { label: "execution.timed_out", icon: Circle, tone: "timed-out" },
   log: { label: "log", icon: Circle, tone: "subtle" },
-  "control.paused": { label: "control.paused", icon: Circle, tone: "muted" },
-  "control.resumed": { label: "control.resumed", icon: Circle, tone: "muted" },
-  "control.pause_expired": { label: "control.pause_expired", icon: Circle, tone: "muted" },
-  "control.instruction_received": { label: "control.instruction_received", icon: Circle, tone: "muted" },
-  "control.instruction_read": { label: "control.instruction_read", icon: Circle, tone: "muted" },
+  // The run-control events (contract §14) get readable labels; the raw type stays in the tooltip and
+  // in the opened row, since the raw log is the record.
+  "control.paused": { label: "Agent held (pause)", icon: Circle, tone: "timed-out", hint: "The agent started holding at a checkpoint for a pause." },
+  "control.resumed": { label: "Agent resumed", icon: Circle, tone: "running", hint: "A hold ended, or a resume cancelled a pause that had not taken effect." },
+  "control.pause_expired": { label: "Pause expired", icon: Circle, tone: "timed-out", hint: "The pause ran out. Tools with side effects stay blocked until a resume." },
+  "control.instruction_received": { label: "Instruction received", icon: Circle, tone: "muted", hint: "The agent received an instruction." },
+  "control.instruction_read": { label: "Instructions read", icon: Circle, tone: "muted", hint: "The agent's code read its instructions at a checkpoint." },
 };
 
 export const CONTROL_STATE: Record<ControlState, EnumMeta> = {

@@ -22,6 +22,7 @@ import type {
   Investigation,
   InvestigationCreateBody,
   InvestigationListParams,
+  PageParams,
   Replay,
   ReplayCreateBody,
   ReplayListParams,
@@ -43,6 +44,8 @@ export const keys = {
   execution: (id: ID) => ["executions", "detail", id] as const,
   trace: (id: ID) => ["executions", "trace", id] as const,
   events: (id: ID, params: EventListParams = {}) => ["executions", "events", id, params] as const,
+  control: (id: ID) => ["executions", "control", id] as const,
+  interventions: (id: ID, params: PageParams = {}) => ["executions", "interventions", id, params] as const,
   statsOverview: (window: StatsWindow) => ["stats", "overview", window] as const,
   statsTimeseries: (params: TimeseriesParams = {}) => ["stats", "timeseries", params] as const,
   anomalies: (params: AnomalyListParams = {}) => ["anomalies", "list", params] as const,
@@ -103,12 +106,37 @@ export const useTrace = (executionId: ID) =>
     refetchInterval: (query) => (query.state.data?.execution.status === "running" ? TRACE_POLL_MS : false),
   });
 
-export const useEvents = (executionId: ID, params: EventListParams = {}, options: { enabled?: boolean } = {}) =>
+/** `staleTime: 0` when following a link to one event, which may have been written since the page was cached. */
+export const useEvents = (executionId: ID, params: EventListParams = {}, options: { enabled?: boolean; staleTime?: number } = {}) =>
   useQuery({
     queryKey: keys.events(executionId, params),
     queryFn: () => api.listEvents(executionId, params),
     placeholderData: keepPreviousData,
     enabled: options.enabled,
+    // Only when set: an undefined staleTime would replace the default one (5 s) with 0.
+    ...(options.staleTime === undefined ? {} : { staleTime: options.staleTime }),
+  });
+
+/**
+ * Polled like the trace while the run is running, so the control tab follows it. The key changes when the
+ * run ends, so it is fetched once more then: whatever happened since the last poll would be missed otherwise.
+ */
+export const useControl = (executionId: ID, running: boolean) =>
+  useQuery({
+    queryKey: [...keys.control(executionId), running ? "live" : "final"],
+    queryFn: () => api.getControl(executionId),
+    placeholderData: keepPreviousData,
+    refetchInterval: running ? TRACE_POLL_MS : false,
+  });
+
+export const useInterventions = (executionId: ID, params: PageParams, options: { enabled: boolean; running: boolean }) =>
+  useQuery({
+    // Fetched once more when the run ends, like useControl.
+    queryKey: [...keys.interventions(executionId, params), options.running ? "live" : "final"],
+    queryFn: () => api.listInterventions(executionId, params),
+    placeholderData: keepPreviousData,
+    enabled: options.enabled,
+    refetchInterval: options.running ? TRACE_POLL_MS : false,
   });
 
 export const useStatsOverview = (window: StatsWindow, live: Live = {}) =>
