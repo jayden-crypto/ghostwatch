@@ -167,7 +167,8 @@ function LinkRow({ link, executionId, blocking, now }: { link: ShareLink; execut
     >
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="font-medium">{ROLE_LABEL[link.role]}</span>
-        <span className="text-fg-muted">{link.label ?? <span className="text-fg-subtle">No label</span>}</span>
+        {/* A label is free text up to 200 characters, so it may have no spaces: it breaks anywhere. */}
+        <span className="min-w-0 text-fg-muted wrap-anywhere">{link.label ?? <span className="text-fg-subtle">No label</span>}</span>
         <span className="font-mono text-[11px] text-fg-subtle" title={link.id}>
           {shortId(link.id)}
         </span>
