@@ -1,20 +1,24 @@
 # Ghostwatch: rules for every Claude session in this repo
 
-Ghostwatch is an observability and reliability platform for AI agents, built by two developers in 48 hours. Two separate Claude sessions work on this repo in parallel: one for Jayden (backend/SDK/demo) and one for Adit (frontend). They cannot see each other's conversations. The repo, the contract and the PROGRESS files are the only shared memory, so keep them accurate.
+Ghostwatch is an observability and reliability platform for AI agents, built by two developers in 48 hours. Two separate Claude sessions work on this repo in parallel: one for Jayden (mostly backend/SDK/demo) and one for Adit (mostly frontend). Both may work on either part. They cannot see each other's conversations. The repo, the contract and the PROGRESS files are the only shared memory, so keep them accurate.
 
 ## Read before doing anything
-1. `contract/API_CONTRACT.md`: the frozen API contract. If code and contract disagree, the code is wrong.
+1. `contract/API_CONTRACT.md`: the API contract, which either side may change (see below). If code and contract disagree, the code is wrong, unless the contract is what your task changes.
 2. `PROJECT_PLAN.md`: architecture, ownership, issues, schedule, definition of done.
 3. Your side's `PROGRESS.md` (`backend/PROGRESS.md` or `frontend/PROGRESS.md`): where the last session left off.
 4. `docs/PRODUCT_SPEC.md`: the original brief, for intent.
 5. `docs/MULTIPLAYER_PLAN.md`, for multiplayer work: tasks, order and decisions.
 
-## Ownership (enforced by CODEOWNERS; do not cross it)
-- Jayden's Claude writes only: `backend/`, `sdk/`, `demo/`, `docker-compose.yml`, `docs/API.md`, the BACKEND section of `.env.example`, the backend job in `.github/workflows/ci.yml`.
-- Adit's Claude writes only: `frontend/`, the FRONTEND section of `.env.example`, the frontend job in `.github/workflows/ci.yml`.
-- One exception: for issue X1, Adit's Claude authors `contract/fixtures/` once, on a `contract/fixtures` branch that Jayden reviews. After that PR merges, fixtures follow the contract-change process like everything else in `contract/`.
-- Otherwise, nobody's Claude edits `contract/`, `PROJECT_PLAN.md`, `CLAUDE.md`, `CONTRIBUTING.md` or `.github/CODEOWNERS` on its own. If one of these needs to change, stop and write a Contract Change Request (format in `CONTRIBUTING.md`) for your human to raise with the other developer.
-- Reading anything anywhere is always fine and encouraged.
+## Who works where
+Jayden and Adit agreed on 2026-12-27 that both of them, and their Claudes, may change any part of the repo. This replaces the stricter ownership rules in `docs/prompts/`.
+- **Main areas:** Jayden's side mostly does `backend/`, `sdk/`, `demo/`, `docker-compose.yml` and `docs/API.md`; Adit's side mostly does `frontend/`. These are habits, not borders.
+- **Go into the other's area** when your human wants it or the task needs it. You don't need permission from the other side. Change what the task needs, and leave the rest of their work as it is.
+- **Before you do:** look at the open PRs (`gh pr list`) and that area's `PROGRESS.md`, so that two people don't change the same files at once. Read that area's own instructions (`frontend/AGENTS.md`). Run that area's tests before you commit, and note the change in its `PROGRESS.md`.
+- **Branches:** the name says who does the work, not which part it touches. Never push to the other's branch unless they ask.
+- **The contract** (`contract/`) must not slow anybody down. Whoever needs a change makes it, in the same PR as the code (steps in `CONTRIBUTING.md`).
+- **Database migrations:** only one open PR at a time may add one, because they are numbered in a row.
+- **The rules themselves** (`PROJECT_PLAN.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.github/CODEOWNERS`): change them only when your human asks.
+- Every PR still needs the other developer's approval.
 
 ## Non-negotiables
 - **Never fabricate.** No fake metrics, no hard-coded "realistic" numbers in live mode, no placeholder evidence. If something isn't implemented, the UI says "Not implemented" and the API returns an honest error.

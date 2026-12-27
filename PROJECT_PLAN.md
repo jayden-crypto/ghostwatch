@@ -53,7 +53,7 @@ Source-of-truth hierarchy. When documents disagree, the higher one wins:
 
 ---
 
-## 2. Repository structure and ownership
+## 2. Repository structure and main areas
 
 ```
 ghostwatch/
@@ -61,11 +61,11 @@ ghostwatch/
 ├── PROJECT_PLAN.md           shared
 ├── CONTRIBUTING.md           shared
 ├── README.md                 shared  (setup + demo; finalised T+44)
-├── .env.example              shared  (each owner edits only their section)
+├── .env.example              shared  (a backend and a frontend section)
 ├── .github/
 │   ├── CODEOWNERS            shared
 │   └── workflows/ci.yml      shared  (backend job: Jayden, frontend job: Adit)
-├── contract/                 SHARED — change only via contract PR approved by both
+├── contract/                 shared  (change it in the same PR as the code)
 │   ├── API_CONTRACT.md
 │   └── fixtures/             canonical example responses (one JSON file per endpoint)
 ├── docs/
@@ -121,7 +121,7 @@ ghostwatch/
     └── PROGRESS.md           Adit's Claude's state file
 ```
 
-**Hard rule:** Jayden's Claude writes only in `backend/`, `sdk/`, `demo/`, `docker-compose.yml`, `docs/API.md`, its own section of `.env.example` and the backend CI job. Adit's Claude writes only in `frontend/`, its own section of `.env.example` and the frontend CI job. `contract/` and the root docs change only through a dedicated PR approved by both humans.
+**Main areas, not borders:** the names above say who usually works there. Since 2026-12-27 both developers, and their Claudes, may change any part of the repo; `CLAUDE.md` ("Who works where") says how to stay out of each other's way.
 
 ---
 
@@ -344,9 +344,9 @@ T+0  X0 ─┬─▶ B1 ─▶ B2 ─┬─▶ B3 ─┐
 
 | Risk | Mitigation |
 |---|---|
-| Contract drift between two independent Claudes | Frozen contract + shared fixtures + B15 conformance tests + contract-change PR process. Neither Claude edits `contract/` on its own. |
-| Both editing the same files | Directory ownership + CODEOWNERS; root files change only via shared PRs; separate lockfiles per directory. |
-| Migration conflicts | Only Jayden creates Alembic migrations. |
+| Contract drift between two independent Claudes | One contract + shared fixtures + B15 conformance tests. A contract change is in the same PR as its code, and CI checks the fixtures against both halves. |
+| Both editing the same files | Main areas per developer; look at the open PRs before working in the other's area; every PR is reviewed by the other; separate lockfiles per directory. |
+| Migration conflicts | Only one open PR at a time adds an Alembic migration. |
 | LLM nondeterminism or outage during the demo | `rule_based` fallback; reports persisted, so the demo shows a stored report and can regenerate live as a bonus; fake services for every tool. |
 | Fable API cost or rate limits | Investigations are only auto-triggered on failure or high anomalies; `force` is needed to regenerate; compact trace digest instead of raw payloads. |
 | Replay complexity eats the schedule | P1, starting T+30. Minimum viable version = sandbox only, comparison by (ordinal, name). |
