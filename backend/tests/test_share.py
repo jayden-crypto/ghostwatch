@@ -20,7 +20,7 @@ from app.db import get_session
 from app.models import Execution, Participant, RunControl, ShareLink
 from app.schemas.common import ErrorEnvelope, Page
 from app.schemas.events import StoredEvent
-from app.schemas.run_control import Intervention, ShareLinkCreated, ShareSession, StreamHint
+from app.schemas.run_control import Intervention, Presence, ShareLinkCreated, ShareSession, StreamHint
 from app.schemas.run_control import RunControl as RunControlSchema
 from app.schemas.run_control import ShareLink as ShareLinkSchema
 from app.schemas.traces import Trace
@@ -41,6 +41,7 @@ GATEWAY_ROUTES = {
     ("GET", "/share/trace"): SEAT,
     ("GET", "/share/events"): SEAT,
     ("GET", "/share/control"): SEAT,
+    ("POST", "/share/heartbeat"): SEAT,
     ("GET", "/share/interventions"): SEAT,
     ("POST", "/share/interventions"): SEAT,
     ("GET", "/share/hint"): SEAT,
@@ -86,6 +87,24 @@ def join(client: TestClient, token: str, name: str = "Dana") -> Response:
     return client.post(
         "/share/join", json={"display_name": name}, headers={"Authorization": f"Bearer {token}"}
     )
+
+
+def quiet_for(session: Session, name: str, seconds: float) -> None:
+    """As if this person's last sign of life had been that long ago."""
+    person = session.scalars(select(Participant).where(Participant.display_name == name)).one()
+    person.last_seen_at = utcnow() - timedelta(seconds=seconds)
+    session.flush()
+
+
+def presence_of(client: TestClient, execution: Execution) -> Presence:
+    """What the dashboard is told."""
+    response = client.get(f"/api/v1/executions/{execution.id}/presence")
+    assert response.status_code == 200, response.text
+    return validate(Presence, response.content)
+
+
+def names(presence: Presence) -> list[str]:
+    return [person.display_name for person in presence.people]
 
 
 def assert_error(response: Response, status: int, code: str) -> None:
@@ -335,6 +354,9 @@ def test_the_revision_moves_exactly_when_the_control_bar_or_the_audit_list_chang
         ("a controller link is made", False, lambda: link("dana")),
         ("it is claimed", True, lambda: join(dana, links["dana"].token)),
         ("the controller joins again", False, lambda: join(dana, links["dana"].token)),
+        ("the controller's page says it is there", False, lambda: dana.post("/share/heartbeat")),
+        ("the controller goes away", False, lambda: quiet_for(db_session, "Dana", 60)),
+        ("the controller comes back", False, lambda: dana.post("/share/heartbeat")),
         ("the agent logs", False, lambda: send(ev.log(next(seq), 1))),
         ("the agent starts a step", False, lambda: send(ev.step_started(next(seq), new_step_id(), 2))),
         ("the SDK polls for nothing", False, poll),
@@ -398,6 +420,152 @@ def test_only_the_controller_can_control(
     execution.status = "completed"
     db_session.flush()
     assert_error(dana.post("/share/interventions", json=second_pause), 409, "execution_already_terminal")
+
+
+# Who is here
+
+
+def test_everybody_on_a_run_learns_who_is_here(
+    db_client: TestClient, db_session: Session, gateway: FastAPI, execution: Execution
+) -> None:
+    dana, sam = browser(gateway), browser(gateway)
+    other_run = make_controllable_execution(db_session)
+    join(browser(gateway), mint(db_client, other_run).token, "Somebody on another run")
+    assert presence_of(db_client, execution).model_dump() == {
+        "execution_id": execution.id, "people": [], "lease_remaining_ms": None,
+    }  # fmt: skip
+
+    people = [
+        join(dana, mint(db_client, execution, "controller").token).json()["participant"],
+        join(sam, mint(db_client, execution).token, "Sam").json()["participant"],
+    ]
+    for client in (sam, dana):  # in the order they joined, whoever asks
+        answer = client.post("/share/heartbeat")
+        assert answer.status_code == 200, answer.text
+        validate(Presence, answer.content)
+        assert (answer.json()["execution_id"], answer.json()["people"]) == (execution.id, people)
+    assert answer.json()["lease_remaining_ms"] == 30_000  # Dana has control, and has just been heard from
+    shown = db_client.get(f"/api/v1/executions/{execution.id}/presence").json()
+    assert shown["people"] == people
+    assert 0 < shown["lease_remaining_ms"] <= 30_000
+    assert_error(db_client.get("/api/v1/executions/exe_0/presence"), 404, "not_found")
+
+
+def test_a_person_is_away_30_seconds_after_their_last_sign_of_life(
+    db_client: TestClient, db_session: Session, gateway: FastAPI, execution: Execution
+) -> None:
+    dana, sam = browser(gateway), browser(gateway)
+    join(dana, mint(db_client, execution, "controller").token)
+    join(sam, mint(db_client, execution).token, "Sam")
+
+    quiet_for(db_session, "Dana", 20)
+    presence = presence_of(db_client, execution)
+    assert names(presence) == ["Dana", "Sam"]
+    assert 9_000 < presence.lease_remaining_ms <= 10_000
+
+    quiet_for(db_session, "Dana", 30)
+    presence = presence_of(db_client, execution)
+    assert (names(presence), presence.lease_remaining_ms) == (["Sam"], 0)
+    # Being away does not end control: it is still Dana's, and still works.
+    assert db_client.get(f"/api/v1/executions/{execution.id}/control").json()["controller"] is not None
+    pause = {"action": "pause", "client_request_id": "a"}
+    assert dana.post("/share/interventions", json=pause).status_code == 201
+    assert names(presence_of(db_client, execution)) == ["Dana", "Sam"]
+
+
+def test_joining_and_every_post_are_signs_of_life_and_looking_is_not(
+    db_client: TestClient, db_session: Session, gateway: FastAPI, execution: Execution
+) -> None:
+    """A refused request says "I am here" just as well as one that is granted."""
+    sam, viewer = browser(gateway), mint(db_client, execution)
+    join(sam, viewer.token, "Sam")
+    pause = {"action": "pause", "client_request_id": "a"}
+    signs = {
+        "a heartbeat": (200, lambda: sam.post("/share/heartbeat")),
+        "joining again": (200, lambda: join(sam, viewer.token, "Sam")),
+        "a refused request": (403, lambda: sam.post("/share/interventions", json=pause)),
+        "a request that makes no sense": (422, lambda: sam.post("/share/interventions", json={})),
+    }
+    for what, (status, act) in signs.items():
+        quiet_for(db_session, "Sam", 60)
+        assert names(presence_of(db_client, execution)) == []
+        assert act().status_code == status, what
+        assert names(presence_of(db_client, execution)) == ["Sam"], what
+
+    quiet_for(db_session, "Sam", 60)
+    for method, path in SEAT_ROUTES:
+        if method == "GET" and path != "/share/stream":
+            assert sam.get(path).status_code == 200
+    assert names(presence_of(db_client, execution)) == []
+
+
+@pytest.mark.parametrize("role", ["viewer", "controller"])
+@pytest.mark.parametrize("how", ["revoked", "expired", "another run", "another link of this run"])
+def test_somebody_who_has_lost_their_seat_is_gone_at_once(
+    db_client: TestClient, db_session: Session, gateway: FastAPI, execution: Execution, role: str, how: str
+) -> None:
+    dana, link = browser(gateway), mint(db_client, execution, role)
+    join(dana, link.token)
+    cookie = {"Cookie": f"{COOKIE}={dana.cookies[COOKIE]}"}
+    assert names(presence_of(db_client, execution)) == ["Dana"]
+
+    if how == "revoked":
+        db_client.delete(f"/api/v1/executions/{execution.id}/share-links/{link.link.id}")
+    elif how == "expired":
+        db_session.get(ShareLink, link.link.id).expires_at = utcnow()
+        db_session.flush()
+    else:
+        run = execution if how == "another link of this run" else make_controllable_execution(db_session)
+        assert join(dana, mint(db_client, run).token, "Dana again").status_code == 200
+        assert names(presence_of(db_client, run)) == ["Dana again"]
+        # A request that was still on its way with the old cookie does not bring the old seat back.
+        assert browser(gateway).post("/share/heartbeat", headers=cookie).status_code == 200
+    assert "Dana" not in names(presence_of(db_client, execution))
+    lease = presence_of(db_client, execution).lease_remaining_ms
+    # An ended link leaves nobody in control. After a change of links the run still has its controller,
+    # who is away.
+    assert lease == (0 if role == "controller" and "another" in how else None)
+
+
+def test_a_seat_is_only_given_up_for_one_that_was_really_taken(
+    db_client: TestClient, db_session: Session, gateway: FastAPI, execution: Execution
+) -> None:
+    dana, sam = browser(gateway), browser(gateway)
+    controller, viewer = mint(db_client, execution, "controller"), mint(db_client, execution)
+    join(dana, controller.token)
+    first = join(sam, viewer.token, "Sam").json()
+    old_cookie = {"Cookie": f"{COOKIE}={sam.cookies[COOKIE]}"}
+    assert_error(join(sam, controller.token, "Sam"), 409, "controller_link_claimed")
+    assert names(presence_of(db_client, execution)) == ["Dana", "Sam"]
+
+    # Sam looks at another run, and somehow comes back with the cookie of the seat that was given up.
+    assert join(sam, mint(db_client, make_controllable_execution(db_session)).token, "Sam").status_code == 200
+    assert names(presence_of(db_client, execution)) == ["Dana"]
+    back = browser(gateway).post(
+        "/share/join",
+        json={"display_name": "Sam is back"},
+        headers={**old_cookie, "Authorization": f"Bearer {viewer.token}"},
+    )
+    assert back.status_code == 200, back.text
+    assert back.json()["participant"]["id"] != first["participant"]["id"]
+    assert names(presence_of(db_client, execution)) == ["Dana", "Sam is back"]
+
+
+def test_presence_after_the_end_and_on_an_ordinary_run(
+    db_client: TestClient, db_session: Session, gateway: FastAPI, execution: Execution
+) -> None:
+    """People can go on looking at a run that has ended, but there is no control left to take."""
+    dana, sam = browser(gateway), browser(gateway)
+    join(dana, mint(db_client, execution, "controller").token)
+    execution.status = "completed"
+    db_session.flush()
+    ended = validate(Presence, dana.post("/share/heartbeat").content)
+    assert (names(ended), ended.lease_remaining_ms) == (["Dana"], None)
+
+    ordinary = make_execution(db_session, make_agent(db_session))
+    join(sam, mint(db_client, ordinary).token, "Sam")
+    watched = validate(Presence, sam.post("/share/heartbeat").content)
+    assert (names(watched), watched.lease_remaining_ms) == (["Sam"], None)
 
 
 @pytest.mark.parametrize("path", ["/share/join", "/share/interventions"])
@@ -543,9 +711,9 @@ def test_a_participant_reaches_only_the_run_of_their_link(
     dana = browser(gateway)
     join(dana, mint(db_client, execution, "controller").token)
     for query in ("", f"?execution_id={other.id}"):
-        for _, path in SEAT_ROUTES:
-            if path != "/share/stream":
-                response = dana.get(f"{path}{query}")
+        for method, path in SEAT_ROUTES:
+            if path != "/share/stream" and (method, path) != ("POST", "/share/interventions"):
+                response = request(dana, method, f"{path}{query}")
                 assert response.status_code == 200
                 assert other.id not in response.text and "secret" not in response.text
     body = {"action": "pause", "client_request_id": "a", "execution_id": other.id}

@@ -81,6 +81,9 @@ class Participant(Base):
     display_name: Mapped[str] = mapped_column(Text)
     secret_hash: Mapped[str] = mapped_column(Text, unique=True)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # their last sign of life
+    # Set when their browser took a seat on another link: a browser has one seat at a time.
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Intervention(Base):

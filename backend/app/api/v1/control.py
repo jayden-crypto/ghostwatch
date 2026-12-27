@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, Query
 from app.api.deps import PageDep, SessionDep, require_api_key
 from app.api.responses import errors
 from app.schemas.common import Page
-from app.schemas.run_control import CommandBatch, Intervention, RunControl
+from app.schemas.run_control import CommandBatch, Intervention, Presence, RunControl
 from app.services import control as service
+from app.services import presence
 
 router = APIRouter(prefix="/executions/{execution_id}", tags=["control"])
 
@@ -20,6 +21,16 @@ def get_control(execution_id: str, session: SessionDep) -> RunControl:
     what the agent itself reported.
     """
     return service.get_control(session, execution_id)
+
+
+@router.get("/presence", response_model=Presence, responses=errors(404), summary="Who is on a run right now")
+def get_presence(execution_id: str, session: SessionDep) -> Presence:
+    """Everybody who joined through a share link and was heard from in the last 30 seconds.
+
+    `lease_remaining_ms` counts down from the controller's last sign of life. It is null if nobody has
+    control or the run has ended. Calling this doesn't make anybody present.
+    """
+    return presence.get_presence(session, execution_id)
 
 
 @router.get(

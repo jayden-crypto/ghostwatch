@@ -224,21 +224,27 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
     """Take a seat. Returns it with the secret for the cookie.
 
     A browser that already has a seat on this link gets the same one back, under the name it was
-    taken with. A controller link has one seat: whoever takes it first.
+    taken with. A seat it has on another link is given up. A controller link has one seat: whoever
+    takes it first.
     """
     # Locked, so that two people cannot both find the controller's seat free.
     session.refresh(link, with_for_update=True)
     if not _is_active(link, utcnow()):
         raise _unauthorized("This share link is missing, invalid, expired or revoked.")
-    if secret:
-        mine = session.scalars(
+    now = utcnow()
+    old = (
+        session.scalars(
             select(models.Participant).where(
-                models.Participant.share_link_id == link.id, models.Participant.secret_hash == _hash(secret)
+                models.Participant.secret_hash == _hash(secret), models.Participant.left_at.is_(None)
             )
         ).one_or_none()
-        if mine is not None:
-            session.commit()
-            return Seat(mine, link), secret
+        if secret
+        else None
+    )
+    if old is not None and old.share_link_id == link.id:
+        old.last_seen_at = now
+        session.commit()
+        return Seat(old, link), secret
     if link.role == "controller" and session.scalar(
         select(models.Participant.id).where(models.Participant.share_link_id == link.id)
     ):
@@ -255,9 +261,12 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
         role=link.role,
         display_name=display_name,
         secret_hash=_hash(secret),
-        joined_at=utcnow(),
+        joined_at=now,
+        last_seen_at=now,
     )
     session.add(participant)
+    if old is not None:
+        old.left_at = now
     if link.role == "controller":
         live.announce(session, link.execution_id)  # the run has a controller now
     session.commit()
