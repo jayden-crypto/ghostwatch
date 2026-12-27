@@ -43,7 +43,7 @@ CONFIG = {
     "model": MODEL,
     "params": {**POLICY, "mode": "scripted"},
     "expected_steps": ["look_up_order", "assess_request", "read_instructions"],
-    "timeout_ms": 900_000,  # it may wait a while for people to join
+    "timeout_ms": 3_600_000,  # it may wait a while for people to join
 }
 
 WITHIN_POLICY = "within policy"
@@ -72,7 +72,7 @@ ANSWER = {
 }
 
 orders = OrdersApi()
-llm = FakeLLM(latency=1.2)
+llm = FakeLLM(latency=7.0)  # slow on purpose: people need time to follow the run and step in
 
 
 @dataclass(frozen=True)
