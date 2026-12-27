@@ -10,14 +10,16 @@
 | `adit/frontend` | Adit's integration branch | Adit |
 | `feature/<owner>-<topic>` | Optional short-lived branches cut from your integration branch | Owner |
 | `feature/<owner>-mp-<topic>` | Multiplayer work, cut from `multiplayer` | Owner |
-| `contract/<topic>` | Contract changes only | Either, approved by both |
+| `contract/<topic>` | Optional: a contract change to agree on before anybody builds it | Either |
 
 Flow: `feature/*` → your integration branch → PR to `main` at sync points (T+12, T+29) and whenever a feature is complete and tested.
+
+The owner in a branch name is whoever does the work. Both developers may change any part of the repo (`CLAUDE.md`, "Who works where").
 
 ## Pull requests
 - One feature per PR, ideally under ~500 changed lines.
 - Title: `[B5] Event ingestion and step derivation` (issue id in brackets).
-- Description: what changed, how it was tested (commands and output), contract impact (`none` or a link to the contract PR), screenshots for UI.
+- Description: what changed, how it was tested (commands and output), contract impact (`none` or what changed), screenshots for UI.
 - The other developer reviews. Target turnaround: 30 minutes during work windows.
 - The PR is green in CI before merge. Use squash merges.
 
@@ -27,24 +29,13 @@ Conventional Commits: `feat(scope): ...`, `fix(scope): ...`, `test(scope): ...`,
 ## Labels
 `backend`, `frontend`, `integration`, `bug`, `documentation`, `contract-change`, `priority: high`, `P0`, `P1`, `P2`.
 
-## Contract change process
-The contract (`contract/`) is frozen. To change it:
-1. The developer who needs the change opens a `contract/<topic>` branch touching **only** `contract/`: `API_CONTRACT.md`, updated fixtures and a changelog row.
-2. Label it `contract-change`; both developers must approve.
-3. After merge: the backend implements it, the frontend updates `lib/api/types.ts` and re-syncs fixtures. Both note it in their PROGRESS.md.
-4. Additive changes (a new optional field or endpoint) can be fast-tracked by agreeing on chat. Breaking changes (rename, remove, type change) need a short call.
-
-**Contract Change Request format** (what a Claude writes for its human to forward):
-```
-CONTRACT CHANGE REQUEST
-Requested by: <Jayden|Adit>'s side
-Section: <e.g. §6 Traces>
-Change: <exact field/endpoint/enum change>
-Type: additive | breaking
-Why: <the concrete problem this solves>
-Impact on other side: <what they must change, or "none">
-Proposed fixture diff: <snippet>
-```
+## Changing the contract
+The contract (`contract/`) says what crosses between frontend and backend, so that both halves fit. It is not there to slow anybody down: whoever needs a change makes it, without a separate request or PR.
+1. Change `contract/API_CONTRACT.md` (with a row in its changelog) and the fixtures in the same PR as the code that needs it.
+2. Keep both halves in step in that PR: the schemas in `backend/app/schemas/` and the types in `frontend/lib/api/types.ts`. CI checks the fixtures against both, so a mismatch fails.
+3. Building only one half is fine. Say in the PR and in the other area's `PROGRESS.md` what is missing. Until it's there, the API returns an honest error or the UI says "Not implemented".
+4. Label the PR `contract-change`, so that the other developer sees it. The usual one approval is enough.
+5. Before you rename, remove or change the type of something that exists, tell the other developer: their open branches may still use it.
 
 ## Secrets
 Never commit `.env*` (except `.env.example`), API keys, tokens or database dumps. If a secret is committed, rotate it immediately; removing it from git is not enough.

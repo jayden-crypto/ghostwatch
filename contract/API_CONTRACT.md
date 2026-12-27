@@ -1,6 +1,6 @@
 # Ghostwatch API Contract — v1.4
 
-**Status:** FROZEN for implementation. Changes only via the contract-change process in `CONTRIBUTING.md` (a PR touching only `contract/`, approved by both Jayden and Adit).
+**Status:** in use. Either developer may change it, in the same PR as the code that needs it ("Changing the contract" in `CONTRIBUTING.md`).
 
 This file is the single source of truth for every byte that crosses the frontend/backend boundary. The backend (Jayden) implements it. The frontend (Adit) consumes it, first through mocks and then live. If code and this file disagree, the code is wrong.
 
