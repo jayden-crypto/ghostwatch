@@ -13,7 +13,7 @@ from typing import Any
 
 from app.models import Execution, Step
 from app.services.anomaly import thresholds as t
-from app.services.anomaly.baseline import Baseline, RecentRun
+from app.services.anomaly.baseline import NOTHING_UNCOUNTED, Baseline, RecentRun, UncountedTime
 from app.services.evidence import evidence_item as _evidence
 from app.services.executions import tokens_total
 from app.timeutil import format_timestamp
@@ -52,7 +52,7 @@ class RuleInput:
     recent_runs: Sequence[RecentRun]  # newest first; the first one is this execution
     agent_slug: str
     stale: StaleInfo | None = None
-    paused_ms: int = 0
+    uncounted: UncountedTime = NOTHING_UNCOUNTED
 
 
 def _number(value: float) -> str:
@@ -62,6 +62,19 @@ def _number(value: float) -> str:
 
 def _plural(count: int, noun: str, plural: str | None = None) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {plural or noun + 's'}"
+
+
+def _uncounted_text(uncounted: UncountedTime) -> str:
+    """How the explanation names what was taken out of a duration. Empty if nothing was."""
+    parts = []
+    if uncounted.paused_ms:
+        parts.append(f"{_number(uncounted.paused_ms)} ms were paused")
+    if uncounted.wait_ms:
+        parts.append(f"{_number(uncounted.wait_ms)} ms were before its first step")
+    if not parts:
+        return ""
+    ending = ". Neither is counted" if len(parts) == 2 else " and are not counted"
+    return f", of which {' and '.join(parts)}{ending}"
 
 
 def _step_label(step: Step) -> str:
@@ -95,10 +108,10 @@ def _spike(
     p95_factor: float,
     high_factor: float,
     rule_input: RuleInput,
-    paused_ms: int = 0,
+    uncounted: UncountedTime = NOTHING_UNCOUNTED,
     version: int = 1,
 ) -> AnomalyDraft | None:
-    """`observed` is compared with the baseline. `paused_ms` is what was already taken out of it."""
+    """`observed` is compared with the baseline. `uncounted` is what was already taken out of it."""
     threshold = max(median_factor * median, p95_factor * p95)
     if observed <= threshold:
         return None
@@ -110,14 +123,14 @@ def _spike(
         else f"{quantity.capitalize()} above a zero baseline"
     )
     verb = "took" if unit == "ms" else "used"
-    paused = f", of which {_number(paused_ms)} ms were paused and are not counted" if paused_ms else ""
+    total = observed + uncounted.total_ms
     return AnomalyDraft(
         type=anomaly_type,
         version=version,
         severity=severity,
         title=title,
         explanation=(
-            f"Execution {verb} {_number(observed + paused_ms)} {unit}{paused}. "
+            f"Execution {verb} {_number(total)} {unit}{_uncounted_text(uncounted)}. "
             f"Baseline median for {rule_input.agent_slug} is "
             f"{_number(median)} {unit} over {_plural(len(values), 'run')} (p95 {_number(p95)} {unit}). "
             f"Rule fires above max({_number(median_factor)}× median, {p95_term}) = "
@@ -130,7 +143,11 @@ def _spike(
                 f"{quantity.capitalize()} of this execution",
                 ref_id=rule_input.execution.id,
                 field=field,
-                observed={field: observed + paused_ms, "paused_ms": paused_ms} if paused_ms else observed,
+                observed=(
+                    {field: total, "paused_ms": uncounted.paused_ms, "wait_ms": uncounted.wait_ms}
+                    if uncounted.total_ms
+                    else observed
+                ),
                 expected=threshold,
             ),
             _evidence(
@@ -147,13 +164,13 @@ def duration_spike(rule_input: RuleInput) -> AnomalyDraft | None:
     duration, baseline = rule_input.execution.duration_ms, rule_input.baseline
     if duration is None or not baseline.is_sufficient:
         return None
-    paused_ms = rule_input.paused_ms
+    uncounted = rule_input.uncounted
     return _spike(
         anomaly_type="duration_spike",
         quantity="duration",
         unit="ms",
         field="duration_ms",
-        observed=max(duration - paused_ms, 0),  # time the agent spent waiting for a person is not its own
+        observed=max(duration - uncounted.total_ms, 0),  # waiting for people is not the agent's own time
         values=baseline.durations_ms,
         median=baseline.duration_median,
         p95=baseline.duration_p95,
@@ -161,8 +178,8 @@ def duration_spike(rule_input: RuleInput) -> AnomalyDraft | None:
         p95_factor=t.DURATION_SPIKE_P95_FACTOR,
         high_factor=t.DURATION_SPIKE_HIGH_MEDIAN_FACTOR,
         rule_input=rule_input,
-        paused_ms=paused_ms,
-        version=2,
+        uncounted=uncounted,
+        version=3,
     )
 
 

@@ -587,10 +587,11 @@ Contract §8. Eight deterministic rules run when an execution ends: `duration_sp
 - `stale_execution` is raised by a background sweeper: a running execution that sends no event for
   `config.timeout_ms` is timed out through an appended `execution.timed_out` event. While a run is being held by a
   pause, its SDK's command polls count as signs of life too.
-- `duration_spike` leaves out the time a run was paused.
-- `rule_id` names the version of the rule. `duration_spike` and `stale_execution` are at `.v2` because of runs that
-  people can pause. If nobody has intervened in any of an agent's runs, they give the same results as `.v1`. The
-  other rules are at `.v1`.
+- `duration_spike` leaves out the time a run was paused and, for runs that people can join, the time before the first
+  step, when they are still joining. The baseline leaves out that wait too.
+- `rule_id` names the version of the rule. `duration_spike` is at `.v3` and `stale_execution` at `.v2`, because of runs
+  that people can join and pause. An agent without such runs gets the same results as with `.v1`. The other rules are
+  at `.v1`.
 - Agent-level anomalies (`repeated_timeouts`, and `repeated_tool_failure` across executions) carry the id of
   the execution that completed the pattern.
 
@@ -936,7 +937,6 @@ Until they are built, these v1.4 rules don't hold either:
 - A run still has at most one active controller link, for one person: `409 controller_link_exists` and
   `409 controller_link_claimed`.
 - `control_requests` is always empty, and nothing answers `409 not_in_control`.
-- `duration_spike` is at `.v2`: it doesn't leave out a controllable run's wait before its first step.
 - Investigations don't cite evidence of kind `intervention`.
 """
 

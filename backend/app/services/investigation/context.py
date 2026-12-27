@@ -7,7 +7,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Agent, Anomaly, Execution, Step
-from app.services.anomaly.baseline import Baseline, load_baseline
+from app.services.anomaly.baseline import (
+    NOTHING_UNCOUNTED,
+    Baseline,
+    UncountedTime,
+    load_baseline,
+    load_uncounted_time,
+)
 
 
 @dataclass(frozen=True)
@@ -17,6 +23,7 @@ class InvestigationContext:
     anomalies: Sequence[Anomaly]
     baseline: Baseline
     agent_slug: str
+    uncounted: UncountedTime = NOTHING_UNCOUNTED
 
 
 def load_context(session: Session, execution: Execution) -> InvestigationContext:
@@ -32,4 +39,5 @@ def load_context(session: Session, execution: Execution) -> InvestigationContext
         ).all(),
         baseline=load_baseline(session, execution),
         agent_slug=session.scalar(select(Agent.slug).where(Agent.id == execution.agent_id)),
+        uncounted=load_uncounted_time(session, execution),
     )

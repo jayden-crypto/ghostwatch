@@ -8,7 +8,7 @@ The rules quote these values in their explanations, so changing a number here ch
 BASELINE_SIZE = 20
 MIN_BASELINE_RUNS = 5  # rules that need a baseline are skipped below this
 
-# duration_spike: duration_ms - paused_ms > max(3 x median, 1.5 x p95); high above 5 x median.
+# duration_spike: duration_ms - paused_ms - wait_ms > max(3 x median, 1.5 x p95); high above 5 x median.
 DURATION_SPIKE_MEDIAN_FACTOR = 3
 DURATION_SPIKE_P95_FACTOR = 1.5
 DURATION_SPIKE_HIGH_MEDIAN_FACTOR = 5
