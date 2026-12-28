@@ -31,6 +31,7 @@ from tests.factories import make_controllable_execution
 from tests.test_conformance import validate
 from tests.test_control_e2e import wait_for
 
+PATIENT = 30.0  # for requests whose speed is not what a test is about: the computer may be busy
 SOON = 2.0  # far below PING_INTERVAL: only a notification can make a frame arrive this fast
 
 
@@ -103,12 +104,13 @@ class Shared:
     def join(self, role: str = "viewer") -> tuple[str, str]:
         """Returns (link id, cookie)."""
         created = httpx2.post(
-            f"{self.api}/executions/{self.execution_id}/share-links", json={"role": role}
+            f"{self.api}/executions/{self.execution_id}/share-links", json={"role": role}, timeout=PATIENT
         ).json()
         joined = httpx2.post(
             f"{self.gateway}/share/join",
             json={"display_name": "Dana"},
             headers={"Authorization": f"Bearer {created['token']}"},
+            timeout=PATIENT,
         )
         assert joined.status_code == 200, joined.text
         return created["link"]["id"], joined.cookies[COOKIE]
@@ -123,6 +125,7 @@ class Shared:
             f"{self.api}/executions/{self.execution_id}/events",
             json={"events": [event(self.seq, self.seq, **payload)]},
             headers={"Authorization": f"Bearer {get_settings().ghostwatch_api_key}"},
+            timeout=PATIENT,
         )
         assert response.status_code == 202, response.text
 

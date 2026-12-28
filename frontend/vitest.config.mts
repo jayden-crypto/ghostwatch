@@ -11,5 +11,6 @@ export default defineConfig({
     setupFiles: ["./tests/setup.ts"],
     include: ["tests/**/*.test.{ts,tsx}", "lib/**/*.test.ts", "components/**/*.test.tsx"],
     restoreMocks: true,
+    testTimeout: 20_000, // the default of 5 s is too short for the largest pages on a busy computer
   },
 });

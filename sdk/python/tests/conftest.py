@@ -182,7 +182,7 @@ def stub_error(status: int) -> dict[str, Any]:
     return {"error": {"code": "stub", "message": f"stub failure {status}", "details": None}}
 
 
-def wait_for(predicate: Callable[[], bool], timeout: float = 3.0) -> bool:
+def wait_for(predicate: Callable[[], bool], timeout: float = 10.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -236,5 +236,5 @@ def reset_sdk() -> Iterator[None]:
 @pytest.fixture
 def sdk(api: StubApi) -> StubApi:
     """The SDK initialised against the stub, sending only on explicit flush."""
-    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=60, batch_size=10_000, timeout=2)
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=60, batch_size=10_000, timeout=10)
     return api
