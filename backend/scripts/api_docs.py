@@ -180,6 +180,8 @@ def shared_run(agent_id: str) -> dict[str, str]:
         token = {"Authorization": f"Bearer {viewer['token']}"}
         other.post("/share/join", json={"display_name": "Sam"}, headers=token).raise_for_status()
         refused = other.post("/share/interventions", json={"action": "pause", "client_request_id": "1"})
+    shown["share_heartbeat"] = example("POST", "/share/heartbeat", keep=2)
+    shown["presence"] = example("GET", f"{run}/presence", keep=2)
     shown["share_refused"] = (
         f"`{refused.status_code}`\n\n```json\n{json.dumps(refused.json(), indent=1)}\n```"
     )
@@ -792,6 +794,14 @@ keeps its last value, so look at the execution's status first.
 
 {{control}}
 
+### `GET /executions/{execution_id}/presence`
+
+Who is on the run right now, in the order they joined: everybody whose page was heard from in the last 30 seconds
+(see `POST /share/heartbeat`). `lease_remaining_ms` counts those 30 seconds down for the person who has control. It
+is `0` once they are away, and `null` if nobody has control or the run has ended. Reading this makes nobody present.
+
+{{presence}}
+
 ### `GET /executions/{execution_id}/interventions`
 
 `Page<Intervention>`, in the order they were made. `status` is `sent`, `delivered` once the SDK has fetched it,
@@ -853,7 +863,8 @@ which run it is. It sends no CORS headers: a browser reaches it through the fron
 
 `Authorization: Bearer <link token>`, and a body with `display_name` (1 to 40 characters). Names are typed by the
 people themselves and never checked, so `name_verified` is always `false`. A browser that joins again through the
-same link gets its old seat back, with the name it had.
+same link gets its old seat back, with the name it had. A browser has one seat, so joining through another link
+gives up the one it had.
 
 {{share_join}}
 
@@ -873,6 +884,15 @@ The run's raw events, as in `GET /executions/{execution_id}/events`. With `after
 ### `GET /share/control` 🎟️
 
 As in `GET /executions/{execution_id}/control`.
+
+### `POST /share/heartbeat` 🎟️
+
+Says "I am here", and returns who else is. A page sends it when it opens, every 10 seconds while it is visible, and
+at once when it becomes visible again. Joining and every other POST count as well, also one that is refused. After
+30 seconds without any of them a person is away. Somebody whose link has ended, or who joined through another link,
+is gone at once. There is no body.
+
+{{share_heartbeat}}
 
 ### `GET /share/interventions` 🎟️
 
@@ -926,17 +946,18 @@ not built yet. These endpoints answer `404 not_found`:
 | Endpoint | What it is for |
 |---|---|
 | `GET /executions/{execution_id}/control/changes` | Who got control of the run, when and why |
-| `GET /executions/{execution_id}/presence` | Who is on the run right now |
 | `POST /share/control/request` 🎟️ | Asking for control, or taking it when the controller is away |
 | `POST /share/control/hand-off` 🎟️ | Giving control to somebody else |
 | `GET /share/control/changes` 🎟️ | The same list of changes, for the share page |
-| `POST /share/heartbeat` 🎟️ | Saying "I am here", and learning who else is |
 
 Until they are built, these v1.4 rules don't hold either:
 
 - A run still has at most one active controller link, for one person: `409 controller_link_exists` and
   `409 controller_link_claimed`.
 - `control_requests` is always empty, and nothing answers `409 not_in_control`.
+- Nobody can take control from a controller who is away, also when `lease_remaining_ms` is `0`.
+- A controller whose browser joins through another link is away at once, but stays the run's `controller`. Revoke
+  their link to give control to somebody else.
 - Investigations don't cite evidence of kind `intervention`.
 """
 

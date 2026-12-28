@@ -22,12 +22,13 @@ from app.schemas.run_control import (
     Intervention,
     InterventionCreate,
     JoinRequest,
+    Presence,
     RunControl,
     ShareSession,
     StreamHint,
 )
 from app.schemas.traces import Trace
-from app.services import control, live, share, traces
+from app.services import control, live, presence, share, traces
 from app.timeutil import utcnow
 
 COOKIE = "gw_participant"
@@ -48,6 +49,15 @@ def _seat(request: Request, session: SessionDep) -> share.Seat:
 
 LinkDep = Annotated[models.ShareLink, Depends(_link)]
 SeatDep = Annotated[share.Seat, Depends(_seat)]
+
+
+def _present_seat(session: SessionDep, seat: SeatDep) -> share.Seat:
+    """For every POST: sending one shows that this person is here, also when it is then refused."""
+    presence.sign_of_life(session, seat.participant)
+    return seat
+
+
+PresentSeatDep = Annotated[share.Seat, Depends(_present_seat)]
 
 
 def _json_body(model: type[BaseModel], after: Callable[..., Any]) -> Any:
@@ -121,6 +131,12 @@ def get_control(session: SessionDep, seat: SeatDep) -> RunControl:
     return control.get_control(session, seat.link.execution_id)
 
 
+@router.post("/heartbeat", response_model=Presence)
+def heartbeat(session: SessionDep, seat: PresentSeatDep) -> Presence:
+    # As of the heartbeat itself, so that the controller's own one shows a full lease.
+    return presence.get_presence(session, seat.link.execution_id, now=seat.participant.last_seen_at)
+
+
 @router.get("/interventions", response_model=Page[Intervention])
 def list_interventions(session: SessionDep, seat: SeatDep, page: PageDep) -> Page[Intervention]:
     return control.list_interventions(session, seat.link.execution_id, limit=page.limit, offset=page.offset)
@@ -130,8 +146,8 @@ def list_interventions(session: SessionDep, seat: SeatDep, page: PageDep) -> Pag
 def create_intervention(
     response: Response,
     session: SessionDep,
-    seat: SeatDep,
-    body: Annotated[InterventionCreate, _json_body(InterventionCreate, _seat)],
+    seat: PresentSeatDep,
+    body: Annotated[InterventionCreate, _json_body(InterventionCreate, _present_seat)],
 ) -> Intervention:
     intervention, created = control.create_intervention(session, seat.participant, body)
     if not created:

@@ -39,7 +39,7 @@ TIMESTAMP_COLUMNS = {
     "replays": {"requested_at", "claimed_at", "completed_at"},
     "run_controls": {"held_since", "sdk_last_poll_at"},
     "share_links": {"created_at", "expires_at", "revoked_at"},
-    "participants": {"joined_at"},
+    "participants": {"joined_at", "last_seen_at", "left_at"},
     "interventions": {"created_at", "delivered_at", "confirmed_at", "read_at"},
 }
 

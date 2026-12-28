@@ -139,10 +139,9 @@ def _new_intervention(
     return row
 
 
-def get_control(session: Session, execution_id: str) -> RunControl:
-    get_execution(session, execution_id)
-    control = session.get(models.RunControl, execution_id)
-    controller = session.scalars(
+def current_controller(session: Session, execution_id: str) -> models.Participant | None:
+    """Who has control of the run: whoever claimed its controller link, for as long as that link is active."""
+    return session.scalars(
         select(models.Participant)
         .join(models.ShareLink, models.ShareLink.id == models.Participant.share_link_id)
         .where(
@@ -152,6 +151,12 @@ def get_control(session: Session, execution_id: str) -> RunControl:
             models.ShareLink.expires_at > utcnow(),
         )
     ).one_or_none()
+
+
+def get_control(session: Session, execution_id: str) -> RunControl:
+    get_execution(session, execution_id)
+    control = session.get(models.RunControl, execution_id)
+    controller = current_controller(session, execution_id)
     held = control is not None and control.state == "paused"
     return RunControl(
         execution_id=execution_id,

@@ -19,7 +19,7 @@ from sqlalchemy import text, update
 from app.api.share import COOKIE
 from app.config import get_settings
 from app.db import get_engine, new_session
-from app.models import Execution, Participant, ShareLink
+from app.models import Execution, Participant, RunControl, ShareLink
 from app.schemas.run_control import StreamHint
 from app.services import live
 from app.share_gateway import create_share_app
@@ -366,6 +366,37 @@ def test_only_one_of_many_simultaneous_requests_wins(shared: Shared) -> None:
     with new_session() as session:
         assert session.query(Participant).count() == 1
         assert session.get(Execution, shared.execution_id).status == "running"
+
+
+def test_a_sign_of_life_is_kept_whatever_becomes_of_the_request(shared: Shared) -> None:
+    """Seen from other connections: it is stored although the request is refused, and it waits for nobody."""
+    _, cookie = shared.join("viewer")
+
+    def people() -> list[str]:
+        answer = httpx2.get(f"{shared.api}/executions/{shared.execution_id}/presence")
+        return [person["display_name"] for person in answer.json()["people"]]
+
+    def go_quiet() -> None:
+        with new_session() as session:
+            session.query(Participant).update({"last_seen_at": utcnow() - timedelta(minutes=1)})
+            session.commit()
+        assert people() == []
+
+    def post(path: str, body: dict | None = None) -> int:
+        headers = {"Cookie": f"{COOKIE}={cookie}"}
+        return httpx2.post(
+            f"{shared.gateway}/share/{path}", json=body, headers=headers, timeout=SOON
+        ).status_code
+
+    go_quiet()
+    assert post("interventions", {"action": "pause", "client_request_id": "a"}) == 403
+    assert people() == ["Dana"]
+    go_quiet()
+    with new_session() as ingestion:  # holds what it locks while it stores a large batch
+        ingestion.get(Execution, shared.execution_id, with_for_update=True)
+        ingestion.get(RunControl, shared.execution_id, with_for_update=True)
+        assert post("heartbeat") == 200
+        assert people() == ["Dana"]
 
 
 @pytest.mark.parametrize(("forwarded", "secure"), [("https", True), ("http", False), (None, False)])

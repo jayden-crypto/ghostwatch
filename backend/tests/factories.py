@@ -165,6 +165,7 @@ def make_participant(session: Session, link: ShareLink, **overrides: Any) -> Par
         "display_name": "Dana",
         "secret_hash": f"secret-{participant_id}",
         "joined_at": T0,
+        "last_seen_at": T0,
     }
     values.update(overrides)
     participant = Participant(**values)

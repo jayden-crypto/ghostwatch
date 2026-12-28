@@ -16,13 +16,11 @@ CONTRACT = (REPO_ROOT / "contract" / "API_CONTRACT.md").read_text(encoding="utf-
 # sets may only shrink.
 NOT_IMPLEMENTED: set[tuple[str, str]] = {
     ("GET", "/executions/{execution_id}/control/changes"),
-    ("GET", "/executions/{execution_id}/presence"),
 }
 SHARE_NOT_IMPLEMENTED: set[tuple[str, str]] = {
     ("POST", "/share/control/request"),
     ("POST", "/share/control/hand-off"),
     ("GET", "/share/control/changes"),
-    ("POST", "/share/heartbeat"),
 }
 ROW = re.compile(r"^\| (GET|POST|PATCH|PUT|DELETE)( 🔑| 🎟️)? \| `(/[^`?]*)", re.MULTILINE)
 
