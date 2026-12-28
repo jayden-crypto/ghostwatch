@@ -4,6 +4,7 @@
 events of a batch inside the same transaction that stores them, so they can never disagree.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app import ids
 from app.errors import ApiError, not_found
-from app.models import Anomaly, Event, Execution, RunControl, Step
+from app.models import Anomaly, Event, Execution, Investigation, RunControl, Step
 from app.schemas import events as schemas
 from app.services import control as control_service
 from app.services import live, pricing
@@ -287,6 +288,35 @@ def _merged_metadata(started: dict[str, Any], completed: dict[str, Any]) -> dict
     return truncate_json({**started, **completed})
 
 
+def _severe_types(session: Session, execution_id: str, *, statuses: Sequence[str] | None = None) -> set[str]:
+    """The types of the execution's anomalies of high severity or above, if given only in these statuses."""
+    severe = [severity for severity, rank in SEVERITY_RANK.items() if rank >= SEVERITY_RANK["high"]]
+    types = select(Anomaly.type).where(Anomaly.execution_id == execution_id, Anomaly.severity.in_(severe))
+    if statuses is not None:
+        types = types.where(Anomaly.status.in_(statuses))
+    return set(session.scalars(types))
+
+
+def _investigated_before(session: Session, execution: Execution, types: set[str]) -> bool:
+    """Whether the agent's last investigation was about a run with all of these, which nobody has settled yet.
+
+    An agent with a lasting problem or change raises the same anomalies in every run. Another report would
+    say the same, and with a paid model it costs money.
+    """
+    last = session.scalar(
+        select(Investigation.execution_id)
+        .join(Execution, Execution.id == Investigation.execution_id)
+        .where(
+            Execution.agent_id == execution.agent_id,
+            Execution.id != execution.id,
+            Investigation.status != "failed",
+        )
+        .order_by(Investigation.created_at.desc(), Investigation.id.desc())
+        .limit(1)
+    )
+    return last is not None and types <= _severe_types(session, last, statuses=("open", "acknowledged"))
+
+
 def _finalize(
     session: Session,
     execution: Execution,
@@ -324,13 +354,14 @@ def _finalize(
 
     anomaly_engine.evaluate(session, execution, stale=stale)
 
-    # Contract §5 rule 5: investigate every failure, and every run with an anomaly of high severity or above.
-    # That includes one the sweeper raised while the run was still going.
-    severities = session.scalars(select(Anomaly.severity).where(Anomaly.execution_id == execution.id)).all()
+    # Investigate every failure, and every run with an anomaly of high severity or above, also if the sweeper
+    # raised it while the run was still going. But don't investigate the same problem in run after run.
     trigger = None
     if execution.status in ("failed", "timed_out"):
         trigger = "auto_failure"
-    elif any(SEVERITY_RANK[severity] >= SEVERITY_RANK["high"] for severity in severities):
+    elif (severe := _severe_types(session, execution.id)) and not _investigated_before(
+        session, execution, severe
+    ):
         trigger = "auto_anomaly"
     investigation_id = investigation_engine.queue(session, execution, trigger).id if trigger else None
 
