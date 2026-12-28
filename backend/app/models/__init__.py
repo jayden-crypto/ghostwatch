@@ -3,7 +3,7 @@
 from app.models.agent import Agent
 from app.models.anomaly import Anomaly
 from app.models.base import Base
-from app.models.control import Intervention, Participant, RunControl, ShareLink
+from app.models.control import ControlChange, Intervention, Participant, RunControl, ShareLink
 from app.models.event import Event
 from app.models.execution import Execution
 from app.models.investigation import Investigation
@@ -14,6 +14,7 @@ __all__ = [
     "Agent",
     "Anomaly",
     "Base",
+    "ControlChange",
     "Event",
     "Execution",
     "Intervention",

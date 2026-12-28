@@ -14,9 +14,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.types import DateTime, Numeric
 
 from app import ids
-from app.db import get_engine
-from app.models import Agent, Anomaly, Base, Event, Execution, RunControl, Step
-from tests.conftest import alembic_config
+from app.db import get_engine, new_session
+from app.models import Agent, Anomaly, Base, ControlChange, Event, Execution, RunControl, Step
+from app.services.control import get_control
+from app.services.handover import list_changes
+from app.services.live import get_hint
+from tests.conftest import alembic_config, empty_tables
 from tests.factories import (
     T0,
     make_agent,
@@ -28,7 +31,7 @@ from tests.factories import (
 )
 
 V1_TABLES = {"agents", "executions", "events", "steps", "anomalies", "investigations", "replays"}
-TABLES = V1_TABLES | {"run_controls", "share_links", "participants", "interventions"}
+TABLES = V1_TABLES | {"run_controls", "share_links", "participants", "interventions", "control_changes"}
 TIMESTAMP_COLUMNS = {
     "agents": {"created_at"},
     "executions": {"started_at", "ended_at", "last_event_at", "created_at"},
@@ -39,7 +42,8 @@ TIMESTAMP_COLUMNS = {
     "replays": {"requested_at", "claimed_at", "completed_at"},
     "run_controls": {"held_since", "sdk_last_poll_at"},
     "share_links": {"created_at", "expires_at", "revoked_at"},
-    "participants": {"joined_at", "last_seen_at", "left_at"},
+    "participants": {"joined_at", "last_seen_at", "left_at", "control_requested_at"},
+    "control_changes": {"changed_at"},
     "interventions": {"created_at", "delivered_at", "confirmed_at", "read_at"},
 }
 
@@ -109,7 +113,7 @@ def test_column_types(migrated_database: None) -> None:
                 table,
                 name,
             )
-        key = "execution_id" if table == "run_controls" else "id"
+        key = "execution_id" if table in ("run_controls", "control_changes") else "id"
         assert columns[key]["type"].__class__.__name__ == "TEXT", table
 
     executions = {column["name"]: column for column in inspector.get_columns("executions")}
@@ -245,27 +249,22 @@ def test_one_anomaly_of_each_type_per_execution(db_session: Session) -> None:
     assert_rejected(db_session, make_anomaly(agent, execution.id))
 
 
-def test_a_run_has_one_active_controller_link_and_any_number_of_viewer_links(db_session: Session) -> None:
+def test_changes_of_control_are_checked(db_session: Session) -> None:
     run = make_controllable_execution(db_session)
-    first = make_share_link(db_session, run, role="controller")
-    make_share_link(db_session, run, role="viewer")
-    make_share_link(db_session, run, role="viewer")
-    with pytest.raises(IntegrityError), db_session.begin_nested():
-        make_share_link(db_session, run, role="controller")
-    make_share_link(db_session, make_controllable_execution(db_session), role="controller")  # another run
-    first.revoked_at = T0
+    person = make_participant(db_session, make_share_link(db_session, run, role="controller")).id
+
+    def change(ordinal: int, reason: str, controller: str | None) -> ControlChange:
+        return ControlChange(
+            execution_id=run.id, ordinal=ordinal, changed_at=T0, reason=reason, controller_id=controller
+        )
+
+    db_session.add_all([change(1, "joined", person), change(2, "released", None)])
     db_session.flush()
-    make_share_link(db_session, run, role="controller")
-
-
-def test_a_controller_link_is_claimed_once_and_a_viewer_link_is_shared(db_session: Session) -> None:
-    run = make_controllable_execution(db_session)
-    controller, viewer = (make_share_link(db_session, run, role=role) for role in ("controller", "viewer"))
-    make_participant(db_session, controller)
-    with pytest.raises(IntegrityError), db_session.begin_nested():
-        make_participant(db_session, controller)
-    make_participant(db_session, viewer)
-    make_participant(db_session, viewer)
+    db_session.expunge_all()
+    assert_rejected(db_session, change(2, "taken", person))  # already used in this run
+    assert_rejected(db_session, change(3, "stolen", person))
+    assert_rejected(db_session, change(3, "taken", None))
+    assert_rejected(db_session, change(3, "released", person))
 
 
 @pytest.mark.parametrize(
@@ -314,6 +313,61 @@ def test_committed_rows_do_not_outlive_a_test_part_1(db_session: Session) -> Non
 
 def test_committed_rows_do_not_outlive_a_test_part_2(db_session: Session) -> None:
     assert db_session.scalar(select(func.count()).select_from(Agent)) == 0
+
+
+def test_runs_from_before_control_could_change_hands_keep_their_controller(migrated_database: None) -> None:
+    """0005 writes down who has control. Until then it followed from who had joined with which link."""
+    config = alembic_config()
+    person_ids = [ids.new_id(ids.PARTICIPANT) for _ in range(5)]
+    try:
+        with new_session() as session:
+            runs = [make_controllable_execution(session) for _ in range(3)]
+            twice, never, left = (run.id for run in runs)
+            session.execute(text("UPDATE run_controls SET revision = 5"))
+            session.commit()
+        command.downgrade(config, "0004")
+        with get_engine().begin() as connection:
+            for link, run, revoked in (
+                ("shr_1", twice, T0), ("shr_2", twice, None), ("shr_3", never, T0), ("shr_4", left, None),
+            ):  # fmt: skip
+                connection.execute(
+                    text(
+                        "INSERT INTO share_links "
+                        "(id, execution_id, role, token_hash, created_at, expires_at, revoked_at) "
+                        "VALUES (:id, :run, 'controller', :id, now(), now() + interval '1 day', :revoked)"
+                    ),
+                    {"id": link, "run": run, "revoked": revoked},
+                )
+            for person, link, gone in (
+                (person_ids[1], "shr_1", None),
+                (person_ids[2], "shr_2", None),
+                (person_ids[4], "shr_4", T0),
+            ):
+                connection.execute(
+                    text(
+                        "INSERT INTO participants (id, share_link_id, role, display_name, secret_hash, "
+                        "joined_at, last_seen_at, left_at) "
+                        "VALUES (:id, :link, 'controller', :id, :id, clock_timestamp(), now(), :gone)"
+                    ),
+                    {"id": person, "link": link, "gone": gone},
+                )
+        command.upgrade(config, "head")
+        with new_session() as session:
+            shown = {run: get_control(session, run).controller for run in (twice, never, left)}
+            assert {run: person and person.id for run, person in shown.items()} == {
+                twice: person_ids[2], never: None, left: None,
+            }  # fmt: skip
+            changes = list_changes(session, twice, limit=10, offset=0).items
+            assert [(change.reason, change.controller.id) for change in changes] == [
+                ("joined", person_ids[1]), ("joined", person_ids[2]),
+            ]  # fmt: skip
+            assert all(change.previous_controller is None for change in changes)
+            # What pages were told before: the stored 5, and one for each seat and for each ended link.
+            told = {run: get_hint(session, run).control_revision for run in (twice, never, left)}
+            assert told == {twice: 8, never: 6, left: 7}  # and one more, because that seat was left
+    finally:
+        command.upgrade(config, "head")
+        empty_tables()
 
 
 def test_downgrade_and_upgrade_round_trip(migrated_database: None) -> None:

@@ -15,6 +15,7 @@ const ENDPOINTS: Readonly<Record<string, readonly string[]>> = {
   control: ["GET"],
   "control/request": ["POST"],
   "control/hand-off": ["POST"],
+  "control/release": ["POST"],
   "control/changes": ["GET"],
   heartbeat: ["POST"],
   interventions: ["GET", "POST"],

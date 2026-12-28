@@ -51,7 +51,7 @@ ControlState = Literal["running", "pause_requested", "paused", "resume_requested
 InterventionAction = Literal["pause", "resume", "instruct"]
 InterventionStatus = Literal["sent", "delivered", "confirmed", "cancelled", "not_applied"]
 PauseExpiryReason = Literal["max_pause", "ghostwatch_unreachable"]
-ControlChangeReason = Literal["joined", "taken", "handed_off"]
+ControlChangeReason = Literal["joined", "taken", "handed_off", "released"]
 
 EXECUTION_STATUSES: tuple[str, ...] = get_args(ExecutionStatus)
 TERMINAL_STATUSES: tuple[str, ...] = ("completed", "failed", "timed_out")

@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import ids, models
@@ -23,8 +23,8 @@ from app.schemas.run_control import (
     ShareLinkCreated,
     ShareSession,
 )
-from app.services import live
-from app.services.control import participant_ref
+from app.services import handover, live
+from app.services.control import lock_execution, participant_ref, require_running
 from app.timeutil import utcnow
 
 TOKEN_PREFIX = "gws_"
@@ -52,7 +52,7 @@ def _is_active(link: models.ShareLink, now: datetime) -> bool:
 def create_link(
     session: Session, execution_id: str, body: ShareLinkCreate, public_origin: str
 ) -> ShareLinkCreated:
-    # The lock keeps two requests from both finding no controller link, and the run from ending now.
+    # The lock keeps the run from ending while it gets a controller link.
     execution = session.scalars(
         select(models.Execution)
         .where(models.Execution.id == execution_id)
@@ -63,7 +63,7 @@ def create_link(
         raise not_found("Execution", execution_id)
     now = utcnow()
     if body.role == "controller":
-        _check_controller_link_allowed(session, execution, now)
+        _check_controller_link_allowed(session, execution)
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
     link = models.ShareLink(
         id=ids.new_id(ids.SHARE_LINK),
@@ -85,39 +85,14 @@ def create_link(
     )
 
 
-def _check_controller_link_allowed(session: Session, execution: models.Execution, now: datetime) -> None:
+def _check_controller_link_allowed(session: Session, execution: models.Execution) -> None:
     if session.get(models.RunControl, execution.id) is None:
         raise ApiError(
             409,
             "run_not_controllable",
             f"Execution {execution.id} was not started with controllable: true.",
         )
-    if execution.status != "running":
-        raise ApiError(
-            409,
-            "execution_already_terminal",
-            f"Execution {execution.id} is already {execution.status}.",
-            {"execution_status": execution.status},
-        )
-    controller_links = (
-        models.ShareLink.execution_id == execution.id,
-        models.ShareLink.role == "controller",
-        models.ShareLink.revoked_at.is_(None),
-    )
-    # An expired link gives no rights any more, so it must not stand in the way of a new one.
-    session.execute(
-        update(models.ShareLink)
-        .where(*controller_links, models.ShareLink.expires_at <= now)
-        .values(revoked_at=models.ShareLink.expires_at)
-    )
-    active = session.scalar(select(models.ShareLink.id).where(*controller_links))
-    if active is not None:
-        raise ApiError(
-            409,
-            "controller_link_exists",
-            f"Execution {execution.id} already has a controller link. Revoke it to make a new one.",
-            {"link_id": active},
-        )
+    require_running(execution)
 
 
 def list_links(session: Session, execution_id: str, *, limit: int, offset: int) -> Page[ShareLink]:
@@ -160,14 +135,13 @@ def _build_links(session: Session, links: Sequence[models.ShareLink]) -> list[Sh
             .group_by(models.Participant.share_link_id)
         ).all()
     )
-    controllers = {
-        participant.share_link_id: participant
-        for participant in session.scalars(
-            select(models.Participant).where(
-                models.Participant.share_link_id.in_(link_ids), models.Participant.role == "controller"
-            )
-        )
-    }
+    joined_as_controller = session.scalars(
+        select(models.Participant)
+        .where(models.Participant.share_link_id.in_(link_ids), models.Participant.role == "controller")
+        .order_by(models.Participant.joined_at.desc(), models.Participant.id.desc())
+    )
+    # The last one in this order is the first who joined, and it is the one that stays.
+    first = {participant.share_link_id: participant for participant in joined_as_controller}
     return [
         ShareLink(
             id=link.id,
@@ -177,7 +151,7 @@ def _build_links(session: Session, links: Sequence[models.ShareLink]) -> list[Sh
             created_at=link.created_at,
             expires_at=link.expires_at,
             revoked_at=link.revoked_at,
-            claimed_by=participant_ref(controllers[link.id]) if link.id in controllers else None,
+            claimed_by=participant_ref(first[link.id]) if link.id in first else None,
             participant_count=counts.get(link.id, 0),
         )
         for link in links
@@ -224,11 +198,10 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
     """Take a seat. Returns it with the secret for the cookie.
 
     A browser that already has a seat on this link gets the same one back, under the name it was
-    taken with. A seat it has on another link is given up. A controller link has one seat: whoever
-    takes it first.
+    taken with, and nothing else changes. A seat it has on another link is given up. Whoever takes a new
+    seat on a controller link while nobody has control gets it.
     """
-    # Locked, so that two people cannot both find the controller's seat free.
-    session.refresh(link, with_for_update=True)
+    session.refresh(link, with_for_update=True)  # so that it cannot be revoked in the meantime
     if not _is_active(link, utcnow()):
         raise _unauthorized("This share link is missing, invalid, expired or revoked.")
     now = utcnow()
@@ -245,15 +218,8 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
         old.last_seen_at = now
         session.commit()
         return Seat(old, link), secret
-    if link.role == "controller" and session.scalar(
-        select(models.Participant.id).where(models.Participant.share_link_id == link.id)
-    ):
-        raise ApiError(
-            409,
-            "controller_link_claimed",
-            "This controller link has already been claimed by another participant. "
-            "Ask the run's owner for a new link.",
-        )
+    if link.role == "controller":
+        lock_execution(session, link.execution_id)  # before any participant: see control.py, lock order
     secret = secrets.token_urlsafe(32)
     participant = models.Participant(
         id=ids.new_id(ids.PARTICIPANT),
@@ -267,8 +233,10 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
     session.add(participant)
     if old is not None:
         old.left_at = now
+        if old.role == "controller":  # they may have had control there, or have waited for it
+            live.announce(session, session.get(models.ShareLink, old.share_link_id).execution_id)
     if link.role == "controller":
-        live.announce(session, link.execution_id)  # the run has a controller now
+        handover.take_if_free(session, participant, now)
     session.commit()
     return Seat(participant, link), secret
 

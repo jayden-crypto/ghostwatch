@@ -171,6 +171,10 @@ def make_participant(session: Session, link: ShareLink, **overrides: Any) -> Par
     participant = Participant(**values)
     session.add(participant)
     session.flush()
+    control = session.get(RunControl, link.execution_id)
+    if link.role == "controller" and control is not None and control.controller_id is None:
+        control.controller_id = participant.id  # as when they join
+        session.flush()
     return participant
 
 

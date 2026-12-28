@@ -43,11 +43,10 @@ def get_presence(session: Session, execution_id: str, now: datetime | None = Non
     return Presence(
         execution_id=execution_id,
         people=[participant_ref(person) for person in people],
-        lease_remaining_ms=_here_for_another_ms(controller, now) if controller else None,
+        lease_remaining_ms=here_for_another_ms(controller, now) if controller else None,
     )
 
 
-def _here_for_another_ms(participant: models.Participant, now: datetime) -> int:
-    if participant.left_at is not None:
-        return 0
+def here_for_another_ms(participant: models.Participant, now: datetime) -> int:
+    """Until they count as away, unless they are heard from again. At 0, others may take their control."""
     return max(HERE_FOR_MS - milliseconds_between(participant.last_seen_at, now), 0)
