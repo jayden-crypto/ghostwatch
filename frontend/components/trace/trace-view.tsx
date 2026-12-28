@@ -262,7 +262,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
               <Waterfall
                 rows={rows}
                 span={span}
-                nowOffset={nowOffset}
+                nowOffset={running ? nowOffset : null}
                 selectedId={selectedStepId}
                 cursorId={cursorId}
                 highlighted={highlighted}

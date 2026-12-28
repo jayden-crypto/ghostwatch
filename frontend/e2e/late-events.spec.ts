@@ -15,6 +15,9 @@ test("marks the steps that arrived after the timeout, and says what stays as it 
   await expect(row("load_schedule")).toBeVisible();
   await expect(row("load_schedule").getByText("late", { exact: true })).toHaveCount(0);
 
+  // The run is over: how long a step without an end took isn't known, and it isn't still counting.
+  await expect(row("summarize")).toContainText("no end reported");
+
   await row("summarize").click();
   await expect(page.getByTestId("step-inspector")).toContainText("Ghostwatch first heard of this step after it had timed the run out.");
 });

@@ -319,7 +319,7 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
             <Waterfall
               rows={rows}
               span={span}
-              nowOffset={nowOffset}
+              nowOffset={running ? nowOffset : null}
               selectedId={selected?.step.id ?? null}
               cursorId={selected?.step.id ?? null}
               highlighted={EMPTY}

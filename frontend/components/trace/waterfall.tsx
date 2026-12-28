@@ -36,8 +36,8 @@ interface WaterfallProps {
   rows: TraceRow[];
   /** The time the axis covers, in ms from the execution's start. */
   span: number;
-  /** "Now" in ms from the execution's start; bars of running steps end here. */
-  nowOffset: number;
+  /** "Now" in ms from the execution's start; bars of running steps end here. Null once the run has ended. */
+  nowOffset: number | null;
   selectedId: ID | null;
   /** The keyboard cursor: the row j/k last moved to. */
   cursorId: ID | null;
@@ -122,7 +122,10 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
             const replaySource = replaySourceOf(step);
             const source = replaySource && metaOf(REPLAY_SOURCE, replaySource, "ReplaySource");
             const SourceIcon = source?.icon;
-            const bar = barFor(step, span, nowOffset);
+            // In a run that has ended, nobody knows how long a step without an end took: its bar goes to the
+            // end of the axis and it gets no duration.
+            const bar = barFor(step, span, nowOffset ?? span);
+            const unknownEnd = bar.open && nowOffset === null;
             const selected = step.id === selectedId;
             const lateStep = late?.get(step.id);
             const flash = focusRequest?.stepId === step.id;
@@ -224,15 +227,15 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
                             labelPlace === "inside" && "right-1.5 font-medium text-background",
                           )}
                         >
-                          {formatDuration(bar.durationMs)}
-                          {bar.open && "…"}
+                          {unknownEnd ? "no end reported" : formatDuration(bar.durationMs)}
+                          {bar.open && !unknownEnd && "…"}
                         </span>
                       </div>
                     </TooltipTrigger>
                     <TooltipContent side="top" className="flex flex-col gap-0.5">
                       <span className="font-mono">{step.name}</span>
                       <span>
-                        {status.label} · {bar.open ? `running for ${formatDuration(bar.durationMs)}` : formatDuration(step.duration_ms)}
+                        {status.label} · {unknownEnd ? "no end reported" : bar.open ? `running for ${formatDuration(bar.durationMs)}` : formatDuration(step.duration_ms)}
                       </span>
                       <span className="opacity-70">starts at +{formatDuration(step.offset_ms)}</span>
                     </TooltipContent>
