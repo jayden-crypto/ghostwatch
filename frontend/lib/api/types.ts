@@ -61,7 +61,7 @@ export type InvestigationProvider = (typeof INVESTIGATION_PROVIDERS)[number];
 export const CONFIDENCES = ["low", "medium", "high"] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
 
-export const ROOT_CAUSE_STATUSES = ["confirmed", "probable", "insufficient_evidence"] as const;
+export const ROOT_CAUSE_STATUSES = ["confirmed", "probable", "insufficient_evidence", "no_problem_found"] as const;
 export type RootCauseStatus = (typeof ROOT_CAUSE_STATUSES)[number];
 
 export const EVIDENCE_KINDS = ["step", "event", "metric", "baseline", "execution", "anomaly", "intervention"] as const;

@@ -1025,7 +1025,9 @@ A report separates three things:
   (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `stuck_in_loop`,
   `timeout_in_step`, `ghost_completion`). The first match in this order is the root cause, and the others are listed
   as further hypotheses. A model's hypothesis is `probable` at most. With no signature and no surviving hypothesis it
-  is `insufficient_evidence`.
+  is `no_problem_found` if the run completed, all of its steps completed and no anomaly was raised on it, and
+  `insufficient_evidence` otherwise. `no_problem_found` is about the record. Ghostwatch doesn't check whether the
+  agent's result is right.
 - **`failing_step_id`** of a failed run is the step whose error ended it. It is null if no step can be blamed: the last
   step that failed did so with another error, and the agent went on after it. No signature about that step matches then.
 - **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least

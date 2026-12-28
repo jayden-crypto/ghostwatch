@@ -4,7 +4,7 @@
  * An investigation report (contract §9), laid out so that what is known and what is supposed can
  * never be confused.
  *
- * - The root-cause banner has three treatments, one per `RootCauseStatus`.
+ * - The root-cause banner has four treatments, one per `RootCauseStatus`.
  * - **Facts** were computed by backend code from recorded events. Solid cards, each with evidence
  *   that links to the exact step.
  * - **Hypotheses** were proposed (by a model, or by deterministic signatures) and cite facts.
@@ -13,7 +13,7 @@
  *
  * Nothing here is computed in the browser: every sentence is a field of the report.
  */
-import { ArrowRight, CircleDashed, CircleHelp, ShieldCheck } from "lucide-react";
+import { ArrowRight, CircleCheck, CircleDashed, CircleHelp, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useState, type ReactNode } from "react";
 
@@ -53,6 +53,12 @@ const ROOT_CAUSE = {
     frame: "border-line",
     tone: "text-fg-muted",
   },
+  no_problem_found: {
+    icon: CircleCheck,
+    title: "No problem found",
+    frame: "border-line bg-raised",
+    tone: "text-fg",
+  },
 } as const;
 
 export function RootCauseBanner({ rootCause, source, onOpenHypothesis }: { rootCause: RootCause; source: string; onOpenHypothesis?: (id: string) => void }) {
@@ -73,6 +79,7 @@ export function RootCauseBanner({ rootCause, source, onOpenHypothesis }: { rootC
           )}
           {rootCause.status === "probable" && <>This is the leading hypothesis ({source}). No deterministic signature matched, so it is not confirmed.</>}
           {rootCause.status === "insufficient_evidence" && <>No deterministic signature matched and no hypothesis is supported by the facts below.</>}
+          {rootCause.status === "no_problem_found" && <>No deterministic signature matched. The facts below are what was recorded.</>}
           {rootCause.hypothesis_id && onOpenHypothesis && (
             <>
               {" "}
