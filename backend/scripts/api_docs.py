@@ -853,6 +853,12 @@ which run it is. It sends no CORS headers: a browser reaches it through the fron
 
 🎟️ endpoints need the `gw_participant` cookie that joining sets.
 
+- **The cookie** is `HttpOnly` and `SameSite=Strict`, and lasts until the link expires. The gateway itself
+  only ever sees plain HTTP, so whatever forwards to it, on the same computer, has to set `X-Forwarded-Proto` and must
+  not take it over from the browser. With `https` there, the cookie is `Secure`.
+- **One seat per browser:** to try a viewer and a controller on one computer, use two browser profiles.
+- **Credentials are checked first:** a request without valid ones gets `401`, whatever else is wrong with it.
+
 ### `POST /share/join`
 
 `Authorization: Bearer <link token>`, and a body with `display_name` (1 to 40 characters). Names are typed by the
@@ -913,6 +919,13 @@ The same request from a viewer:
 What has changed, in one small answer. Fetch the trace again when `last_seq` has moved, and the control state and
 interventions when `control_revision` has.
 
+- **`control_revision`** goes up whenever the control state, who has control or one of the interventions changes, also
+  when the SDK has fetched or confirmed one. It never goes down. Only compare it with the value you had: the size of a
+  step means nothing, and it can go up when nothing you can see has changed. It is `0` for an ordinary run.
+- **What doesn't move it:** somebody going away or coming back, and `sdk_last_poll_at`, which changes about once a
+  second. A page that shows that time asks for `/share/control` on a timer.
+- **After the run has ended,** `control_state` keeps its last value, so look at `execution_status` first.
+
 {{share_hint}}
 
 ### `GET /share/stream` 🎟️
@@ -927,6 +940,18 @@ is missed.
 | `ping` | Nothing was sent for 15 s |
 | `end` | The run has ended; the stream closes |
 | `revoked` | The link was revoked or has expired; data is `{}` and the stream closes |
+
+An open stream hears of a revoked link at once, and of an expired one at most 15 seconds later. That goes for the
+reader's own link and for the controller's.
+
+A page that uses the stream should do the following. `/live` does (`frontend/lib/live/hint-sync.ts`).
+
+- Treat every hint the same, whether it came in a frame or from `GET /share/hint`.
+- Close the stream on `end` and on `revoked`. Otherwise `EventSource` opens it again after 3 seconds.
+- If the stream breaks or doesn't open, ask `GET /share/session`, because `EventSource` can't see a `401`. A `401`
+  there means that the link was revoked or has expired.
+- If nothing has come for 35 seconds, which is two missed pings, reconnect.
+- After 2 failed reconnects, ask `GET /share/hint` every 3 seconds, and try the stream again every 30 seconds.
 
 This is the start of a stream on the paused run, up to the moment somebody asked for a resume:
 
