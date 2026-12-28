@@ -224,6 +224,71 @@ def test_an_execution_the_sweeper_times_out_is_investigated(
     assert engine.run_queued(lambda: contextlib.nullcontext(db_session)) == 0
 
 
+def test_an_error_that_the_agent_got_over_is_not_called_the_cause(
+    db_client: TestClient, auth: dict, execution: Execution
+) -> None:
+    """The step failed, the agent went on, and something outside every step ended the run."""
+    events, _, parse = schema_change_events()
+    fallback = new_step_id()
+    other = {
+        "type": "RuntimeError",
+        "message": "mailbox full",
+        "stacktrace": "...\nRuntimeError: mailbox full\n",
+    }
+    events[4:] = [
+        ev.step_started(5, fallback, 430, name="parse_old_shape"),
+        ev.step_completed(6, fallback, 440, output={"titles": ["t"]}),
+        ev.execution_failed(7, 450, error=other),
+    ]
+    post_events(db_client, auth, execution.id, events)
+    report = latest(db_client, execution.id)["report"]
+    assert report["root_cause"]["status"] == "insufficient_evidence"
+    assert report["failing_step_id"] is None
+    assert report["summary"].startswith("The execution failed with RuntimeError: mailbox full; no step")
+    # The error stays in the report, as what it is.
+    assert any(
+        fact["statement"].endswith("failed with KeyError: 'results', and the agent went on.")
+        for fact in report["facts"]
+    )
+
+
+def test_an_error_that_the_agent_wrapped_in_its_own_is_the_cause(
+    db_client: TestClient, auth: dict, execution: Execution
+) -> None:
+    events, _, parse = schema_change_events()
+    wrapped = {
+        "type": "AgentError",
+        "message": "could not read the results",
+        "stacktrace": "Traceback (most recent call last):\n  ...\nKeyError: 'results'\n\nThe above exception was the "
+        "direct cause of the following exception:\n\n  ...\nagent.AgentError: could not read the results\n",
+    }
+    events[4] = ev.execution_failed(5, 430, error=wrapped)
+    post_events(db_client, auth, execution.id, events)
+    report = latest(db_client, execution.id)["report"]
+    assert report["root_cause"]["signature"] == "missing_key_in_upstream_output"
+    assert report["failing_step_id"] == parse
+
+
+def test_a_call_that_a_pause_refused_is_not_a_failed_attempt(
+    db_client: TestClient, auth: dict, execution: Execution
+) -> None:
+    """The first call failed. The second never ran, because the run was paused by then."""
+    first, second = new_step_id(), new_step_id()
+    refund = {"name": "issue_refund", "step_type": "tool_call", "tool_name": "issue_refund"}
+    refused = {"type": "SideEffectBlocked", "message": "issue_refund was not run: this run was paused, ..."}
+    post_events(db_client, auth, execution.id, [
+        ev.step_started(1, first, 10, **refund),
+        ev.step_failed(2, first, 20, error={"type": "TimeoutError", "message": "no answer"}),
+        ev.step_started(3, second, 30, **refund, attempt=2),
+        ev.step_failed(4, second, 40, error=refused),
+        ev.execution_failed(5, 50, error=refused),
+    ])  # fmt: skip
+    report = latest(db_client, execution.id)["report"]
+    assert report["root_cause"]["status"] == "insufficient_evidence"
+    assert not [h for h in report["hypotheses"] if "attempts" in h["statement"]]
+    assert report["failing_step_id"] == second
+
+
 def test_manual_investigation_lifecycle(
     db_client: TestClient, db_session: Session, auth: dict, execution: Execution
 ) -> None:

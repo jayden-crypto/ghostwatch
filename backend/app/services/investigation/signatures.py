@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.models import Step
+from app.services.anomaly.blocked import is_blocked
 from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from app.services.investigation.context import InvestigationContext
 from app.services.investigation.facts import FactSet, error_text, step_label
@@ -79,7 +80,9 @@ def retry_exhaustion(context: InvestigationContext, facts: FactSet) -> Signature
     step = facts.failing_step
     if step is None or step.status != "failed" or step.attempt < 2 or context.execution.status != "failed":
         return None
-    attempts = [s for s in context.steps if s.name == step.name]
+    if is_blocked(step):
+        return None  # a pause refused the call, so this attempt never ran
+    attempts = [s for s in context.steps if s.name == step.name and not is_blocked(s)]
     if attempts[-1] is not step or any(s.status == "completed" for s in attempts):
         return None
     return SignatureMatch(

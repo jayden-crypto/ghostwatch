@@ -19,6 +19,8 @@ from app.services.late_events import LateReport
 
 PRECEDING_STEPS = 3
 MAX_EVIDENCE_PER_FACT = 10
+# How Python's tracebacks link an exception to the one that it was raised from.
+_DIRECT_CAUSE = "\n\nThe above exception was the direct cause of the following exception:"
 MAX_INTERVENTIONS = 10  # the last ones; evidence_gaps says how many were left out
 _HTTP_STATUS_KEYS = ("status", "status_code", "http_status")
 # "HTTP 503", "HTTPError 429 ..." or "status code: 404". Deliberately strict: a number that merely
@@ -55,12 +57,26 @@ def error_text(error: dict[str, Any] | None) -> str:
     return f"{error['type']}: {error['message']}" if error else "no error recorded"
 
 
+def _got_over(failed: Step, steps: Sequence[Step]) -> bool:
+    """Did the agent go on after this step had failed? Then a step completed that is after or around it."""
+    parents = {step.id: step.parent_step_id for step in steps}
+    around, parent = set(), failed.parent_step_id
+    while parent is not None and parent not in around:
+        around.add(parent)
+        parent = parents.get(parent)
+    return any(
+        step.status == "completed" and (step.ordinal > failed.ordinal or step.id in around) for step in steps
+    )
+
+
 def find_failing_step(execution: Execution, steps: Sequence[Step]) -> Step | None:
     """The step the failure belongs to.
 
     Failed execution: the last failed step that carries the execution's own error (the step the
-    exception escaped from), else the last failed step. Timed-out execution: the last step that was
-    still running. A completed execution has no failing step.
+    exception escaped from), else the last one whose error the execution's stack trace names as the
+    direct cause (`raise ... from`), else the last failed step, unless the agent went on after it: then
+    something else may have ended the run. Timed-out execution: the last step that was still running.
+    A completed execution has no failing step.
     """
     if execution.status == "failed":
         failed = [step for step in steps if step.status == "failed"]
@@ -72,7 +88,14 @@ def find_failing_step(execution: Execution, steps: Sequence[Step]) -> Step | Non
             and (step.error.get("type"), step.error.get("message"))
             == (error.get("type"), error.get("message"))
         ]
-        candidates = same_error or failed
+        trace = error.get("stacktrace") or ""
+        direct_cause = [
+            step
+            for step in failed
+            if step.error and f"{error_text(step.error).removesuffix(': ')}{_DIRECT_CAUSE}" in trace
+        ]
+        last = [step for step in failed[-1:] if not _got_over(step, steps)]
+        candidates = same_error or direct_cause or last
         return candidates[-1] if candidates else None
     if execution.status == "timed_out":
         running = [step for step in steps if step.status == "running"]
@@ -249,6 +272,22 @@ def build_facts(context: InvestigationContext) -> FactSet:
                     ref_id=failing.id,
                     field="status",
                     observed="running",
+                )
+            ],
+        )
+
+    elif execution.status == "failed" and (failed := [s for s in steps if s.status == "failed" and s.error]):
+        facts.add(
+            "earlier_failure",
+            f"{step_label(failed[-1])} failed with {error_text(failed[-1].error)}, and the agent went on.",
+            [
+                evidence_item(
+                    "step",
+                    f"Error raised in {step_label(failed[-1])}",
+                    ref_id=failed[-1].id,
+                    field="error.message",
+                    observed=failed[-1].error.get("message"),
+                    excerpt=failed[-1].error.get("message"),
                 )
             ],
         )
