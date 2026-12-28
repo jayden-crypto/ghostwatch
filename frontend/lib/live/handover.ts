@@ -1,5 +1,5 @@
 /**
- * What a shared run's page offers about who has control (docs/MULTIPLAYER_PLAN.md, section 10, A10), from
+ * What a shared run's page offers about who has control (A10; the rules are in docs/API.md, "Who has control"), from
  * `/share/control` and the newest heartbeat answer. Pure, so the rules can be tested without a page.
  *
  * - Somebody with a controller link who doesn't have control can take it when nobody has it, or when the
@@ -11,8 +11,11 @@
  *   an answer itself says 0.
  * - Asking and taking are the same request: the gateway gives control if it is free or the controller is
  *   away, and otherwise records the request. So whatever this page shows, the answer decides.
+ * - Somebody who asked for control counts as away only once a heartbeat sent after this page saw the request
+ *   says so. Until then, and whenever who is here isn't known, control can be handed to them: the gateway
+ *   takes a hand-off to anybody who still has a seat.
  */
-import type { ID, ParticipantRef, RunControl } from "@/lib/api/types";
+import type { ControlRequest, ID, ParticipantRef, RunControl } from "@/lib/api/types";
 
 /** Below this lease, the controller may be away. */
 export const MAY_BE_AWAY_MS = 15_000;
@@ -67,10 +70,31 @@ export function countdown(ms: number): string {
 
 /**
  * The requests the person with control is shown: not their own, and not one they answered "Not now" to,
- * until that person asks again (a newer `requested_at`). "Not now" is kept on this page only.
+ * until that person asks again (a newer `requested_at`) or the list is shown again. "Not now" is kept on
+ * this page only. `hidden` counts those answered "Not now".
  */
 export function shownRequests(control: RunControl, youId: ID, dismissed: ReadonlyMap<ID, string>) {
-  return control.control_requests.filter(
-    (request) => request.participant.id !== youId && dismissed.get(request.participant.id) !== request.requested_at,
-  );
+  const others = control.control_requests.filter((request) => request.participant.id !== youId);
+  const shown = others.filter((request) => dismissed.get(request.participant.id) !== request.requested_at);
+  return { requests: shown, hidden: others.length - shown.length };
+}
+
+/** One request for control, as it was made: a new request by the same person is a new key. */
+export const requestKey = (request: ControlRequest) => `${request.participant.id} ${request.requested_at}`;
+
+/** What the newest heartbeat answer says about who is here. */
+export interface Present {
+  ids: ReadonlySet<ID>;
+  /** The requests (`requestKey`) this page had seen when it sent that heartbeat. */
+  checked: ReadonlySet<string>;
+}
+
+/**
+ * Whether whoever made a request is here: false only when a heartbeat sent after this page saw the request
+ * leaves them out, null when it isn't known yet.
+ */
+export function askerHere(request: ControlRequest, present: Present | null): boolean | null {
+  if (present === null) return null;
+  if (present.ids.has(request.participant.id)) return true;
+  return present.checked.has(requestKey(request)) ? false : null;
 }

@@ -1,5 +1,5 @@
 /**
- * Tells the gateway that this person is on the run (docs/MULTIPLAYER_PLAN.md, section 10, A9): a
+ * Tells the gateway that this person is on the run (A9; docs/API.md, `POST /share/heartbeat`): a
  * `POST /share/heartbeat` when the page opens, every HEARTBEAT_MS while it is visible, and at once when it
  * becomes visible again, whether the page streams or polls. The answer says who is here.
  *
@@ -21,6 +21,8 @@ export interface HeartbeatAnswer {
   presence: Presence;
   /** `Date.now()` when the answer arrived, for counting down `lease_remaining_ms` (A10). */
   receivedAt: number;
+  /** `Date.now()` when its request was sent: the answer knows nothing that happened after. */
+  sentAt: number;
 }
 
 export interface Heartbeat {
@@ -56,11 +58,12 @@ export function startHeartbeat({ api, onPresence, onUnauthorized, isVisible = do
   const send = () => {
     if (stopped || !isVisible()) return;
     const order = ++sent;
+    const sentAt = Date.now();
     api.heartbeat().then(
       (presence) => {
         if (stopped || order < newest) return;
         newest = order;
-        onPresence({ presence, receivedAt: Date.now() });
+        onPresence({ presence, receivedAt: Date.now(), sentAt });
       },
       (error: unknown) => {
         if (stopped || order < newest) return;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { RunControl } from "@/lib/api/types";
-import { countdown, MAY_BE_AWAY_MS, offerOf, shownRequests } from "@/lib/live/handover";
+import { askerHere, countdown, MAY_BE_AWAY_MS, offerOf, requestKey, shownRequests } from "@/lib/live/handover";
 import { fixtures } from "@/mocks/fixtures";
 
 const CONTROL: RunControl = fixtures["control.get"];
@@ -63,9 +63,33 @@ describe("shownRequests", () => {
     ],
   };
 
+  const ids = ({ requests }: { requests: { participant: { id: string } }[] }) => requests.map((request) => request.participant.id);
+
   it("leaves out your own request and those answered Not now, until they ask again", () => {
-    expect(shownRequests(control, sam.id, new Map()).map((request) => request.participant.id)).toEqual([KIM.id]);
-    expect(shownRequests(control, DANA.id, new Map([[KIM.id, "2026-11-15T17:00:00.000Z"]])).map((r) => r.participant.id)).toEqual([sam.id]);
-    expect(shownRequests(control, DANA.id, new Map([[KIM.id, "2026-11-15T16:00:00.000Z"]]))).toHaveLength(2);
+    expect(ids(shownRequests(control, sam.id, new Map()))).toEqual([KIM.id]);
+    expect(ids(shownRequests(control, DANA.id, new Map([[KIM.id, "2026-11-15T17:00:00.000Z"]])))).toEqual([sam.id]);
+    expect(ids(shownRequests(control, DANA.id, new Map([[KIM.id, "2026-11-15T16:00:00.000Z"]])))).toHaveLength(2);
+  });
+
+  it("counts the requests answered Not now, but never your own", () => {
+    expect(shownRequests(control, DANA.id, new Map()).hidden).toBe(0);
+    expect(shownRequests(control, DANA.id, new Map([[KIM.id, "2026-11-15T17:00:00.000Z"]])).hidden).toBe(1);
+    expect(shownRequests(control, KIM.id, new Map([[KIM.id, "2026-11-15T17:00:00.000Z"]])).hidden).toBe(0);
+  });
+});
+
+describe("askerHere", () => {
+  const request = { participant: KIM, requested_at: "2026-11-15T17:00:00.000Z" };
+
+  it("says somebody is away only by a heartbeat sent after the request was seen", () => {
+    expect(askerHere(request, null)).toBeNull();
+    expect(askerHere(request, { ids: new Set([KIM.id]), checked: new Set() })).toBe(true);
+    expect(askerHere(request, { ids: new Set([DANA.id]), checked: new Set() })).toBeNull();
+    expect(askerHere(request, { ids: new Set([DANA.id]), checked: new Set([requestKey(request)]) })).toBe(false);
+  });
+
+  it("treats a new request by the same person as unchecked", () => {
+    const again = { ...request, requested_at: "2026-11-15T17:05:00.000Z" };
+    expect(askerHere(again, { ids: new Set([DANA.id]), checked: new Set([requestKey(request)]) })).toBeNull();
   });
 });

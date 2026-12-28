@@ -31,8 +31,9 @@ import { Waterfall } from "@/components/trace/waterfall";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
-import type { ControlState, ID, RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
+import type { ControlRequest, ControlState, ID, RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { pluralize } from "@/lib/format";
+import { requestKey } from "@/lib/live/handover";
 import { startHeartbeat, type HeartbeatAnswer } from "@/lib/live/heartbeat";
 import { startHintSync, type SyncMode } from "@/lib/live/hint-sync";
 import { useSyncedQuery } from "@/lib/live/use-synced-query";
@@ -168,11 +169,30 @@ export function LiveRun({ session }: { session: ShareSession }) {
   const signedOut =
     mode === "revoked" || heartbeatGone === key.join() || (trace.isError && isApiError(trace.error) && trace.error.code === "unauthorized");
   const controllerId = controlSync.query.data?.controller?.id ?? null;
-  const { answer: here, resync: resyncHeartbeat } = useHeartbeat(key.join(), signedOut, setHeartbeatGone, controllerId);
+  const requests = controllerId === session.participant.id ? controlSync.query.data?.control_requests : undefined;
+  const { answer: here, resync: resyncHeartbeat } = useHeartbeat(
+    key.join(),
+    signedOut,
+    setHeartbeatGone,
+    controllerId,
+    requests ?? NO_REQUESTS,
+  );
   const running = trace.data?.execution.status === "running" && mode !== "ended";
   /** The lease counts for the controller `/share/control` names only: an answer about an earlier one is dropped. */
   const lease = here && here.owner === controllerId ? { ms: here.presence.lease_remaining_ms, receivedAt: here.receivedAt } : null;
-  const presentIds = useMemo(() => (here ? new Set(here.presence.people.map((person) => person.id)) : null), [here]);
+  const present = useMemo(
+    () => (here ? { ids: new Set(here.presence.people.map((person) => person.id)), checked: here.checked } : null),
+    [here],
+  );
+  const answered = useCallback(
+    (control: RunControl) => {
+      showControl(control);
+      // The answer says who has control now. If that is somebody else, the lease this page has may be older
+      // than their last heartbeat (they came back just before the click): ask again rather than wait 10 s.
+      if (control.controller !== null && control.controller.id !== session.participant.id) resyncHeartbeat();
+    },
+    [showControl, session.participant.id, resyncHeartbeat],
+  );
   const checkedAway = useRef<number | null>(null);
   const checkAway = useCallback(
     (receivedAt: number) => {
@@ -222,9 +242,9 @@ export function LiveRun({ session }: { session: ShareSession }) {
           onRetryInstructions={reloadInterventions}
           ended={trace.data.execution.status !== "running" || mode === "ended"}
           onSent={reloadControlAndInterventions}
-          onControl={showControl}
+          onControl={answered}
           lease={lease}
-          presentIds={presentIds}
+          present={present}
           onCheckAway={checkAway}
         />
       )}
@@ -269,23 +289,32 @@ export function LiveRun({ session }: { session: ShareSession }) {
   );
 }
 
-/** A heartbeat answer, with who had control by `/share/control` when it arrived: its lease is about them. */
-type OwnedAnswer = HeartbeatAnswer & { owner: ID | null };
+const NO_REQUESTS: ControlRequest[] = [];
+
+/**
+ * A heartbeat answer, with who had control by `/share/control` when it arrived (its lease is about them),
+ * and the requests for control this page had seen when it was sent (`requestKey`).
+ */
+type OwnedAnswer = HeartbeatAnswer & { owner: ID | null; checked: ReadonlySet<string> };
 
 /**
  * Heartbeats for one seat, from the moment the page shows it until it is signed out. `answer` is undefined
  * until the first answer and null after a failed one; answers for an earlier seat are never returned.
- * When who has control changes, it asks again at once, since the lease it has is about somebody else.
+ * When who has control changes, it asks again at once, since the lease it has is about somebody else. So it
+ * does when somebody asks the person with control for it (`requests`), to find out at once whether they are here.
  */
 function useHeartbeat(
   seat: string,
   signedOut: boolean,
   onGone: (seat: string) => void,
   controllerId: ID | null,
+  requests: readonly ControlRequest[],
 ): { answer: OwnedAnswer | null | undefined; resync: () => void } {
   const [answer, setAnswer] = useState<{ seat: string; value: OwnedAnswer | null }>();
   const heartbeatRef = useRef<{ resync(): void } | null>(null);
   const owner = useRef(controllerId);
+  /** When this page first saw each request it is showing, by `requestKey`. */
+  const seen = useRef(new Map<string, number>());
   useEffect(() => {
     owner.current = controllerId;
     heartbeatRef.current?.resync();
@@ -294,7 +323,15 @@ function useHeartbeat(
     if (signedOut) return;
     const heartbeat = startHeartbeat({
       api: shareApi,
-      onPresence: (value) => setAnswer({ seat, value: value && { ...value, owner: owner.current } }),
+      onPresence: (value) =>
+        setAnswer({
+          seat,
+          value: value && {
+            ...value,
+            owner: owner.current,
+            checked: new Set([...seen.current].filter(([, at]) => at <= value.sentAt).map(([request]) => request)),
+          },
+        }),
       onUnauthorized: () => onGone(seat),
     });
     heartbeatRef.current = heartbeat;
@@ -311,6 +348,15 @@ function useHeartbeat(
       heartbeatRef.current = null;
     };
   }, [seat, signedOut, onGone]);
+  const requestKeys = requests.map(requestKey).join("\n");
+  useEffect(() => {
+    const keys = new Set(requestKeys ? requestKeys.split("\n") : []);
+    for (const request of [...seen.current.keys()]) if (!keys.has(request)) seen.current.delete(request);
+    const fresh = [...keys].filter((request) => !seen.current.has(request));
+    const now = Date.now();
+    for (const request of fresh) seen.current.set(request, now);
+    if (fresh.length > 0) heartbeatRef.current?.resync();
+  }, [requestKeys]);
   const resync = useCallback(() => heartbeatRef.current?.resync(), []);
   return { answer: answer?.seat === seat ? answer.value : undefined, resync };
 }
