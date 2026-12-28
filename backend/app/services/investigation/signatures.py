@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.models import Step
+from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from app.services.investigation.context import InvestigationContext
 from app.services.investigation.facts import FactSet, error_text, step_label
 
@@ -140,6 +141,39 @@ def tool_http_error(context: InvestigationContext, facts: FactSet) -> SignatureM
     )
 
 
+def stuck_in_loop(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
+    """The run failed or timed out while it was still repeating one step with the same input."""
+    loop = context.loop
+    if loop is None:
+        return None
+    ended = "failed" if context.execution.status == "failed" else "timed out"
+    declare = (
+        f" If {loop.name} is meant to be called again and again, declare it with may_repeat=True."
+        if any(s.id == loop.last_id and s.tool_name for s in context.steps)
+        else ""
+    )
+    return SignatureMatch(
+        signature="stuck_in_loop",
+        statement=(
+            f"The run was repeating {loop.name} when it {ended}: {loop.count} times with the same input, from "
+            f"step {loop.first_ordinal} to step {loop.last_ordinal}, with no new tool call in between."
+        ),
+        reasoning=(
+            "Signature stuck_in_loop: the same step with the same input ran at least "
+            f"{REPEATED_STEP_LIMIT} times since the run's last new tool call, and the run was still doing so "
+            "at its end. The count is read from the recorded steps. It does not show why the agent repeated "
+            "itself."
+        ),
+        supporting_fact_ids=facts.cite("loop", "anomaly:repeated_step"),
+        step_ids=[loop.first_id, loop.last_id],
+        action=(
+            f"Make the agent stop, or do something else, when {loop.name} gets the same input again and "
+            f"again.{declare}"
+        ),
+        rationale=f"{loop.name} ran {loop.count} times with the same input, and the run called no new tool in between.",
+    )
+
+
 def timeout_in_step(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
     """The execution timed out while a step was still running."""
     step = facts.failing_step
@@ -200,6 +234,7 @@ SIGNATURES: tuple[Callable[[InvestigationContext, FactSet], SignatureMatch | Non
     missing_key_in_upstream_output,
     retry_exhaustion,
     tool_http_error,
+    stuck_in_loop,
     timeout_in_step,
     ghost_completion,
 )

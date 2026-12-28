@@ -347,6 +347,36 @@ def build_facts(context: InvestigationContext) -> FactSet:
             ],
         )
 
+    if (loop := context.loop) is not None:
+        ended = "failed" if execution.status == "failed" else "timed out"
+        facts.add(
+            "loop",
+            f"When the execution {ended}, it was still repeating {loop.name}: {loop.count} times with the same "
+            f"input, from step {loop.first_ordinal} to step {loop.last_ordinal}, with no new tool call in between.",
+            [
+                evidence_item(
+                    "metric",
+                    f"Times {loop.name} ran with the same input",
+                    field="input",
+                    observed=loop.count,
+                    excerpt=loop.input_excerpt,
+                ),
+                *(
+                    evidence_item(
+                        "step",
+                        f"Step {ordinal} {loop.name}: {which}",
+                        ref_id=step_id,
+                        field="ordinal",
+                        observed=ordinal,
+                    )
+                    for which, ordinal, step_id in (
+                        ("the first of them", loop.first_ordinal, loop.first_id),
+                        ("the last of them", loop.last_ordinal, loop.last_id),
+                    )
+                ),
+            ],
+        )
+
     baseline = context.baseline
     if baseline.is_sufficient:
         tokens = tokens_total(execution)

@@ -1012,9 +1012,12 @@ A report separates three things:
   `LLM_PROVIDER=fable`, the model may add more; any that cites a fact or step that does not exist is dropped
   and noted under `evidence_gaps`.
 - **`root_cause.status`** is `confirmed` only when a deterministic signature matched
-  (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `timeout_in_step`,
-  `ghost_completion`). A model's hypothesis is `probable` at most. With no signature and no surviving
-  hypothesis it is `insufficient_evidence`.
+  (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `stuck_in_loop`,
+  `timeout_in_step`, `ghost_completion`). The first match in this order is the root cause, and the others are listed
+  as further hypotheses. A model's hypothesis is `probable` at most. With no signature and no surviving hypothesis it
+  is `insufficient_evidence`.
+- **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least
+  10 times since its last new tool call, counted as for `repeated_step`. It says that the run was repeating itself, not why.
 
 `provider` says who contributed the hypotheses. If the model call fails or no key is configured, the report is
 produced by `rule_based`, `provider` says so, and `evidence_gaps` gives the reason. `summary` is always a

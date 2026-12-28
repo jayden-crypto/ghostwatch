@@ -14,6 +14,8 @@ from app.services.anomaly.baseline import (
     load_baseline,
     load_uncounted_time,
 )
+from app.services.anomaly.repeats import Repeat, load_repeat_at_end
+from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,14 @@ class InvestigationContext:
     uncounted: UncountedTime = NOTHING_UNCOUNTED
     # What people asked of the run, oldest first, each with the name that person typed when they joined.
     interventions: Sequence[tuple[Intervention, str]] = ()
+    loop: Repeat | None = None  # what the run was still repeating when it failed or timed out
+
+
+def _load_loop(session: Session, execution: Execution) -> Repeat | None:
+    if execution.status not in ("failed", "timed_out"):
+        return None
+    repeat = load_repeat_at_end(session, execution.id)
+    return repeat if repeat is not None and repeat.count >= REPEATED_STEP_LIMIT else None
 
 
 def load_context(session: Session, execution: Execution) -> InvestigationContext:
@@ -48,4 +58,5 @@ def load_context(session: Session, execution: Execution) -> InvestigationContext
             .where(Intervention.execution_id == execution.id)
             .order_by(Intervention.ordinal)
         ).all(),
+        loop=_load_loop(session, execution),
     )

@@ -16,7 +16,7 @@ from app.db import get_engine, new_session
 from app.models import Anomaly, Execution, Investigation
 from app.services.anomaly import engine, rules
 from app.services.anomaly.engine import evaluate, evaluate_running
-from app.services.anomaly.repeats import Repeat, StepCall, load_repeat, longest_repeat
+from app.services.anomaly.repeats import Repeat, StepCall, load_repeat, longest_repeat, repeat_at_end
 from app.services.anomaly.rules import RuleInput
 from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from tests import events as ev
@@ -82,6 +82,26 @@ def count(*steps: str) -> int:
 )
 def test_longest_repeat(steps: list[str], expected: int) -> None:
     assert count(*steps) == expected
+
+
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        (["tool:A"] * 3, 3),
+        (["tool:A"] * 3 + ["tool:A*"], 3),  # the next one had started: still repeating
+        (["llm:1", "tool:A", "llm:2", "tool:A", "llm:3", "tool:A", "llm:4"], 3),  # in the middle of a round
+        (["tool:A"] * 3 + ["tool:B"], 1),  # it called something new
+        (["tool:A"] * 3 + ["tool:B*"], 0),
+        (["tool:A"] * 3 + ["llm:1"], 1),  # the next one was due, and something else came
+        (["tool:A"] * 3 + ["llm:1", "llm:2", "plain:x"], 1),
+        (["tool:A"] * 5 + ["tool:B"] * 2, 2),  # the longest one was over
+        (["poll!A"] * 3, 0),
+        ([], 0),
+    ],
+)
+def test_repeat_at_end(steps: list[str], expected: int) -> None:
+    repeat = repeat_at_end(calls(*steps))
+    assert (repeat.count if repeat else 0) == expected
 
 
 def test_the_repeat_names_its_first_and_last_step() -> None:

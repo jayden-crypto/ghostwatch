@@ -175,8 +175,11 @@ in every baseline run, with at least 10 such runs. It stays low because agents h
 declaring the step in `expected_steps`, which turns a miss into `ghost_completion`. A run that somebody paused or instructed
 isn't checked: they may have told the agent to leave the step out.
 
-**RJ9. Investigations name the loop.** A new signature, `stuck_in_loop`, applies when a run failed or timed out while it was
+**RJ9. Investigations name the loop (built).** A new signature, `stuck_in_loop`, applies when a run failed or timed out while it was
 still repeating. It confirms that the run was repeating this step. It doesn't claim to know why. It builds on RJ4.
+- "Still repeating" means: 10 or more since the last new tool call, and the next round was not overdue. An agent that got out of
+  its loop and failed later is not matched.
+- It comes after the three signatures that name an error, because an error explains more, and before `timeout_in_step`.
 
 ## 5. M2: outcome checks
 
