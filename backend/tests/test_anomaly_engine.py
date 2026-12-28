@@ -212,7 +212,7 @@ def test_a_slow_run_is_flagged_when_it_finishes(
     (anomaly,) = trace["anomalies"]
     assert set(anomaly) == ANOMALY_KEYS and all(set(item) == EVIDENCE_KEYS for item in anomaly["evidence"])
     assert (anomaly["type"], anomaly["severity"], anomaly["status"], anomaly["rule_id"]) == (
-        "duration_spike", "medium", "open", "duration_spike.v3",
+        "duration_spike", "medium", "open", "duration_spike.v4",
     )  # fmt: skip
     assert (anomaly["agent_id"], anomaly["agent_name"], anomaly["execution_id"]) == (
         agent.id,
@@ -297,7 +297,7 @@ def test_token_spike_and_unexpected_pattern_from_ingested_events(
     raised = anomalies_of(db_session, run.id)
     assert {name: anomaly.severity for name, anomaly in raised.items()} == {
         "token_spike": "high",
-        "unexpected_pattern": "low",
+        "unexpected_pattern": "high",  # send_email doesn't say that it is free of side effects
     }
     assert raised["token_spike"].title == "Token usage 4.5× above baseline"
     assert raised["unexpected_pattern"].evidence[0]["ref_id"] == email

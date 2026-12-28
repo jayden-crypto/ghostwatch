@@ -43,7 +43,7 @@ export const ANOMALY_TYPES = [
 ] as const;
 export type AnomalyType = (typeof ANOMALY_TYPES)[number];
 
-export const ANOMALY_STATUSES = ["open", "acknowledged", "resolved"] as const;
+export const ANOMALY_STATUSES = ["open", "acknowledged", "expected", "resolved"] as const;
 export type AnomalyStatus = (typeof ANOMALY_STATUSES)[number];
 
 export const AGENT_HEALTHS = ["healthy", "degraded", "failing", "idle"] as const;

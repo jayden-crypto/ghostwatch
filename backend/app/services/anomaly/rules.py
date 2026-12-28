@@ -66,6 +66,7 @@ class RuleInput:
     stale: StaleInfo | None = None
     uncounted: UncountedTime = NOTHING_UNCOUNTED
     repeat: Repeat | None = None
+    older_tools: frozenset[str] = frozenset()  # not in the baseline, but used by an earlier normal run
     so_far: SoFar | None = None  # only for a run that is still going
 
     @property
@@ -157,16 +158,25 @@ def _spike(
     median_factor: float,
     p95_factor: float,
     high_factor: float,
+    accepted: int | None,
     rule_input: RuleInput,
     uncounted: UncountedTime = NOTHING_UNCOUNTED,
-    version: int = 1,
+    version: int,
 ) -> AnomalyDraft | None:
-    """`observed` is compared with the baseline. `uncounted` is what was already taken out of it."""
-    threshold = max(median_factor * median, p95_factor * p95)
+    """`observed` is compared with the baseline. `uncounted` is what was already taken out of it.
+
+    `accepted` is the largest value in the baseline that a person has marked as expected.
+    """
+    threshold = max(median_factor * median, p95_factor * p95, t.EXPECTED_SPIKE_FACTOR * (accepted or 0))
     if observed <= threshold:
         return None
     severity = "high" if observed > high_factor * median else "medium"
     p95_term = "p95" if p95_factor == 1 else f"{_number(p95_factor)}× p95"
+    accepted_term = (
+        f", {_number(t.EXPECTED_SPIKE_FACTOR)}× the {_number(accepted)} {unit} marked as expected"
+        if accepted
+        else ""
+    )
     title = (
         f"{quantity.capitalize()} {observed / median:.1f}× above baseline"
         if median > 0
@@ -183,7 +193,7 @@ def _spike(
             f"Execution {verb} {_number(total)} {unit}{_uncounted_text(uncounted)}. "
             f"Baseline median for {rule_input.agent_slug} is "
             f"{_number(median)} {unit} over {_plural(len(values), 'run')} (p95 {_number(p95)} {unit}). "
-            f"Rule fires above max({_number(median_factor)}× median, {p95_term}) = "
+            f"Rule fires above max({_number(median_factor)}× median, {p95_term}{accepted_term}) = "
             f"{_number(threshold)} {unit}. "
             f"Severity is high above {_number(high_factor)}× median = {_number(high_factor * median)} {unit}."
         ),
@@ -222,9 +232,10 @@ def duration_spike(rule_input: RuleInput) -> AnomalyDraft | None:
         median_factor=t.DURATION_SPIKE_MEDIAN_FACTOR,
         p95_factor=t.DURATION_SPIKE_P95_FACTOR,
         high_factor=t.DURATION_SPIKE_HIGH_MEDIAN_FACTOR,
+        accepted=baseline.expected_duration_ms,
         rule_input=rule_input,
         uncounted=rule_input.uncounted,
-        version=3,
+        version=4,
     )
 
 
@@ -244,7 +255,9 @@ def token_spike(rule_input: RuleInput) -> AnomalyDraft | None:
         median_factor=t.TOKEN_SPIKE_MEDIAN_FACTOR,
         p95_factor=t.TOKEN_SPIKE_P95_FACTOR,
         high_factor=t.TOKEN_SPIKE_HIGH_MEDIAN_FACTOR,
+        accepted=baseline.expected_tokens,
         rule_input=rule_input,
+        version=2,
     )
 
 
@@ -497,6 +510,11 @@ def stale_execution(rule_input: RuleInput) -> AnomalyDraft | None:
     )
 
 
+def _may_have_side_effects(step: Step) -> bool:
+    """As in the SDK: a tool call that doesn't declare `side_effects=False` counts as having them."""
+    return step.type == "tool_call" and (step.metadata_ or {}).get("side_effects") is not False
+
+
 def unexpected_pattern(rule_input: RuleInput) -> AnomalyDraft | None:
     baseline, steps = rule_input.baseline, rule_input.steps
     if not baseline.is_sufficient:
@@ -505,6 +523,12 @@ def unexpected_pattern(rule_input: RuleInput) -> AnomalyDraft | None:
     evidence: list[dict[str, Any]] = []
 
     new_tool_steps = [step for step in steps if step.tool_name and step.tool_name not in baseline.tool_names]
+    alarming = {
+        step.tool_name
+        for step in new_tool_steps
+        if _may_have_side_effects(step) and step.tool_name not in rule_input.older_tools
+    }
+    new_tool_steps.sort(key=lambda step: step.tool_name not in alarming)  # the alarming ones first
     new_tools = list(dict.fromkeys(step.tool_name for step in new_tool_steps))
     if new_tools:
         reasons.append(
@@ -584,10 +608,10 @@ def unexpected_pattern(rule_input: RuleInput) -> AnomalyDraft | None:
         title = f"Usual step missing: {missing[0]}"
     return AnomalyDraft(
         type="unexpected_pattern",
-        severity="low",
+        severity="high" if alarming else "low",
         title=title if len(title) <= 80 else "Step pattern differs from the baseline",
         explanation=(
-            f"Compared with the last {_plural(baseline.runs, 'completed run')} of {rule_input.agent_slug}, "
+            f"Compared with the {_plural(baseline.runs, 'completed run')} of {rule_input.agent_slug} in its baseline, "
             f"{' and '.join(reasons)}. Rule fires on a tool never seen in the baseline, on step_count above "
             f"{t.STEP_COUNT_FACTOR}× the baseline maximum and, from {t.USUAL_STEP_MIN_RUNS} baseline runs on, "
             "on a missing step that completed in all of them."
@@ -596,9 +620,15 @@ def unexpected_pattern(rule_input: RuleInput) -> AnomalyDraft | None:
                 if missing
                 else ""
             )
+            + (
+                f" Severity is high because no earlier normal run used {', '.join(sorted(alarming))}, and nothing "
+                "declares it free of side effects. Mark this as expected if the agent is meant to use it."
+                if alarming
+                else ""
+            )
         ),
         evidence=evidence[: t.MAX_EVIDENCE_ITEMS],
-        version=2,
+        version=3,
     )
 
 

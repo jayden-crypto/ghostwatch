@@ -4,7 +4,9 @@ The rules quote these values in their explanations, so changing a number here ch
 """
 
 # Baseline: the agent's most recent completed executions before the one being evaluated, without
-# replays and without runs that have an intervention.
+# replays, without runs that have an intervention, and without runs that have an anomaly of this severity
+# or above, unless a person has marked it as expected.
+KEEPS_OUT_OF_BASELINE = "medium"
 BASELINE_SIZE = 20
 MIN_BASELINE_RUNS = 5  # rules that need a baseline are skipped below this
 
@@ -17,6 +19,10 @@ DURATION_SPIKE_HIGH_MEDIAN_FACTOR = 5
 TOKEN_SPIKE_MEDIAN_FACTOR = 2
 TOKEN_SPIKE_P95_FACTOR = 1
 TOKEN_SPIKE_HIGH_MEDIAN_FACTOR = 4
+
+# Both spikes: a run whose spike a person has marked as expected raises the threshold to at least this many times
+# its value, for as long as it is in the baseline. One run alone moves neither the median nor the p95.
+EXPECTED_SPIKE_FACTOR = 1.5
 
 # repeated_tool_failure: >= 3 failed steps of one tool in an execution, or in each of the agent's last 3
 # executions the last call of the same tool failed. So across executions a retry that worked clears the tool.
@@ -36,7 +42,8 @@ TIMEOUTS_WINDOW = 10
 DEFAULT_TIMEOUT_MS = 300_000
 
 # unexpected_pattern: a tool never seen before, step_count > 2 x the largest baseline step_count, or a completed
-# run without a step that completed in every baseline run, if there are at least 10 of them.
+# run without a step that completed in every baseline run, if there are at least 10 of them. High for a new tool
+# that may have side effects, unless an earlier normal run used it.
 STEP_COUNT_FACTOR = 2
 USUAL_STEP_MIN_RUNS = 10
 

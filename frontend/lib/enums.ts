@@ -19,6 +19,7 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
+  CircleEqual,
   CircleHelp,
   CircleMinus,
   CirclePause,
@@ -218,6 +219,7 @@ export const ANOMALY_TYPE: Record<AnomalyType, EnumMeta> = {
 export const ANOMALY_STATUS: Record<AnomalyStatus, EnumMeta> = {
   open: { label: "Open", icon: CircleDot, tone: "fg" },
   acknowledged: { label: "Acknowledged", icon: CircleMinus, tone: "muted" },
+  expected: { label: "Expected", icon: CircleEqual, tone: "subtle", hint: "Somebody has marked this as normal for the agent. Later runs are compared with it." },
   resolved: { label: "Resolved", icon: CircleCheck, tone: "subtle" },
 };
 

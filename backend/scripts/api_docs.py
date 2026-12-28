@@ -398,7 +398,7 @@ Every non-2xx response has the same shape.
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
 | 409 | `not_in_control` | Steering a run, handing control over or giving it up without having it. `details.controller` says who has control, or is `null` if nobody has |
 | 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
-| 409 | `conflict` | Investigating or replaying an execution that is still running; claiming a replay that is no longer pending; handing control to somebody who can't have it |
+| 409 | `conflict` | Investigating or replaying an execution that is still running; marking its anomaly as `expected`; claiming a replay that is no longer pending; handing control to somebody who can't have it |
 | 422 | `validation_error` | `details` is a list of `{loc, msg}`; `loc` is a path such as `["body", "slug"]` |
 | 422 | `side_effect_authorization_required` | A `live` replay requested without `authorize_side_effects: true` |
 | 500 | `internal_error` | Unexpected failure; the body never contains a stack trace |
@@ -544,8 +544,9 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
 - The SDK then drops what was refused, logs one warning, and goes on sending only log lines.
 - A terminal event sets `ended_at`, `duration_ms` (from the client's timestamps, never negative), token
   totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or has an
-  anomaly of `high` severity or above, including one raised while it was running. Steps still running at that
-  point are left running: that is evidence.
+  anomaly of `high` severity or above, including one raised while it was running. A completed run is not
+  investigated for problems that the agent's last investigated run had too, if they are still `open` or `acknowledged`
+  there. Steps still running at that point are left running: that is evidence.
 
 {{ingest}}
 
@@ -608,15 +609,17 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
   (`SWEEPER_INTERVAL_SECONDS`, default 30) while the execution is still `running`; `repeated_tool_failure` then only looks
   inside that execution. What they find stays true, whatever the run does next. An investigation starts at the end, not
   before.
-- An execution has at most one anomaly per type. One that was raised early keeps its `id`, `status` and `detected_at`. Its
-  other fields are updated when the execution ends, unless the finding would be weaker or gone by then, because the
-  baseline has changed.
+- An execution has at most one anomaly per type. One that was raised early keeps its `id` and `detected_at`. Its other
+  fields are updated when the finding becomes more severe, and when the execution ends, unless it would be weaker or gone
+  by then because the baseline has changed. If the severity goes up, the `status` is `open` again.
 - While an execution runs, its tokens are those of the steps that have ended, and its duration goes up to the `timestamp`
   of its newest event. The duration of a controllable run is only judged at the end, because it may have been paused.
-- `unexpected_pattern` (`low`) is a tool that the agent's last 20 completed runs didn't call, more than twice as many steps
-  as the largest of them, or a missing usual step. That is a step that completed in every one of them, if there are at
-  least 10. It is only looked for in a completed run that nobody paused or instructed, and steps in
-  `config.expected_steps` are left to `ghost_completion`.
+- `unexpected_pattern` (`low`) is a tool that no baseline run called, more than twice as many steps as the largest
+  baseline run, or a missing usual step. That is a step that completed in every baseline run, if there are at least 10. It
+  is only looked for in a completed run that nobody paused or instructed, and steps in `config.expected_steps` are left to
+  `ghost_completion`.
+- A new tool is `high` if it may have side effects, that is, unless its steps carry `metadata.side_effects: false`. A
+  tool that an earlier normal run used, but none of the last 20, is `low`.
 - `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
   500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
@@ -625,8 +628,10 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
   `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out.
 - A call that a pause blocked (error type `SideEffectBlocked`) is a failed step in the trace, but its tool never ran. So
   `repeated_tool_failure`, `excessive_retries` and `repeated_step` leave it out.
-- The baseline is the agent's last 20 completed executions that are not replays and that nobody has intervened in.
-  Rules that need it are skipped below 5 runs.
+- The baseline is the agent's last 20 completed executions that are not replays, that nobody has intervened in, and that
+  have no anomaly of `medium` severity or above, except ones marked as `expected`. So an agent that keeps misbehaving does
+  not become normal. Rules that need the baseline are skipped below 5 runs. An agent that is flagged in every run never
+  gets one.
 - `explanation` states the observed value, the baseline figures and the threshold formula.
 - Every `evidence` item points at a stored step or execution through `ref_id` and copies the value found there.
   `metric` and `baseline` items have no `ref_id`: their number is computed from the stored steps and executions.
@@ -635,10 +640,8 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
   pause, its SDK's command polls count as signs of life too.
 - `duration_spike` leaves out the time a run was paused and, for runs that people can join, the time before the first
   step, when they are still joining. The baseline leaves out that wait too.
-- `rule_id` names the version of the rule. `duration_spike` is at `.v3` and `stale_execution` at `.v2`, because of runs
-  that people can join and pause. An agent without such runs gets the same results as with `.v1`.
-  `repeated_tool_failure` is at `.v3`: it no longer counts blocked calls or, across executions, a failure after which the
-  tool worked. `excessive_retries` is at `.v2`, because of blocked calls. The other rules are at `.v1`.
+- `rule_id` names the version of the rule: `duration_spike.v4`, for example. It goes up when the rule's definition changes,
+  and stored anomalies keep the one they were raised with.
 - Agent-level anomalies (`repeated_timeouts`, and `repeated_tool_failure` across executions) carry the id of
   the execution that completed the pattern.
 
@@ -659,9 +662,20 @@ One anomaly. `404` if unknown.
 
 ### `PATCH /anomalies/{anomaly_id}`
 
-Body: `{"status": "open" | "acknowledged" | "resolved"}`. Returns the anomaly. Only the status can be changed,
+Body: `{"status": "open" | "acknowledged" | "expected" | "resolved"}`. Returns the anomaly. Only the status can be changed,
 and any status may follow any other, so a resolved anomaly can be reopened. Only `open` anomalies count
 towards `open_anomalies` and towards an agent's `health`.
+
+`expected` means: this is normal for the agent from now on. It changes what is flagged in later runs:
+
+- The run counts for the baseline again, once each of its anomalies of `medium` severity or above is `expected`.
+- `unexpected_pattern`: the tools of the run are known from then on.
+- `duration_spike` and `token_spike`: the threshold is at least 1.5 times the value of the run, for as long as the run is
+  in the baseline. By the time it leaves, later runs like it have taken its place.
+- Every other type is raised again in the next run. A tool that is meant to repeat needs `may_repeat`.
+
+It is a `409 conflict` while the execution is still running, because the run could still do something nobody has seen.
+Reopening the anomaly takes all of this back.
 
 {{acknowledge}}
 

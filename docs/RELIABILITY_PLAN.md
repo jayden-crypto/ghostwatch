@@ -150,7 +150,7 @@ Now every run uses it. A hang before the first step shows up as `running`, and t
   run only began to exist with its first event.
 - An outage while a run has no events yet doesn't count towards the five attempts after which the SDK gives a run up.
 
-**RJ7. Bad runs don't become normal.**
+**RJ7. Bad runs don't become normal (built).**
 - A run with an anomaly of medium or above stays out of the baseline until somebody marks that anomaly `expected`.
 - **What `expected` does to the next runs.** Letting one run into a baseline of 20 moves neither the median nor the p95, so
   the next run would be flagged again. For `duration_spike` and `token_spike`, the threshold is therefore at least 1.5 times
@@ -158,10 +158,17 @@ Now every run uses it. A hang before the first step shows up as `running`, and t
   accepted value is the time that `duration_spike.v3` compares. A tool that was accepted stays accepted. For every other
   type, `expected` only closes the anomaly: a polling tool needs `may_repeat`.
 - A tool that is not in the baseline is `high` if it has side effects, and stays flagged until it is marked `expected`. A tool
-  that doesn't declare `side_effects` counts as having them, as everywhere else. A read-only tool stays `low`.
+  that doesn't declare `side_effects` counts as having them, as everywhere else. A read-only tool stays `low`. So does a tool
+  that an earlier normal run used, but none of the last 20: some tools are rarely needed, and the first plan would have
+  raised an alarm each time.
+- A flag below `high` can rise while the run goes on. Otherwise a harmless new tool would hide a dangerous one until the end.
+  When it rises, it is `open` again. For the same reason, an anomaly can only be marked `expected` once its run has ended.
 - An agent with a lasting change would now be flagged in every run, and every high flag queues an investigation. With a paid
   model that costs money. So a run doesn't queue one if the agent's previous investigated run has an open anomaly of the same
-  type. Failed and timed-out runs are still always investigated.
+  type. Failed and timed-out runs are still always investigated. An `acknowledged` anomaly counts like an open one here:
+  somebody knows about it already.
+- **The price.** An agent that is flagged in every run never gets a baseline, so its spikes and new tools aren't noticed until
+  its polling tools say `may_repeat`. And a low flag keeps no run out: a usual step that is missing is flagged once.
 
 **RJ8. A usual step is missing (built).** `unexpected_pattern` also fires, as `low`, when a completed run lacks a step that completed
 in every baseline run, with at least 10 such runs. It stays low because agents have legitimate branches. The text suggests

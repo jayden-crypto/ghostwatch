@@ -63,11 +63,12 @@ def earlier(number: int, status: str = "completed", failed_tools: tuple[str, ...
 
 # Rules whose definition has changed.
 VERSIONS = {
-    "duration_spike": 3,
+    "duration_spike": 4,
     "excessive_retries": 2,
     "repeated_tool_failure": 3,
     "stale_execution": 2,
-    "unexpected_pattern": 2,
+    "token_spike": 2,
+    "unexpected_pattern": 3,
 }
 
 
@@ -438,7 +439,7 @@ def test_unexpected_pattern_on_a_new_tool() -> None:
     assert_well_formed(draft, "unexpected_pattern", "low")
     assert draft.title == "New tool in this run: send_email"
     assert draft.explanation == (
-        "Compared with the last 20 completed runs of research-assistant, it called 1 tool never seen in "
+        "Compared with the 20 completed runs of research-assistant in its baseline, it called 1 tool never seen in "
         "the baseline: send_email (baseline tools: web_search). Rule fires on a tool never seen in the "
         "baseline, on step_count above 2× the baseline maximum and, from 10 baseline runs on, on a missing "
         "step that completed in all of them."

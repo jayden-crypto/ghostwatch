@@ -360,8 +360,8 @@ def build_facts(context: InvestigationContext) -> FactSet:
         )
         facts.add(
             "baseline",
-            f"This execution took {execution.duration_ms} ms over {execution.step_count} steps{own_time}. Over the "
-            f"last {baseline.runs} completed runs of {context.agent_slug}, the median duration is "
+            f"This execution took {execution.duration_ms} ms over {execution.step_count} steps{own_time}. Over "
+            f"the {baseline.runs} completed runs of {context.agent_slug} in its baseline, the median duration is "
             f"{baseline.duration_median:g} ms (p95 {baseline.duration_p95} ms) and the largest step count is "
             f"{baseline.max_step_count}.",
             [

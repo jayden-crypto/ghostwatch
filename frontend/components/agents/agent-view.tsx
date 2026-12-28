@@ -30,7 +30,7 @@ import { cn } from "@/lib/utils";
 
 const LIVE = { refetchInterval: LIST_POLL_MS };
 const RECENT = 10;
-const STATUS_RANK = { open: 0, acknowledged: 1, resolved: 2 } as const;
+const STATUS_RANK = { open: 0, acknowledged: 1, expected: 2, resolved: 3 } as const;
 
 function Tiles({ agent }: { agent: Agent }) {
   const { stats } = agent;

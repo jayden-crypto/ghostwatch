@@ -121,6 +121,9 @@ Four files show `exe_…4a` a little after it. "Omar" joins with a second contro
   because it declares `limits.max_steps`, run_limit_exceeded (both high).
   It is from after this snapshot, so it is in neither `executions.list.json` nor `anomalies.list.json` and has no events
   file. Mock mode opens its trace by URL, but shows it in no list and can't acknowledge its anomalies. Both files were recorded from a real backend; only the ids and times were changed.
+- `anomalies.list.expected.json`, and the trace and the investigation of `exe_0000000000000000000000000000004d`: an
+  `invoice-processor` run that uses a tool with side effects for the first time (`unexpected_pattern`, high), which somebody
+  then marked as `expected`. Recorded and left out of the lists in the same way.
 - Anomaly statuses `acknowledged` and `resolved` (set through `PATCH /anomalies/{id}`).
 - An empty page for each list endpoint and one file per error code.
 
