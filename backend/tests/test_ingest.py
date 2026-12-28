@@ -373,6 +373,54 @@ def test_oversized_fields_are_stored_as_the_truncation_marker(
     assert payload["output"] == stored.output  # the evidence log holds the same marker
 
 
+BAD_TEXT = {"nul": "a\x00b", "half a surrogate pair": "a\ud800b"}
+
+
+@pytest.mark.parametrize("text", BAD_TEXT.values(), ids=BAD_TEXT)
+def test_characters_the_database_cannot_store_are_replaced(
+    db_client: TestClient, auth: dict, execution: Execution, text: str
+) -> None:
+    """A tool that reads a binary file returns such text. It must not cost the run everything else it sent."""
+    step = new_step_id()
+    stored = "a\ufffdb"
+    events = [
+        ev.step_started(1, step, 10, name=text, step_type="tool_call", tool_name=text, input={text: [text]}),
+        ev.step_failed(2, step, 20, error={"type": text, "message": text, "stacktrace": text}, output=text),
+        ev.log(3, 30, message=text),
+        ev.execution_completed(4, 40, output="fine \U0001f469\u200d\U0001f4bb"),
+    ]
+    # Not `json=`: the test client can't send half a pair, and the SDK escapes everything beyond ASCII.
+    response = db_client.post(
+        f"/api/v1/executions/{execution.id}/events",
+        content=json.dumps({"events": events}),
+        headers={**auth, "Content-Type": "application/json"},
+    )
+    assert response.status_code == 202, response.text
+
+    trace = db_client.get(f"/api/v1/executions/{execution.id}/trace").json()
+    assert trace["execution"]["output"] == "fine \U0001f469\u200d\U0001f4bb"  # other text stays as it is
+    (shown,) = trace["steps"]
+    assert (shown["name"], shown["tool_name"], shown["input"]) == (stored, stored, {stored: [stored]})
+    assert (shown["output"], shown["error"]["message"]) == (stored, stored)
+    events = db_client.get(f"/api/v1/executions/{execution.id}/events").json()["items"]
+    assert events[2]["payload"]["message"] == stored
+
+
+def test_what_is_nested_too_deeply_is_cut_off_there(
+    db_client: TestClient, auth: dict, execution: Execution
+) -> None:
+    deep: list = ["the end"]
+    for _ in range(600):
+        deep = [deep]
+    assert post_events(db_client, auth, execution.id, [ev.execution_completed(1, 10, output=deep)]).is_success
+
+    output, levels = db_client.get(f"/api/v1/executions/{execution.id}").json()["output"], 0
+    while isinstance(output, list):
+        (output,), levels = output, levels + 1
+    assert output == "[cut off: nested too deeply]"
+    assert 90 < levels <= 100
+
+
 def test_step_metadata_from_completion_is_laid_over_the_start(
     db_client: TestClient, db_session: Session, auth: dict, execution: Execution
 ) -> None:
