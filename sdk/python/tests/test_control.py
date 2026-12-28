@@ -90,7 +90,8 @@ def live(api: StubApi) -> StubApi:
     return api
 
 
-def init(url: str, timeout: float = 2.0) -> None:
+def init(url: str, timeout: float = 10.0) -> None:
+    """The timeout is long because the stub, unlike the real server, keeps a batch twice if it is sent again."""
     gw.init(agent=AGENT, api_url=url, api_key=API_KEY, flush_interval=0.02, timeout=timeout)
 
 
