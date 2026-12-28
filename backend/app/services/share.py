@@ -236,7 +236,7 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
         if old.role == "controller":  # they may have had control there, or have waited for it
             live.announce(session, session.get(models.ShareLink, old.share_link_id).execution_id)
     if link.role == "controller":
-        handover.take_if_free(session, participant, now)
+        handover.take_if_free(session, participant)
     session.commit()
     return Seat(participant, link), secret
 
