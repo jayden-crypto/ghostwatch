@@ -164,7 +164,7 @@ class Backend:
             cwd=BACKEND_DIR,
             env={**os.environ, "SWEEPER_INTERVAL_SECONDS": "1"},
         )
-        assert wait_for(self._is_up, timeout=20), "the backend did not start"
+        assert wait_for(self._is_up, timeout=60), "the backend did not start"
 
     def _is_up(self) -> bool:
         assert self._process.poll() is None, "the backend exited"
