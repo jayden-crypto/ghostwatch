@@ -14,11 +14,13 @@ from pydantic import (
     PlainValidator,
     StringConstraints,
     WithJsonSchema,
+    model_validator,
 )
 
 from app.schemas.enums import EvidenceKind
 from app.timeutil import format_timestamp
 
+_LOST_CHARACTER = re.compile("[\x00\ud800-\udfff]")
 _CONTRACT_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
 
@@ -29,6 +31,36 @@ class ContractModel(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+
+
+MAX_NESTING = 100
+
+
+def storable(value: Any, level: int = 0) -> Any:
+    """A request body with what the database can't store replaced.
+
+    Postgres stores neither a NUL character nor half of a surrogate pair, and an agent that reads a binary
+    file has both. Refusing such a body would cost the run everything else in it. The same goes for a value
+    that is nested deeper than we can write out again.
+    """
+    if isinstance(value, str):
+        return value if value.isascii() and "\x00" not in value else _LOST_CHARACTER.sub("\ufffd", value)
+    if not isinstance(value, dict | list):
+        return value
+    if level >= MAX_NESTING:
+        return "[cut off: nested too deeply]"
+    if isinstance(value, list):
+        return [storable(item, level + 1) for item in value]
+    return {storable(key): storable(item, level + 1) for key, item in value.items()}
+
+
+class IngestedModel(ContractModel):
+    """The body of a request with which an agent reports something."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _make_storable(cls, data: Any) -> Any:
+        return storable(data)
 
 
 def _prefixed_id(prefix: str) -> Any:

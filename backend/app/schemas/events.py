@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from app.schemas.common import ContractModel, EventId, InterventionId, Json, StepId, Timestamp
+from app.schemas.common import ContractModel, EventId, IngestedModel, InterventionId, Json, StepId, Timestamp
 from app.schemas.common import InputTimestamp as EventTime
 from app.schemas.enums import EventType, ExecutionStatus, PauseExpiryReason, StepType
 
@@ -170,7 +170,7 @@ IngestEvent = Annotated[
 ]
 
 
-class IngestRequest(ContractModel):
+class IngestRequest(IngestedModel):
     events: list[IngestEvent] = Field(min_length=1, max_length=500)
 
 

@@ -377,6 +377,8 @@ cd backend && uv run uvicorn app.share_gateway:app --port 8002
 | Pagination | `limit` (default 50, max 200) and `offset` (default 0). Lists return `{items, total, limit, offset}`; `total` counts all matches |
 | Sorting | `sort=field` or `sort=-field` (descending). Unknown values sort last in both directions |
 | Large payloads | Any `input`, `output` or `metadata` over 64 KB is stored as `{"_truncated": true, "original_bytes": <int>, "preview": "<first 2000 chars>"}`. Error messages, stack traces and log messages over 64 KB stay strings, cut to 64 KB with a `[truncated: N bytes in total]` note |
+| Text | Postgres can't store a NUL character or half of a surrogate pair. In what an agent reports, each is stored as the replacement character, U+FFFD. In what a person types, it is a `422` |
+| Deep nesting | What an agent nests more than 100 levels deep in one request is stored as the text `[cut off: nested too deeply]` from there on |
 | Unknown ids | An id in a path that matches nothing is a `404`, whatever it looks like |
 
 ## Authentication
