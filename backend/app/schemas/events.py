@@ -4,7 +4,16 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from app.schemas.common import ContractModel, EventId, IngestedModel, InterventionId, Json, StepId, Timestamp
+from app.schemas.common import (
+    MAX_INTEGER,
+    ContractModel,
+    EventId,
+    IngestedModel,
+    InterventionId,
+    Json,
+    StepId,
+    Timestamp,
+)
 from app.schemas.common import InputTimestamp as EventTime
 from app.schemas.enums import EventType, ExecutionStatus, PauseExpiryReason, StepType
 
@@ -23,15 +32,15 @@ class StepStartedPayload(ContractModel):
     input: Json = None
     tool_name: str | None = None
     model: str | None = None
-    attempt: int = Field(default=1, ge=1)
+    attempt: int = Field(default=1, ge=1, lt=MAX_INTEGER)
     metadata: dict[str, Json] = Field(default_factory=dict)
 
 
 class StepCompletedPayload(ContractModel):
     step_id: StepId
     output: Json = None
-    tokens_input: int | None = Field(default=None, ge=0)
-    tokens_output: int | None = Field(default=None, ge=0)
+    tokens_input: int | None = Field(default=None, ge=0, lt=MAX_INTEGER)
+    tokens_output: int | None = Field(default=None, ge=0, lt=MAX_INTEGER)
     metadata: dict[str, Json] = Field(default_factory=dict)
 
 
@@ -89,7 +98,7 @@ class ControlInstructionReadPayload(ContractModel):
 
 
 class _Event(ContractModel):
-    seq: int = Field(ge=1)
+    seq: int = Field(ge=1, lt=MAX_INTEGER)  # after a timeout it is stored one higher (late_events)
     timestamp: EventTime
 
 

@@ -406,6 +406,58 @@ def test_characters_the_database_cannot_store_are_replaced(
     assert events[2]["payload"]["message"] == stored
 
 
+@pytest.mark.parametrize("number", ["1e400", "-1e400", "NaN"])
+def test_a_number_that_json_does_not_have_is_kept_as_text(
+    db_client: TestClient, db_session: Session, auth: dict, number: str
+) -> None:
+    def post(path: str, body: dict) -> dict:
+        content = json.dumps(body).replace('"THE NUMBER"', number)
+        headers = {**auth, "Content-Type": "application/json"}
+        response = db_client.post(f"/api/v1/executions{path}", content=content, headers=headers)
+        assert response.is_success, response.text
+        return response.json()
+
+    agent = make_agent(db_session)
+    execution = post("", {"agent_id": agent.id, "input": {"score": "THE NUMBER"}})
+    started = ev.step_started(1, new_step_id(), 10, input="THE NUMBER")
+    post(f"/{execution['id']}/events", {"events": [started]})
+
+    trace = db_client.get(f"/api/v1/executions/{execution['id']}/trace").json()
+    text = str(float(number))
+    assert (trace["execution"]["input"], trace["steps"][0]["input"]) == ({"score": text}, text)
+
+
+TOO_LARGE = 2**31 - 1  # an integer column holds it, but after a timeout a seq is stored one higher
+
+
+@pytest.mark.parametrize(
+    ("event", "field", "value"),
+    [
+        (ev.step_started(1, new_step_id(), 10), "attempt", TOO_LARGE),
+        (ev.step_completed(1, new_step_id(), 10), "tokens_input", TOO_LARGE),
+        (ev.step_completed(1, new_step_id(), 10), "tokens_output", TOO_LARGE),
+        (ev.log(1, 10), "seq", TOO_LARGE),
+        (ev.log(1, 10), "timestamp", "0001-01-01T00:00:00+14:00"),
+        (ev.log(1, 10), "timestamp", "9999-12-31T23:59:59-12:00"),
+    ],
+)
+def test_what_the_database_has_no_room_for_is_refused(
+    db_client: TestClient,
+    db_session: Session,
+    auth: dict,
+    execution: Execution,
+    event: dict[str, Any],
+    field: str,
+    value: Any,
+) -> None:
+    changed = {**event, "payload": dict(event["payload"])}
+    (changed if field in changed else changed["payload"])[field] = value
+    response = post_events(db_client, auth, execution.id, [changed])
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["loc"][-1] == field
+    assert_nothing_stored(db_session, execution)
+
+
 def test_what_is_nested_too_deeply_is_cut_off_there(
     db_client: TestClient, auth: dict, execution: Execution
 ) -> None:
