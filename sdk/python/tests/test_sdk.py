@@ -232,6 +232,20 @@ def test_unserialisable_values_never_break_the_agent(sdk: StubApi) -> None:
     assert sdk.events()[-1]["payload"] == {"output": "<Opaque>"}
 
 
+def test_what_the_agent_changes_afterwards_is_recorded_as_it_was(sdk: StubApi) -> None:
+    """Most agents pass the same growing list of messages to every call of their model."""
+    messages = [{"role": "user", "content": "hi"}]
+    with gw.execution() as run:
+        for _ in range(3):
+            with run.step("think", type="llm_call", input={"messages": messages}) as step:
+                step.output = {"seen": messages}
+            messages.append({"role": "assistant", "content": "hello"})
+    assert gw.flush() is True
+    steps = [event["payload"] for event in sdk.events() if event["type"].startswith("step.")]
+    assert [len(step["input"]["messages"]) for step in steps[::2]] == [1, 2, 3]
+    assert [len(step["output"]["seen"]) for step in steps[1::2]] == [1, 2, 3]
+
+
 def test_to_json() -> None:
     assert to_json({"a": [1, 2.5, None, True, "x"]}) == {"a": [1, 2.5, None, True, "x"]}
     assert to_json((1, {2})) == [1, [2]]

@@ -34,8 +34,8 @@ def format_timestamp(value: datetime) -> str:
 def to_json(value: Any) -> Any:
     """A JSON-safe copy of `value`. Never raises: anything unserialisable becomes its repr."""
     try:
-        json.dumps(value, allow_nan=False)  # NaN and infinity are not JSON
-        return value
+        # Events are sent later. Without a copy they would show what the agent has made of `value` by then.
+        return json.loads(json.dumps(value, allow_nan=False))  # NaN and infinity are not JSON
     except (TypeError, ValueError):
         pass
     if isinstance(value, dict):
