@@ -771,7 +771,8 @@ What runs during a replay depends on `mode`:
     `side_effects=False`. Any other tool is blocked: its step fails with error type
     `SandboxRecordingMissing`. A tool that does not declare `side_effects` counts as having them.
   - The first execution the agent opens is the replay. A tool that may have side effects is also blocked outside
-    it, and in every thread, until the agent's handler has returned. Don't leave a thread running after that.
+    it, in every thread, and in processes the agent starts, until the agent's handler has returned. Don't leave a
+    thread running after that.
 - **`live`**: every tool runs for real. It is refused unless the request says `authorize_side_effects: true`.
 
 Every step of a replay's execution carries `metadata.replay_source`:
@@ -964,6 +965,8 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 - **Threads:** a tool that is called in another thread belongs to the run that is open. If several runs are open in the
   process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
   context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
+- **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
+  Open an execution in the child to see what it does. A process started in another way knows nothing of the run.
 
 ## Share API
 

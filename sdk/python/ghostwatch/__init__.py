@@ -40,7 +40,7 @@ from typing import Any
 
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import Execution, Step, current_execution
+from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
@@ -107,6 +107,16 @@ class _Sdk:
 
 _sdk = _Sdk()
 _atexit_registered = False
+
+
+def _after_fork_in_child() -> None:
+    _sdk._lock = threading.Lock()
+    _sdk.transport.start_over_in_child()
+    after_fork_in_child()
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows, which can't fork
+    os.register_at_fork(after_in_child=_after_fork_in_child)
 
 
 def init(

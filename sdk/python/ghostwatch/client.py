@@ -82,6 +82,17 @@ class Transport:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._urlopen = urllib.request.urlopen
+
+    def start_over_in_child(self) -> None:
+        """This process is a fork. The parent sends what was waiting, and its sender may have held the locks."""
+        self._states, self._by_run = [], {}
+        self._buffer_lock, self._drain_lock = threading.Lock(), threading.Lock()
+        self._wake, self._stop = threading.Event(), threading.Event()
+        self._thread = None
+        # macOS crashes a forked process that asks the system for its proxies, so take those in the environment.
+        proxies = urllib.request.ProxyHandler(urllib.request.getproxies_environment())
+        self._urlopen = urllib.request.build_opener(proxies).open
 
     # -- called from the agent's threads: must be quick and must not raise ---------------------
 
@@ -272,7 +283,7 @@ class Transport:
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with self._urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
             error = _error_body(exc)
@@ -296,6 +307,9 @@ def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
 
 class NullTransport:
     """Used before `init()`: the agent still runs, nothing is recorded."""
+
+    def start_over_in_child(self) -> None:
+        pass
 
     def open(self, run: Any) -> None:
         return None
