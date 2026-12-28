@@ -181,12 +181,21 @@ describe("a run that people stepped into", () => {
     expect(section("Facts").getByText("The instruction, as it was typed (first 500 characters)")).toBeInTheDocument();
   });
 
+  it("doesn't pass the listed ones for all of them, and shows how many were left out", () => {
+    const many = structuredClone(intervened);
+    const gap = "This run has 13 interventions. Only the last 10 are listed as facts (3 left out).";
+    many.report!.evidence_gaps.push(gap);
+    report(many);
+    expect(section("Facts").getByText(/Up to 10 of the latest .* Evidence gaps says if any were left out/)).toBeInTheDocument();
+    expect(section("Evidence gaps").getByText(gap)).toBeInTheDocument();
+  });
+
   it("links to the run's control tab, and says that this never confirms a root cause", () => {
     const { unmount } = report(intervened);
     const links = section("Facts").getAllByRole("link", { name: "Open who did what" });
     expect(links).toHaveLength(6);
     for (const link of links) expect(link).toHaveAttribute("href", `/executions/${intervened.execution_id}?tab=control`);
-    expect(section("Facts").getByText(/It never confirms a root cause\./)).toBeInTheDocument();
+    expect(section("Facts").getByText(/What people did never confirms a root cause\./)).toBeInTheDocument();
     unmount();
     report(confirmed);
     expect(section("Facts").queryByText(/People stepped into this run/)).not.toBeInTheDocument();

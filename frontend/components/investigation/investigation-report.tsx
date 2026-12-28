@@ -294,7 +294,8 @@ export function InvestigationReportView({
         <p className="-mt-1 text-xs text-fg-subtle">Each fact was computed by backend code from stored data. Its evidence is copied from the record, never written by a model.</p>
         {report.facts.some(isIntervention) && (
           <p className="-mt-1 text-xs text-fg-subtle">
-            People stepped into this run. What they asked for, and what became of it, is listed here too. It never confirms a root cause.
+            People stepped into this run. Up to 10 of the latest things they asked for are listed here; Evidence gaps says if any were left out, and the
+            run&apos;s Control tab lists them all. What people did never confirms a root cause.
           </p>
         )}
         {report.facts.length === 0 ? (
