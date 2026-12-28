@@ -52,9 +52,15 @@ def shorten(value: Any, keep: int) -> Any:
         return kept + ([f"… {len(value) - limit} more"] if len(value) > limit else [])
     if isinstance(value, dict):
         return {key: shorten(item, keep) for key, item in value.items()}
-    if isinstance(value, str) and len(value) > MAX_STRING:
-        return value[:MAX_STRING] + "…"
+    if isinstance(value, str):
+        value = hide_folder(value)  # before cutting: a cut path would no longer be recognised
+        return value[:MAX_STRING] + "…" if len(value) > MAX_STRING else value
     return value
+
+
+def hide_folder(text: str) -> str:
+    """Stack traces name the local folder."""
+    return text.replace(str(REPO_ROOT), "/path/to/ghostwatch")
 
 
 def call(
@@ -325,7 +331,7 @@ def build() -> str:
         document = document.replace(placeholder, rendered)
     if "{{" in document:
         raise SystemExit("the template has a placeholder with no example")
-    return document.replace(str(REPO_ROOT), "/path/to/ghostwatch")  # stack traces name the local folder
+    return hide_folder(document)
 
 
 TEMPLATE = """\
