@@ -191,7 +191,8 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **The price:** those three agents are flagged in every run, so they have no baseline, and their spikes and new tools go unnoticed until their tools say `may_repeat`. `usual_step_missing` is still flagged only the first time.
   - **After an update,** stored anomalies count too: runs that `repeated_tool_failure.v1` flagged although a retry had worked (RJ3) stay out of the baseline.
   - **Anybody who can reach the dashboard can mark something as expected,** because its endpoints have no login. Before, a status only changed what was shown. Now it changes what is flagged.
-  - **Cost of a sweep** with 20 flagged runs per agent in between: 2.1 to 2.3 s (RJ5: 2.1 to 2.2 s).
+  - **Cost of a sweep** with 20 flagged runs per agent in between: 2.1 to 2.3 s (RJ5: 2.1 to 2.2 s). The worst case for new tools is a running agent with a low flag, because every sweep looks through its history again: with 100 more earlier runs per agent, 3.3 s for the sweep that stores the flags and 1.6 to 2.2 s for the next ones. Longer histories were not measured.
+- **RJ1 and RJ3 to RJ8 together, on `multiplayer` at 97c59fd:** 754 backend, 73 SDK, 358 dashboard and 63 browser tests pass (macOS). RJ2c and RJ9 wait for J12.
 
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.

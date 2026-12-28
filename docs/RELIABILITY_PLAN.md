@@ -264,7 +264,7 @@ but since #79 either side may take any of them.
 
 | # | Backend, SDK, demo | Size | # | Frontend | Size |
 |---|---|---|---|---|---|
-| RJ1 | Detection bench | M | RA3 | "This is normal now" on an anomaly, with what it changes (needs RJ7) | S |
+| RJ1 | Detection bench | M | RA3 | "This is normal now" on an anomaly, with what it changes. RJ7 brought a plain button, "Mark as expected"; explaining what it changes is still open | S |
 | RJ2c | Honest timeouts: keep late events. RJ2a and RJ2b are done (#84) | M | RA4 | Trace page: anomalies on a running run, and what arrived after a timeout (needs RJ2c and RJ4) | M |
 | RJ3 | Recovered failures don't count in the streak | S | | | |
 | RJ4 | Adapt the live-loop trial | M | | | |
