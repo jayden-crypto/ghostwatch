@@ -10,9 +10,11 @@ are sent from then on, and the rest is dropped with a warning. Nothing here rais
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import logging
+import socket
 import threading
 import time
 import urllib.error
@@ -95,6 +97,11 @@ class Transport:
         self._flushes: list[_Flush] = []
         self._thread: threading.Thread | None = None
         self._urlopen = urllib.request.urlopen
+        # A process's first lookup of an address loads a codec and sets up the system's resolver. An agent that
+        # forked while the sender was at it left the child with half of that: on Linux it could never send
+        # anything, on macOS it crashed. So get it over with, for an address that needs no network.
+        with contextlib.suppress(OSError):
+            socket.getaddrinfo("127.0.0.1", 0)
 
     def start_over_in_child(self) -> None:
         """This process is a fork. The parent sends what was waiting, and its sender may have held the locks."""
