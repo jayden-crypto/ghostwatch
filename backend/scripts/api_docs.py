@@ -770,8 +770,8 @@ What runs during a replay depends on `mode`:
 - **`sandbox`** (the default choice): no tool with side effects ever runs.
   - A tool or model call the original execution made returns its recorded output, or raises its recorded
     error. The function is not called.
-  - A call the original never made runs for real only if it is a model call or a tool declared
-    `side_effects=False`. Any other tool is blocked: its step fails with error type
+  - A call the original never made, or that never ended there, runs for real only if it is a model call or a
+    tool declared `side_effects=False`. Any other tool is blocked: its step fails with error type
     `SandboxRecordingMissing`. A tool that does not declare `side_effects` counts as having them.
   - The first execution the agent opens is the replay. A tool that may have side effects is also blocked outside
     it, in every thread, and in processes the agent starts, until the agent's handler has returned. Don't leave a
@@ -840,8 +840,8 @@ For replay workers. Gives a `pending` replay to exactly one worker: the first cl
 a `409 conflict`. The response is `{replay, bundle}`. `bundle.original_execution` is the execution being
 replayed, and `bundle.recorded_calls` lists its tool and model calls in order, each with `step_name`,
 `step_type`, `tool_name`, `occurrence` (1 for the first call of that tool or step name, 2 for the second, and
-so on), `input`, `output` and `error`. The worker then starts an execution with `replay_of` and `replay_id` set
-and sends its events as usual; when that execution ends, the replay becomes `completed`.
+so on), `input`, `output` and `error`. A call that never ended is left out, and those after it keep their numbers.
+The worker then starts an execution with `replay_of` and `replay_id` set and sends its events as usual; when that execution ends, the replay becomes `completed`.
 
 ## Run control
 

@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -674,6 +675,17 @@ def test_a_cancelled_async_tool_is_not_recorded_as_completed(sdk: StubApi) -> No
     assert "step.completed" not in types(sdk.events())
     (failed,) = [event for event in sdk.events() if event["type"] == "step.failed"]
     assert failed["payload"]["error"]["type"] == "CancelledError"
+
+
+def test_an_agents_metadata_may_be_anything(api: StubApi) -> None:
+    agent = gw.Agent(slug="a", name="A", metadata={"home": Path("agents"), "tools": {"search"}})
+    gw.init(agent=agent, api_url=api.url, api_key=API_KEY)
+    with gw.execution():
+        pass
+    assert gw.flush()
+    (registered,) = [body for path, body, _ in api.requests if path == "/agents"]
+    assert registered["metadata"] == {"home": repr(Path("agents")), "tools": ["search"]}
+    assert types(api.events()) == ["execution.completed"]
 
 
 def test_a_large_value_is_cut_before_it_waits_in_memory(sdk: StubApi) -> None:

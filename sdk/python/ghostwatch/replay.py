@@ -3,7 +3,7 @@
 Sandbox rule (API contract §10):
 - A tool or LLM call the original execution recorded returns its recorded output (or raises its
   recorded error). The function is not called.
-- A call the original never made runs for real only if it is an LLM call or a tool declared
+- A call the original never made, or that never ended there, runs for real only if it is an LLM call or a tool declared
   `side_effects=False`. Any other tool is never called; its step fails with SandboxRecordingMissing.
   A tool that does not declare `side_effects` counts as having them.
 
@@ -30,6 +30,8 @@ import threading
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from typing import Any
+
+from ghostwatch.control import SideEffectBlocked
 
 RECORDED = "recorded"
 EXECUTED = "executed"
@@ -64,9 +66,11 @@ class ReplaySession:
         self.started = False  # set when an execution has been opened for this replay
         self._lock = threading.Lock()
         self._next: dict[tuple[str, str], int] = defaultdict(int)
-        self._recordings: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-        for call in sorted(bundle["recorded_calls"], key=lambda call: call["occurrence"]):
-            self._recordings[(call["step_type"], call["tool_name"] or call["step_name"])].append(call)
+        # By the call's number among those of the same name. One that never ended is missing.
+        self._recordings: dict[tuple[str, str], dict[int, dict[str, Any]]] = defaultdict(dict)
+        for call in bundle["recorded_calls"]:
+            name = call["tool_name"] or call["step_name"]
+            self._recordings[(call["step_type"], name)][call["occurrence"]] = call
 
     def unlock_in_child(self) -> None:
         """This process is a fork: the lock may be a copy of a held one."""
@@ -91,14 +95,14 @@ class ReplaySession:
             return EXECUTED, None, None
         key = (step_type, name)
         with self._lock:
-            index = self._next[key]
             self._next[key] += 1
-        recordings = self._recordings.get(key, [])
-        if index < len(recordings):
-            recording = recordings[index]
+            number = self._next[key]
+        recordings = self._recordings.get(key, {})
+        recording = recordings.get(number)
+        if recording is not None:
             if recording["error"] is None and _is_truncated(recording["output"]):
                 reason = (
-                    f"the recorded output of {name} (call {index + 1}) was larger than 64 KB and only a "
+                    f"the recorded output of {name} (call {number}) was larger than 64 KB and only a "
                     "preview of it was stored, so it cannot be served"
                 )
                 return BLOCKED, None, reason
@@ -106,7 +110,7 @@ class ReplaySession:
         if safe:
             return EXECUTED, None, None
         reason = (
-            f"{name} has no recording for call {index + 1} (the original execution made {len(recordings)}) "
+            f"{name} has no recording for call {number} (the original execution has {len(recordings)}) "
             "and is not declared side_effects=False, so it is not run in a sandbox replay"
         )
         return BLOCKED, None, reason
@@ -122,7 +126,8 @@ def recorded_exception(error: dict[str, Any], function: Callable[..., Any]) -> B
     name, message = error["type"], error["message"]
     # Unwrapped first: a decorated function's own globals are the decorator's module, not the agent's.
     module_names = getattr(inspect.unwrap(function), "__globals__", {})
-    found = module_names.get(name) or getattr(builtins, name, None)
+    own = {SideEffectBlocked.__name__: SideEffectBlocked}  # an agent has it as ghostwatch.SideEffectBlocked
+    found = module_names.get(name) or own.get(name) or getattr(builtins, name, None)
     if isinstance(found, type) and issubclass(found, Exception):
         argument: Any = message
         if issubclass(found, KeyError):

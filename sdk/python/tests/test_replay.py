@@ -182,7 +182,7 @@ def test_sandbox_never_runs_an_unrecorded_tool_that_may_have_side_effects(
     ((error_type, message),) = step_errors(api)
     assert error_type == "SandboxRecordingMissing"
     assert message == (
-        f"{name} has no recording for call 1 (the original execution made 0) "
+        f"{name} has no recording for call 1 (the original execution has 0) "
         "and is not declared side_effects=False, so it is not run in a sandbox replay"
     )
     failed = api.events()[-1]
@@ -224,6 +224,42 @@ def test_the_sandbox_covers_calls_from_other_threads(api: StubApi, call: Any) ->
         ("web_search", "executed", "completed"),
         ("send_email", "blocked", "failed"),
     ]
+
+
+def test_a_call_that_never_ended_has_no_recording(api: StubApi) -> None:
+    """The backend leaves such calls out. Those after it keep their numbers."""
+
+    def handler(input: Any) -> None:
+        with gw.execution():
+            assert web_search("a")["results"] == ["recorded-a"]
+            assert web_search("b")["results"] == ["live-b"]  # not None, and not what the third call got
+            assert web_search("c")["results"] == ["recorded-c"]
+            submit_invoice({"id": 1})
+
+    recordings = [
+        recorded("web_search", {"results": ["recorded-a"]}, occurrence=1),
+        recorded("web_search", {"results": ["recorded-c"]}, occurrence=3),
+        recorded("submit_invoice", {"submitted": 2}, occurrence=2),
+    ]
+    replay(api, claim(recordings), handler)
+    assert calls == ["web_search"]
+    assert [source for _, source, _ in steps(api)] == ["recorded", "executed", "recorded", "blocked"]
+
+
+def test_a_call_that_a_pause_refused_is_refused_with_the_same_error_again(api: StubApi) -> None:
+    caught: list[Exception] = []
+
+    def handler(input: Any) -> None:
+        with gw.execution():
+            try:
+                submit_invoice({"id": 1})
+            except gw.SideEffectBlocked as error:  # the class isn't a name in this module, only `gw` is
+                caught.append(error)
+
+    refused = failure("SideEffectBlocked", "submit_invoice was not run: this run was paused")
+    replay(api, claim([recorded("submit_invoice", error=refused)]), handler)
+    assert [str(error) for error in caught] == ["submit_invoice was not run: this run was paused"]
+    assert calls == []
 
 
 def test_the_sandbox_covers_async_tools(api: StubApi) -> None:
@@ -316,7 +352,7 @@ def test_a_recorded_side_effecting_tool_is_served_and_never_called(api: StubApi)
         ("submit_invoice", "blocked", "failed"),
     ]
     assert step_errors(api)[0][1].startswith(
-        "submit_invoice has no recording for call 2 (the original execution made 1)"
+        "submit_invoice has no recording for call 2 (the original execution has 1)"
     )
 
 

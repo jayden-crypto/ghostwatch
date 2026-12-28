@@ -40,7 +40,7 @@ from typing import Any
 
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution
+from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
@@ -81,7 +81,7 @@ class Agent:
             "name": self.name,
             "description": self.description,
             "framework": self.framework,
-            "metadata": self.metadata,
+            "metadata": to_json(self.metadata),
         }
 
 
