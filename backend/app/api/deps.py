@@ -16,6 +16,8 @@ from app.errors import ApiError
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 SessionDep = Annotated[Session, Depends(get_session)]
 
+MAX_INTEGER = 2**31 - 1  # the largest that an integer column holds, such as `seq`
+
 
 def get_session_factory() -> Callable[[], AbstractContextManager[Session]]:
     """How background tasks get a session of their own, after the request's session is gone."""
@@ -47,7 +49,7 @@ class PageParams:
     def __init__(
         self,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
-        offset: Annotated[int, Query(ge=0)] = 0,
+        offset: Annotated[int, Query(ge=0, le=MAX_INTEGER)] = 0,
     ) -> None:
         self.limit = limit
         self.offset = offset

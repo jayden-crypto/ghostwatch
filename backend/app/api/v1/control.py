@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.deps import PageDep, SessionDep, require_api_key
+from app.api.deps import MAX_INTEGER, PageDep, SessionDep, require_api_key
 from app.api.responses import errors
 from app.schemas.common import Page
 from app.schemas.run_control import CommandBatch, ControlChange, Intervention, Presence, RunControl
@@ -71,7 +71,9 @@ def list_interventions(execution_id: str, session: SessionDep, page: PageDep) ->
 def poll_commands(
     execution_id: str,
     session: SessionDep,
-    after_ordinal: Annotated[int, Query(ge=0, description="The highest ordinal already received")] = 0,
+    after_ordinal: Annotated[
+        int, Query(ge=0, le=MAX_INTEGER, description="The highest ordinal already received")
+    ] = 0,
 ) -> CommandBatch:
     """The SDK of a controllable run calls this about once a second.
 
