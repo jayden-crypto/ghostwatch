@@ -70,12 +70,30 @@ def format_timestamp(value: datetime) -> str:
     return f"{value:%Y-%m-%dT%H:%M:%S}.{value.microsecond // 1000:03d}Z"
 
 
+MAX_VALUE_BYTES = 64 * 1024  # Ghostwatch keeps no more of an input or output than a preview above this size
+PREVIEW_CHARS = 2000
 MAX_NESTING = 100  # for values that need more than a plain copy
 
 
 def to_json(value: Any) -> Any:
     """A JSON-safe copy of `value`. Never raises: anything unserialisable becomes its repr."""
     return _Copier().copy(value)
+
+
+def to_send(value: Any) -> Any:
+    """`to_json` for an input or output. A large one is cut as Ghostwatch does it (`truncate_json` there).
+
+    Otherwise large values would fill the agent's memory while Ghostwatch is unreachable.
+    """
+    copy = to_json(value)
+    if copy is None or isinstance(copy, (bool, int, float)):
+        return copy
+    encoded = json.dumps(copy, separators=(",", ":"), ensure_ascii=False)
+    size = len(encoded.encode("utf-8", "surrogatepass"))
+    if size <= MAX_VALUE_BYTES:
+        return copy
+    preview = copy if isinstance(copy, str) else encoded
+    return {"_truncated": True, "original_bytes": size, "preview": preview[:PREVIEW_CHARS]}
 
 
 class _Copier:
@@ -193,7 +211,7 @@ class Step:
                 "parent_step_id": parent.id if parent is not None else None,
                 "name": self.name,
                 "step_type": self.type,
-                "input": to_json(self.input),
+                "input": to_send(self.input),
                 "tool_name": None if self.tool_name is None else _text(self.tool_name),
                 "model": None if self.model is None else _text(self.model),
                 "attempt": self.attempt,
@@ -244,7 +262,7 @@ class Step:
                 "step.completed",
                 {
                     "step_id": self.id,
-                    "output": to_json(self.output),
+                    "output": to_send(self.output),
                     "tokens_input": self._tokens(self.tokens_input),
                     "tokens_output": self._tokens(self.tokens_output),
                     "metadata": self._metadata_at_end(),
@@ -252,7 +270,7 @@ class Step:
             )
         else:
             self._execution._emit(
-                "step.failed", {"step_id": self.id, "error": error_info(exc), "output": to_json(self.output)}
+                "step.failed", {"step_id": self.id, "error": error_info(exc), "output": to_send(self.output)}
             )
         return False  # never swallow the agent's exception
 
@@ -338,7 +356,7 @@ class Execution:
 
     def create_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
-            "input": to_json(self.input),
+            "input": to_send(self.input),
             "config": to_json(self.config),
             "tags": [_text(tag) for tag in self.tags],
             "started_at": format_timestamp(self._started_at or self._sdk.now()),
@@ -381,7 +399,7 @@ class Execution:
         if self._control is not None:
             self._control.close()
         if exc is None:
-            self._emit("execution.completed", {"output": to_json(self.output)}, terminal=True)
+            self._emit("execution.completed", {"output": to_send(self.output)}, terminal=True)
         else:
             self._emit("execution.failed", {"error": error_info(exc)}, terminal=True)
         return False

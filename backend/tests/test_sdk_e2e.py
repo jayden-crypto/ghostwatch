@@ -2,15 +2,18 @@
 
 import logging
 import time
+from typing import Any
 
 import ghostwatch as gw
 import httpx2
 import pytest
+from ghostwatch.execution import to_send
 
 from app.config import get_settings
 from app.schemas.agents import Agent
 from app.schemas.common import Page
 from app.schemas.traces import Trace
+from app.services.payloads import truncate_json
 from tests.test_conformance import validate
 
 
@@ -129,6 +132,24 @@ def test_an_instrumented_run_becomes_a_correct_trace(live_api: str) -> None:
     assert [(agent.slug, agent.stats.total_executions, agent.stats.health) for agent in agents.items] == [
         ("research-assistant", 1, "healthy")
     ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x" * 65_534,  # with its quotes exactly 64 KB
+        "x" * 65_535,
+        "é" * 40_000,
+        {"pages": [{"text": "ü" * 30_000, "n": 1.5}, None]},
+        [1, 2, 3],
+        None,
+    ],
+    ids=["at-the-limit", "above", "two-byte-characters", "object", "small", "none"],
+)
+def test_the_sdk_cuts_a_large_value_just_as_the_backend_does(value: Any) -> None:
+    sent = to_send(value)
+    assert sent == truncate_json(value)
+    assert truncate_json(sent) == sent  # so the backend stores what it is sent
 
 
 def test_an_agent_exception_fails_the_execution_and_still_propagates(live_api: str) -> None:
