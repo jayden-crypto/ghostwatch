@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import atexit
 import logging
+import multiprocessing.util
 import os
 import threading
 from collections.abc import Callable
@@ -106,7 +107,7 @@ class _Sdk:
 
 
 _sdk = _Sdk()
-_atexit_registered = False
+_flushes_at_the_end_of: int | None = None  # the id of the process that has been told to
 
 
 def _after_fork_in_child() -> None:
@@ -134,7 +135,6 @@ def init(
     `api_url` and `api_key` default to the GHOSTWATCH_API_URL and GHOSTWATCH_API_KEY environment
     variables. `clock` replaces the wall clock for event timestamps (used to seed backdated history).
     """
-    global _atexit_registered
     api_url = api_url or os.environ.get("GHOSTWATCH_API_URL", "http://localhost:8000/api/v1")
     api_key = api_key or os.environ.get("GHOSTWATCH_API_KEY", "")
     _sdk.transport.close()
@@ -145,9 +145,20 @@ def init(
     _sdk.initialised = True
     if not api_key:
         _sdk.warn_once("no API key configured (GHOSTWATCH_API_KEY); Ghostwatch will reject the events")
-    if not _atexit_registered:
+    _flush_when_this_process_ends()
+
+
+def _flush_when_this_process_ends() -> None:
+    global _flushes_at_the_end_of
+    if _flushes_at_the_end_of == os.getpid():
+        return
+    if multiprocessing.parent_process() is None:
         atexit.register(_flush_at_exit)
-        _atexit_registered = True
+    else:  # a child of `multiprocessing` may end without `atexit`, but not without this
+        multiprocessing.util.Finalize(None, _flush_at_exit, exitpriority=0)
+    # A child that is forked from here starts with neither of them.
+    multiprocessing.util.register_after_fork(_sdk, lambda _: _flush_when_this_process_ends())
+    _flushes_at_the_end_of = os.getpid()
 
 
 def execution(
