@@ -48,6 +48,7 @@ class _Copier:
 
     def __init__(self) -> None:
         self._copies: dict[int, Any] = {}  # by id; None while the container is being copied
+        self._kept: list[Any] = []  # those containers, because the id of one that is gone may be used again
         self._contains_itself = False
 
     def copy(self, value: Any, level: int = 0) -> Any:
@@ -69,6 +70,7 @@ class _Copier:
             # With copies of copies, a value that contains itself could get as large as you like.
             return f"<{kind} shown before>" if self._contains_itself else copy
         self._copies[id(value)] = None
+        self._kept.append(value)
         try:
             if isinstance(value, dict):
                 copy = {_shown(key, str): self.copy(item, level + 1) for key, item in value.items()}
@@ -194,7 +196,8 @@ class Step:
     def _metadata_at_end(self) -> dict[str, Any]:
         if self.metadata is None:
             return {}
-        return to_json(self.metadata if isinstance(self.metadata, dict) else {"value": self.metadata})
+        metadata = to_json(self.metadata)
+        return metadata if isinstance(metadata, dict) else {"value": metadata}
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None

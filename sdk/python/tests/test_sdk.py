@@ -281,6 +281,10 @@ def test_a_value_of_the_wrong_kind_costs_neither_the_run_nor_others(
         def __index__(self) -> int:
             return 12
 
+    class Unreadable(dict[str, Any]):
+        def items(self) -> Any:
+            raise RuntimeError("closed")
+
     with gw.execution(tags=["demo", 7]) as run:  # type: ignore[list-item]
         with run.step("", "llm_call", model=Model.SMALL, attempt=0) as step:  # type: ignore[arg-type]
             step.tokens_input, step.tokens_output = Tokens(), object()  # type: ignore[assignment]
@@ -290,15 +294,18 @@ def test_a_value_of_the_wrong_kind_costs_neither_the_run_nor_others(
             step.metadata = None  # type: ignore[assignment]
         with run.step("sum") as step:
             step.metadata = "checked"  # type: ignore[assignment]
+        with run.step("sum") as step:
+            step.metadata = Unreadable(rows=1)
         run.log(object())  # type: ignore[arg-type]
         for level in ("WARN", "critical", "loud"):
             run.log("hm", level=level)
     assert gw.flush() is True
     assert sdk.posts("/executions")[0]["tags"] == ["demo", "7"]
-    first, first_end, second, second_end, _, third_end, _, fourth_end = (
+    first, first_end, second, second_end, _, third_end, _, fourth_end, _, fifth_end = (
         event["payload"] for event in sdk.events() if event["type"].startswith("step.")
     )
     assert (third_end["metadata"], fourth_end["metadata"]) == ({}, {"value": "checked"})
+    assert fifth_end["metadata"] == {"value": "<Unreadable that cannot be shown>"}
     logs = [event["payload"]["level"] for event in sdk.events() if event["type"] == "log"]
     assert logs == ["info", "warning", "error", "info"]
     assert (first["name"], first["model"], first["attempt"]) == ("llm_call", "Model.SMALL", 1)
@@ -349,6 +356,18 @@ def test_to_json_shows_what_is_used_twice_twice() -> None:
     order = {"id": 7, "at": datetime(2026, 1, 1)}  # not JSON itself, so there is no plain copy of it
     copy = {"id": 7, "at": repr(datetime(2026, 1, 1))}
     assert to_json({"first": order, "last": order}) == {"first": copy, "last": copy}
+
+
+def test_to_json_of_items_that_are_made_while_they_are_read() -> None:
+    """Such an item is gone right after its copy, and a later one may get its id."""
+
+    class Wrapped(dict[str, Any]):
+        def items(self) -> Any:
+            return ((key, Wrapped(item) if type(item) is dict else item) for key, item in super().items())
+
+    at = datetime(2026, 1, 1)  # not JSON, so there is no plain copy
+    orders = Wrapped({f"order{amount}": {"amount": amount, "at": at} for amount in range(8)})
+    assert [order["amount"] for order in to_json(orders).values()] == list(range(8))
 
 
 def test_to_json_is_quick_when_everything_points_at_everything() -> None:
