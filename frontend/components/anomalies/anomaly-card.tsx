@@ -22,15 +22,16 @@ import { pluralize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** What a person can do with an anomaly in each status. Any status may follow any other. */
-const ACTIONS: Record<AnomalyStatus, { to: AnomalyStatus; label: string }[]> = {
-  open: [
-    { to: "acknowledged", label: "Acknowledge" },
-    { to: "resolved", label: "Resolve" },
-  ],
-  acknowledged: [
-    { to: "resolved", label: "Resolve" },
-    { to: "open", label: "Reopen" },
-  ],
+const EXPECTED = {
+  to: "expected",
+  label: "Mark as expected",
+  hint: "This is normal for the agent from now on: the run counts for its baseline again.",
+} as const;
+
+const ACTIONS: Record<AnomalyStatus, { to: AnomalyStatus; label: string; hint?: string }[]> = {
+  open: [{ to: "acknowledged", label: "Acknowledge" }, EXPECTED, { to: "resolved", label: "Resolve" }],
+  acknowledged: [EXPECTED, { to: "resolved", label: "Resolve" }, { to: "open", label: "Reopen" }],
+  expected: [{ to: "open", label: "Reopen" }],
   resolved: [{ to: "open", label: "Reopen" }],
 };
 
@@ -59,7 +60,7 @@ export function AnomalyCard({
         "scroll-mt-4 rounded-lg border border-l-2 border-line-subtle bg-surface",
         TONE_BORDER_LEFT[tone],
         focused && "outline outline-1 outline-offset-2 outline-fg-subtle",
-        anomaly.status === "resolved" && "opacity-75",
+        (anomaly.status === "resolved" || anomaly.status === "expected") && "opacity-75",
       )}
     >
       <div className="flex flex-col gap-2 px-4 py-3">
@@ -101,6 +102,7 @@ export function AnomalyCard({
                 key={action.to}
                 variant="outline"
                 size="xs"
+                title={action.hint}
                 disabled={update.isPending}
                 onClick={() => update.mutate({ id: anomaly.id, status: action.to })}
               >

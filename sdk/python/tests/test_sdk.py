@@ -7,9 +7,10 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from conftest import AGENT, API_KEY, StubApi, closed_port_url, wait_for
+from conftest import AGENT, API_KEY, StubApi, closed_port_url, wait_for, wait_until_open
 
 import ghostwatch as gw
+from ghostwatch.client import MAX_ATTEMPTS
 from ghostwatch.execution import to_json
 
 STEP_ID = re.compile(r"stp_[0-9a-f]{32}")
@@ -34,6 +35,7 @@ def test_a_nested_run_becomes_the_contract_event_stream(sdk: StubApi) -> None:
     with gw.execution(
         input={"question": "q"}, config={"model": "m", "expected_steps": ["web_search"]}, tags=["t"]
     ) as run:
+        wait_until_open(run)
         with run.step("plan", type="reasoning", input={"q": "q"}) as plan:
             plan.output = {"queries": ["q"]}
         with run.step("research", metadata={"phase": 1}) as research:
@@ -46,7 +48,7 @@ def test_a_nested_run_becomes_the_contract_event_stream(sdk: StubApi) -> None:
             research.output = len(results["results"])
         run.output = {"answer": "summary"}
     assert results == {"results": ["q-0", "q-1"]}
-    assert run.id is None  # nothing was sent yet: recording never waits for the network
+    assert sdk.events() == []  # nothing was sent yet: recording never waits for the network
     assert gw.flush() is True
     assert re.fullmatch(r"exe_[0-9a-f]{32}", run.id)
 
@@ -232,6 +234,20 @@ def test_unserialisable_values_never_break_the_agent(sdk: StubApi) -> None:
     assert sdk.events()[-1]["payload"] == {"output": "<Opaque>"}
 
 
+def test_what_the_agent_changes_afterwards_is_recorded_as_it_was(sdk: StubApi) -> None:
+    """Most agents pass the same growing list of messages to every call of their model."""
+    messages = [{"role": "user", "content": "hi"}]
+    with gw.execution() as run:
+        for _ in range(3):
+            with run.step("think", type="llm_call", input={"messages": messages}) as step:
+                step.output = {"seen": messages}
+            messages.append({"role": "assistant", "content": "hello"})
+    assert gw.flush() is True
+    steps = [event["payload"] for event in sdk.events() if event["type"].startswith("step.")]
+    assert [len(step["input"]["messages"]) for step in steps[::2]] == [1, 2, 3]
+    assert [len(step["output"]["seen"]) for step in steps[1::2]] == [1, 2, 3]
+
+
 def test_to_json() -> None:
     assert to_json({"a": [1, 2.5, None, True, "x"]}) == {"a": [1, 2.5, None, True, "x"]}
     assert to_json((1, {2})) == [1, [2]]
@@ -283,9 +299,32 @@ def test_fail_open_when_ghostwatch_rejects_the_key(api: StubApi, caplog: pytest.
     assert run.id is None
 
 
-def test_server_errors_are_retried_and_order_is_kept(sdk: StubApi) -> None:
-    sdk.fail_next(2, 503)
+def test_a_run_exists_before_its_first_event(sdk: StubApi) -> None:
+    """One that hangs while it loads must be seen, too."""
+    with gw.execution(input={"q": 1}) as run:
+        wait_until_open(run)
+        assert sdk.posts("/executions")[0]["input"] == {"q": 1}
+        assert sdk.events() == []
+    assert gw.flush() is True
+    assert len(sdk.posts("/executions")) == 1
+
+
+def test_an_outage_before_the_first_event_costs_nothing(sdk: StubApi) -> None:
+    sdk.outage = 503
     with gw.execution() as run:
+        for _ in range(MAX_ATTEMPTS * 2):
+            gw.flush(timeout=0.5)
+        sdk.outage = None
+        with run.step("after loading"):
+            pass
+    assert gw.flush() is True
+    assert [event["seq"] for event in sdk.events()] == [1, 2, 3]
+
+
+def test_server_errors_are_retried_and_order_is_kept(sdk: StubApi) -> None:
+    with gw.execution() as run:
+        wait_until_open(run)
+        sdk.fail_next(2, 503)
         for index in range(3):
             with run.step(f"step-{index}"):
                 pass
@@ -349,6 +388,7 @@ def test_a_run_that_ghostwatch_timed_out_keeps_its_log_lines(
 def test_events_are_sent_in_the_background_once_a_batch_is_full(api: StubApi) -> None:
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=60, batch_size=4)
     with gw.execution() as run:
+        wait_until_open(run)
         with run.step("one"), run.step("two"):
             assert api.events() == []  # two events queued, below the batch size
         assert wait_for(lambda: len(api.events()) == 4), api.events()
@@ -499,3 +539,17 @@ def test_a_tool_that_does_not_declare_side_effects_is_treated_as_having_them(sdk
     gw.flush()
     started = [event["payload"] for event in sdk.events() if event["type"] == "step.started"]
     assert started[0]["metadata"] == {"side_effects": True}  # and an ordinary run carries no replay_source
+
+
+def test_a_tool_can_declare_that_it_may_repeat(sdk: StubApi) -> None:
+    @gw.tool(side_effects=False, may_repeat=True)
+    def check_job(job_id: str) -> str:
+        return "pending"
+
+    with gw.execution():
+        check_job("J-1")
+        web_search("not declared")
+    gw.flush()
+    started = [event["payload"] for event in sdk.events() if event["type"] == "step.started"]
+    assert started[0]["metadata"] == {"side_effects": False, "may_repeat": True}
+    assert started[1]["metadata"] == {"side_effects": False}

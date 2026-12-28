@@ -113,9 +113,18 @@ Four files show `exe_…4a` a little after it. "Omar" joins with a second contro
 - A retried step: `retrieve_kb` attempts 1–3 in `rate_limit`; `fetch_tickets` in `fetch_failed`.
 - `cost_usd` is `null` for `demo-llm-1` (no price) and set for the `ticket-digest` runs, at the
   backend's list price for `claude-haiku-5-5` (`backend/app/services/pricing.py`).
-- Evidence of kind `event` (on the `ghost_completion` anomaly) and `metric` (on the `slow` run's
-  `duration_spike`). The backend's v1 rules do not emit these two kinds; they are the only thing here
-  the backend does not produce, and they exist so every `EvidenceKind` has an example.
+- Evidence of kind `event` (on the `ghost_completion` anomaly) and `metric` on the `slow` run's
+  `duration_spike`. The backend's rules do not emit `event` at all, and `metric` only for `repeated_step`; the two are
+  the only thing here the backend does not produce, and they exist so every `EvidenceKind` has an example.
+- `anomalies.list.while_running.json` and `executions.trace.exe_0000000000000000000000000000004c.json`: a `support-triage`
+  run that asks `retrieve_kb` the same question ten times and is flagged while it is still running: repeated_step and,
+  because it declares `limits.max_steps`, run_limit_exceeded (both high).
+  It is from after this snapshot, so it is in neither `executions.list.json` nor `anomalies.list.json` and has no events
+  file. Mock mode doesn't show it anywhere yet: a page that needs it has to add it to the lists. Both files were recorded
+  from a real backend; only the ids and times were changed.
+- `anomalies.list.expected.json`, and the trace and the investigation of `exe_0000000000000000000000000000004d`: an
+  `invoice-processor` run that uses a tool with side effects for the first time (`unexpected_pattern`, high), which somebody
+  then marked as `expected`. Recorded and left out of the lists in the same way.
 - Anomaly statuses `acknowledged` and `resolved` (set through `PATCH /anomalies/{id}`).
 - An empty page for each list endpoint and one file per error code.
 

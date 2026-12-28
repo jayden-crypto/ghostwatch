@@ -190,6 +190,13 @@ def wait_for(predicate: Callable[[], bool], timeout: float = 3.0) -> bool:
     return predicate()
 
 
+def wait_until_open(run: gw.Execution) -> None:
+    """The run is in Ghostwatch and the sender is idle: from here on, a test's `flush()` sends the events."""
+    assert wait_for(lambda: run.id is not None)
+    with gw._sdk.transport._drain_lock:
+        pass
+
+
 def closed_port_url() -> str:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

@@ -1,5 +1,6 @@
 """Contract §8: each rule fires when it should, stays quiet when it should not, and says exactly why."""
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -60,8 +61,15 @@ def earlier(number: int, status: str = "completed", failed_tools: tuple[str, ...
     return RecentRun(f"exe_{number:032x}", status, frozenset(failed_tools))
 
 
-# Rules whose definition changed for runs that people can join and pause (contract v1.3 and v1.4).
-VERSIONS = {"duration_spike": 3, "stale_execution": 2}
+# Rules whose definition has changed.
+VERSIONS = {
+    "duration_spike": 4,
+    "excessive_retries": 2,
+    "repeated_tool_failure": 3,
+    "stale_execution": 2,
+    "token_spike": 2,
+    "unexpected_pattern": 3,
+}
 
 
 def assert_well_formed(draft: AnomalyDraft, anomaly_type: str, severity: str) -> None:
@@ -206,6 +214,11 @@ def test_repeated_tool_failure_across_the_last_three_executions() -> None:
     draft = rules.repeated_tool_failure(rule_input(execution("failed"), [failed_tool_step(1)], recent=recent))
     assert_well_formed(draft, "repeated_tool_failure", "high")
     assert draft.title == "Tool retrieve_kb failed in 3 executions in a row"
+    assert draft.explanation == (
+        "In each of the last 3 executions of research-assistant, including this one, the last call of tool "
+        "retrieve_kb failed. Rule fires when that happens with the same tool in the agent's last 3 executions. "
+        "A failed call does not count if a later call of the tool worked."
+    )
     assert [item["kind"] for item in draft.evidence] == ["step", "execution", "execution"]
     assert [item["ref_id"] for item in draft.evidence[1:]] == [recent[0].execution_id, recent[1].execution_id]
 
@@ -260,6 +273,17 @@ def test_excessive_retries_non_firing_cases() -> None:
     four_second_attempts = [step(index, attempt=2) for index in range(1, 5)]  # sum 4, highest 2
     assert rules.excessive_retries(rule_input(execution(), four_second_attempts)) is None
     assert rules.excessive_retries(rule_input(execution())) is None
+
+
+def test_calls_blocked_by_a_pause_are_neither_failures_nor_retries() -> None:
+    blocked = [failed_tool_step(ordinal, "issue_refund", attempt=ordinal) for ordinal in range(1, 6)]
+    for blocked_step in blocked:  # with the attempts that SDKs counted before they left these calls out
+        blocked_step.error = {"type": "SideEffectBlocked", "message": "was not run", "stacktrace": None}
+    for rule in (rules.repeated_tool_failure, rules.excessive_retries):
+        assert rule(rule_input(execution(), blocked, recent=[])) is None
+        real = [failed_tool_step(ordinal, "issue_refund", attempt=ordinal - 5) for ordinal in range(6, 9)]
+        draft = rule(rule_input(execution(), [*blocked, *real]))
+        assert {item["ref_id"] for item in draft.evidence} <= {failed.id for failed in real}
 
 
 # repeated_timeouts
@@ -415,9 +439,10 @@ def test_unexpected_pattern_on_a_new_tool() -> None:
     assert_well_formed(draft, "unexpected_pattern", "low")
     assert draft.title == "New tool in this run: send_email"
     assert draft.explanation == (
-        "Compared with the last 20 completed runs of research-assistant, it called 1 tool never seen in "
+        "Compared with the 20 completed runs of research-assistant in its baseline, it called 1 tool never seen in "
         "the baseline: send_email (baseline tools: web_search). Rule fires on a tool never seen in the "
-        "baseline or on step_count above 2× the baseline maximum."
+        "baseline, on step_count above 2× the baseline maximum and, from 10 baseline runs on, on a missing "
+        "step that completed in all of them."
     )
     (item,) = draft.evidence
     assert (item["ref_id"], item["observed"], item["expected"]) == (steps[1].id, "send_email", ["web_search"])
@@ -431,6 +456,27 @@ def test_unexpected_pattern_on_step_count() -> None:
     assert "it recorded 11 steps, above 2× the largest baseline step count (5) = 10" in draft.explanation
     assert (draft.evidence[0]["observed"], draft.evidence[0]["expected"]) == (11, 10)
     assert rules.unexpected_pattern(rule_input(execution(), many[:10])) is None  # exactly 2x is not above
+
+
+def test_unexpected_pattern_on_a_missing_usual_step() -> None:
+    usual = replace(BASELINE, usual_steps=frozenset({"plan", "check", "submit"}))
+    steps = [step(1, "plan"), step(2, "check", "failed")]
+    draft = rules.unexpected_pattern(rule_input(execution(), steps, usual))
+    assert_well_formed(draft, "unexpected_pattern", "low")
+    assert draft.title == "Usual step missing: check"
+    assert "without 2 steps that completed in every one of them: check, submit." in draft.explanation
+    assert draft.explanation.endswith(
+        "Declare a step in config.expected_steps if no run may complete without it."
+    )
+    failed, absent = draft.evidence
+    assert (failed["ref_id"], failed["observed"], failed["expected"]) == (steps[1].id, "failed", "completed")
+    assert (absent["ref_id"], absent["observed"]) == (EXECUTION_ID, ["plan"])
+
+    # Every run is held to what it declares itself, by ghost_completion.
+    declared = execution(config={"expected_steps": ["check", "submit"]})
+    assert rules.unexpected_pattern(rule_input(declared, steps, usual)) is None
+    retried = [*steps, step(3, "check"), step(4, "submit")]
+    assert rules.unexpected_pattern(rule_input(execution(), retried, usual)) is None
 
 
 def test_unexpected_pattern_does_not_fire_on_a_familiar_run() -> None:
@@ -451,4 +497,4 @@ def test_a_healthy_run_raises_nothing() -> None:
     assert [
         rule.__name__ for rule in rules.RULES if rule(rule_input(run, steps, recent=recent)) is not None
     ] == []
-    assert len(rules.RULES) == 8
+    assert len(rules.RULES) == 10

@@ -57,8 +57,9 @@ describe("AnomalyCard", () => {
   });
 
   it.each([
-    ["open", ["Acknowledge", "Resolve"]],
-    ["acknowledged", ["Resolve", "Reopen"]],
+    ["open", ["Acknowledge", "Mark as expected", "Resolve"]],
+    ["acknowledged", ["Mark as expected", "Resolve", "Reopen"]],
+    ["expected", ["Reopen"]],
     ["resolved", ["Reopen"]],
   ] as const)("offers the right actions for a %s anomaly", (status, labels) => {
     wrap(<AnomalyCard anomaly={{ ...ghost, status }} />);

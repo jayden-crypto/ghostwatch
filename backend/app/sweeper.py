@@ -1,8 +1,10 @@
-"""Stale-execution sweeper: an execution that stops sending events is timed out, not left running forever.
+"""The sweeper looks at running executions every few seconds, for what no event would tell us.
 
-Contract §8 `stale_execution`: status `running` with no event received for `config.timeout_ms`
-(default 300000). The sweeper marks it `timed_out` and the anomaly is recorded. While a paused run is
-held at a checkpoint, its SDK's command polls count as signs of life too.
+- One that stopped sending events is timed out, not left running forever (`stale_execution`): status
+  `running` with no event received for `config.timeout_ms` (default 300000). While a paused run is held at
+  a checkpoint, its SDK's command polls count as signs of life too.
+- One that keeps going is checked with the rules that can already be sure (`LIVE_RULES`), so that an agent
+  stuck in a loop is flagged while it is stuck.
 """
 
 import asyncio
@@ -17,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.db import new_session, session_scope
 from app.models import Execution, RunControl
 from app.services import ingest
+from app.services.anomaly import engine as anomaly_engine
 from app.services.control import last_sign_of_life
 from app.services.investigation import engine as investigation_engine
 from app.timeutil import milliseconds_between, utcnow
@@ -53,9 +56,25 @@ def sweep_stale_executions(session: Session, now: datetime | None = None) -> int
     return timed_out
 
 
+def check_running_executions(session: Session) -> int:
+    """Run the live rules on every running execution. Returns how many anomalies were raised."""
+    running = session.scalars(select(Execution.id).where(Execution.status == "running")).all()
+    raised = 0
+    for execution_id in running:
+        try:
+            for anomaly in anomaly_engine.evaluate_running(session, execution_id):
+                raised += 1
+                logger.info("Raised %s on running execution %s", anomaly.type, execution_id)
+        except Exception:
+            logger.exception("Sweeper could not check running execution %s", execution_id)
+            session.rollback()
+    return raised
+
+
 def _sweep_once() -> None:
     with new_session() as session:
         sweep_stale_executions(session)
+        check_running_executions(session)
     # Timing an execution out queues its investigation. Running queued ones here also picks up any
     # that were queued just before a restart.
     investigation_engine.run_queued(session_scope)

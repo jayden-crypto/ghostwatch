@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app import ids
 from app.errors import ApiError, not_found
-from app.models import Event, Execution, RunControl, Step
+from app.models import Anomaly, Event, Execution, Investigation, RunControl, Step
 from app.schemas import events as schemas
 from app.services import control as control_service
 from app.services import live, pricing
@@ -287,6 +287,32 @@ def _merged_metadata(started: dict[str, Any], completed: dict[str, Any]) -> dict
     return truncate_json({**started, **completed})
 
 
+def _has_severe_anomaly(session: Session, execution: Execution) -> bool:
+    severe = [severity for severity, rank in SEVERITY_RANK.items() if rank >= SEVERITY_RANK["high"]]
+    query = select(Anomaly.id).where(Anomaly.execution_id == execution.id, Anomaly.severity.in_(severe))
+    return session.scalar(query.limit(1)) is not None
+
+
+def _investigated_before(session: Session, execution: Execution) -> bool:
+    """Whether the agent's last investigation was about a run with the same problems, and nobody has settled them.
+
+    An agent with a lasting problem or change raises the same anomalies in every run. Another report would
+    say the same, and with a paid model it costs money.
+    """
+    last = session.scalar(
+        select(Execution)
+        .join(Investigation, Investigation.execution_id == Execution.id)
+        .where(
+            Execution.agent_id == execution.agent_id,
+            Execution.id != execution.id,
+            Investigation.status != "failed",
+        )
+        .order_by(Investigation.created_at.desc(), Investigation.id.desc())
+        .limit(1)
+    )
+    return last is not None and not anomaly_engine.has_new_problem(session, execution, last)
+
+
 def _finalize(
     session: Session,
     execution: Execution,
@@ -322,13 +348,14 @@ def _finalize(
         ).all()
     )
 
-    raised = anomaly_engine.evaluate(session, execution, stale=stale)
+    anomaly_engine.evaluate(session, execution, stale=stale)
 
-    # Contract §5 rule 5: investigate every failure, and every run with an anomaly of high severity or above.
+    # Investigate every failure, and every run with an anomaly of high severity or above, also if the sweeper
+    # raised it while the run was still going. But don't investigate the same problem in run after run.
     trigger = None
     if execution.status in ("failed", "timed_out"):
         trigger = "auto_failure"
-    elif any(SEVERITY_RANK[anomaly.severity] >= SEVERITY_RANK["high"] for anomaly in raised):
+    elif _has_severe_anomaly(session, execution) and not _investigated_before(session, execution):
         trigger = "auto_anomaly"
     investigation_id = investigation_engine.queue(session, execution, trigger).id if trigger else None
 

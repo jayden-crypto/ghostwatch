@@ -125,7 +125,7 @@ def test_facts_of_the_schema_change_failure() -> None:
         f"output:{plan.id}": "Step 1 plan (reasoning, completed) returned an object with keys: query.",
         f"output:{search.id}": "Step 2 web_search (tool_call, completed) returned an object with keys: data, meta.",
         "baseline": (
-            "This execution took 400 ms over 3 steps. Over the last 20 completed runs of research-assistant, "
+            "This execution took 400 ms over 3 steps. Over the 20 completed runs of research-assistant in its baseline, "
             "the median duration is 1000 ms (p95 1000 ms) and the largest step count is 4."
         ),
     }

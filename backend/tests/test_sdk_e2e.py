@@ -194,6 +194,18 @@ def test_the_running_app_times_out_an_execution_that_goes_quiet(live_api: str) -
     assert trace.event_count == 1
 
 
+def test_an_agent_that_hangs_before_its_first_step_is_noticed(live_api: str) -> None:
+    init_sdk(live_api)
+    with httpx2.Client(base_url=live_api) as http, gw.execution(config={"timeout_ms": 300}) as run:
+        deadline = time.monotonic() + 10
+        while run.id is None or http.get(f"/executions/{run.id}").json()["status"] == "running":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        trace = validate(Trace, http.get(f"/executions/{run.id}/trace").content)
+    assert (trace.execution.status, trace.steps) == ("timed_out", [])
+    assert [anomaly.type for anomaly in trace.anomalies] == ["stale_execution"]
+
+
 def test_a_slow_agent_learns_that_its_run_was_timed_out(
     live_api: str, caplog: pytest.LogCaptureFixture
 ) -> None:

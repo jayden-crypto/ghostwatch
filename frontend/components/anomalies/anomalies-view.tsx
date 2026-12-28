@@ -159,7 +159,7 @@ export function AnomaliesView() {
           <EmptyState
             icon={ShieldCheck}
             title="No open anomalies"
-            description="No run currently breaks a detection rule. The eight rules run on every execution as it ends; acknowledged and resolved anomalies are behind the Status filter."
+            description="No run currently breaks a detection rule. The rules check every execution when it ends, and most of them while it runs. Acknowledged, expected and resolved anomalies are behind the Status filter."
           />
         )
       ) : (

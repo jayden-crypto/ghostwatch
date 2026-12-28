@@ -4,13 +4,16 @@ import math
 import statistics
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import Exists, exists, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from app.models import Event, Execution, Intervention, RunControl, Step
+from app.models import Anomaly, Event, Execution, Intervention, RunControl, Step
 from app.schemas.enums import TERMINAL_STATUSES
 from app.services.anomaly import thresholds
+from app.services.anomaly.blocked import was_blocked
 from app.services.executions import tokens_total
 from app.timeutil import milliseconds_between
 
@@ -26,13 +29,18 @@ class Baseline:
     """The agent's last completed executions before the one being evaluated.
 
     Replays are left out, and so are runs a person stepped into: how long those took and what they
-    did is not how the agent behaves on its own.
+    did is not how the agent behaves on its own. Runs that were flagged are left out too (_normal_runs), or
+    an agent that keeps misbehaving would soon count as normal.
     """
 
     durations_ms: list[int] = field(default_factory=list)  # without the wait of runs that people can join
     token_totals: list[int] = field(default_factory=list)  # only runs that reported tokens
     step_counts: list[int] = field(default_factory=list)
+    # The tools of these runs, and of every run whose new tools were marked as expected.
     tool_names: frozenset[str] = frozenset()
+    usual_steps: frozenset[str] = frozenset()  # completed in every one of these runs (_usual_steps)
+    expected_duration_ms: int | None = None  # the longest of these runs whose duration_spike was expected
+    expected_tokens: int | None = None  # the same for token_spike
 
     @property
     def runs(self) -> int:
@@ -91,6 +99,7 @@ class RecentRun:
 
     execution_id: str
     status: str
+    # Tools whose last call in the run failed. A retry that worked clears a tool; a blocked call is no call.
     failed_tools: frozenset[str]
 
 
@@ -101,6 +110,27 @@ def _history(execution: Execution):
         Execution.replay_of.is_(None),
         Execution.started_at <= execution.started_at,
     )
+
+
+def _normal_runs(execution: Execution):
+    """The agent's earlier runs that show how it behaves when all is well (Baseline)."""
+    least = thresholds.SEVERITY_RANK[thresholds.KEEPS_OUT_OF_BASELINE]
+    keeps_out = [severity for severity, rank in thresholds.SEVERITY_RANK.items() if rank >= least]
+    return _history(execution).where(
+        Execution.status == "completed",
+        Execution.id != execution.id,
+        ~_was_steered(Execution.id),
+        ~exists().where(
+            Anomaly.execution_id == Execution.id,
+            Anomaly.severity.in_(keeps_out),
+            Anomaly.status != "expected",
+        ),
+    )
+
+
+def _was_steered(execution_id: Any) -> Exists:
+    """Whether a person paused or instructed the run."""
+    return exists().where(Intervention.execution_id == execution_id)
 
 
 def _first_steps(session: Session, execution_ids: list[str]) -> dict[str, datetime]:
@@ -133,14 +163,28 @@ def load_uncounted_time(session: Session, execution: Execution) -> UncountedTime
     return UncountedTime(paused_ms=control.paused_ms, wait_ms=wait_ms)
 
 
+def _usual_steps(session: Session, execution: Execution, runs: list[Execution]) -> frozenset[str]:
+    """The names of the steps that completed in every one of `runs`.
+
+    None if there are too few runs to call anything usual, or if this run can't be blamed for lacking one:
+    it hasn't completed, or a person stepped in and may have told it to leave something out.
+    """
+    if execution.status != "completed" or len(runs) < thresholds.USUAL_STEP_MIN_RUNS:
+        return frozenset()
+    if session.scalar(select(_was_steered(execution.id))):
+        return frozenset()
+    names = session.scalars(
+        select(Step.name)
+        .where(Step.execution_id.in_([run.id for run in runs]), Step.status == "completed")
+        .group_by(Step.name)
+        .having(func.count(Step.execution_id.distinct()) == len(runs))
+    )
+    return frozenset(names)
+
+
 def load_baseline(session: Session, execution: Execution) -> Baseline:
     runs = session.scalars(
-        _history(execution)
-        .where(
-            Execution.status == "completed",
-            Execution.id != execution.id,
-            ~exists().where(Intervention.execution_id == Execution.id),
-        )
+        _normal_runs(execution)
         .order_by(Execution.started_at.desc(), Execution.id.desc())
         .limit(thresholds.BASELINE_SIZE)
     ).all()
@@ -150,16 +194,60 @@ def load_baseline(session: Session, execution: Execution) -> Baseline:
         wait_ms = milliseconds_between(run.started_at, first_steps.get(run.id, run.started_at))
         return max(run.duration_ms - wait_ms, 0)
 
+    expected: dict[str, set[str]] = {
+        "duration_spike": set(),
+        "token_spike": set(),
+        "unexpected_pattern": set(),
+    }
+    for type_, execution_id in session.execute(
+        select(Anomaly.type, Anomaly.execution_id).where(
+            Anomaly.agent_id == execution.agent_id,
+            Anomaly.status == "expected",
+            Anomaly.type.in_(expected),
+        )
+    ):
+        expected[type_].add(execution_id)
+
     tool_names = session.scalars(
         select(Step.tool_name)
-        .where(Step.execution_id.in_([run.id for run in runs]), Step.tool_name.is_not(None))
+        .where(
+            Step.execution_id.in_({run.id for run in runs} | expected["unexpected_pattern"]),
+            Step.tool_name.is_not(None),
+        )
         .distinct()
     ).all()
+    # The run's own values, not the anomaly's: one that was raised while the run went on may have kept its numbers.
+    durations = [
+        own_time(run) for run in runs if run.id in expected["duration_spike"] and run.duration_ms is not None
+    ]
+    tokens = [tokens_total(run) or 0 for run in runs if run.id in expected["token_spike"]]
     return Baseline(
         durations_ms=[own_time(run) for run in runs if run.duration_ms is not None],
         token_totals=[total for run in runs if (total := tokens_total(run)) is not None],
         step_counts=[run.step_count for run in runs],
         tool_names=frozenset(tool_names),
+        usual_steps=_usual_steps(session, execution, runs),
+        expected_duration_ms=max(durations, default=None),
+        expected_tokens=max(tokens, default=None),
+    )
+
+
+def load_older_tools(session: Session, execution: Execution, tool_names: set[str]) -> frozenset[str]:
+    """Which of these tools a normal run of the agent has used at any time, not just one of the last 20.
+
+    Some tools are rarely needed. That a run needs one again is no reason for an alarm.
+    """
+    if not tool_names:
+        return frozenset()
+    return frozenset(
+        session.scalars(
+            select(Step.tool_name)
+            .where(
+                Step.tool_name.in_(tool_names),
+                Step.execution_id.in_(_normal_runs(execution).with_only_columns(Execution.id)),
+            )
+            .distinct()
+        )
     )
 
 
@@ -177,10 +265,13 @@ def load_recent_runs(session: Session, execution: Execution) -> list[RecentRun]:
     ).all()
     runs = [execution, *others]
     failed: dict[str, set[str]] = {run.id: set() for run in runs}
-    for execution_id, tool_name in session.execute(
-        select(Step.execution_id, Step.tool_name).where(
-            Step.execution_id.in_(list(failed)), Step.status == "failed", Step.tool_name.is_not(None)
-        )
-    ):
-        failed[execution_id].add(tool_name)
+    last_calls = (
+        select(Step.execution_id, Step.tool_name, Step.status)
+        .where(Step.execution_id.in_(list(failed)), Step.tool_name.is_not(None), ~was_blocked)
+        .ext(distinct_on(Step.execution_id, Step.tool_name))
+        .order_by(Step.execution_id, Step.tool_name, Step.ordinal.desc())
+    )
+    for execution_id, tool_name, status in session.execute(last_calls):
+        if status == "failed":
+            failed[execution_id].add(tool_name)
     return [RecentRun(run.id, run.status, frozenset(failed[run.id])) for run in runs]
