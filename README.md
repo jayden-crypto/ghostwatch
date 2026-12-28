@@ -99,7 +99,7 @@ The CI runs it on Node.js 24.
 
 ### Mock or live
 
-- **Mock** (the default) serves the example data in `contract/fixtures/` from inside the browser. It needs no backend and sends it no request.
+- **Mock** (the default) serves the example data in `frontend/mocks/sample-data/` from inside the browser. It needs no backend and sends it no request.
 - **Live** reads the backend's API.
 
 `/settings` says which one you are looking at. The mode and the API address go in `frontend/.env.local`; for live mode against the backend above:
@@ -155,16 +155,15 @@ The backend tests need the compose Postgres running; they use a separate `ghostw
 
 | Path | What |
 |---|---|
-| `contract/API_CONTRACT.md` | The API contract. If code and contract disagree, the code is wrong. |
 | `backend/` | FastAPI service: ingestion, traces, stats, anomalies, investigations, replays |
 | `sdk/python/` | The `ghostwatch` SDK: zero dependencies, never slows down or breaks the agent |
 | `demo/` | Three demo agents, fake services, seeding, scenarios, the replay worker |
 | `frontend/` | The dashboard (Next.js) |
-| `docs/API.md` | API reference |
+| `docs/API.md` | API reference. The code decides: `/docs` on a running backend is generated from it |
 | `PROJECT_PLAN.md`, `CONTRIBUTING.md` | Plan, ownership and how to contribute |
 
 ## Limits to know about
 
 - Authentication is a single ingestion key for the endpoints the SDK writes to. Read endpoints are unauthenticated and meant for localhost.
-- Nothing is labelled "Not implemented": every endpoint in the contract is built, and no dashboard page needs the label.
+- Nothing is labelled "Not implemented": every endpoint the dashboard uses is built, and no dashboard page needs the label.
 - `cost_usd` uses Anthropic's published list prices for models in the price table and is unknown (`null`) for anything else, including the demo's fake model.

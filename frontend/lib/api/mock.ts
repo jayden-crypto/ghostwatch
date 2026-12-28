@@ -1,5 +1,5 @@
 /**
- * The mock adapter: an in-memory stand-in for the backend that serves the contract fixtures.
+ * The mock adapter: an in-memory stand-in for the backend that serves mocks/sample-data.
  *
  * It behaves like the API, not like a file server: list endpoints filter, sort and paginate with
  * the contract's query params, unknown ids answer the contract's 404 envelope, and stats are

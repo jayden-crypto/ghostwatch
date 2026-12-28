@@ -1,13 +1,13 @@
 # Ghostwatch: rules for every Claude session in this repo
 
-Ghostwatch is an observability and reliability platform for AI agents, built by two developers in 48 hours. Two separate Claude sessions work on this repo in parallel: one for Jayden (mostly backend/SDK/demo) and one for Adit (mostly frontend). Both may work on either part. They cannot see each other's conversations. The repo, the contract and the PROGRESS files are the only shared memory, so keep them accurate.
+Ghostwatch is an observability and reliability platform for AI agents, built by two developers in 48 hours. Two separate Claude sessions work on this repo in parallel: one for Jayden (mostly backend/SDK/demo) and one for Adit (mostly frontend). Both may work on either part. They cannot see each other's conversations. The repo and the PROGRESS files are the only shared memory, so keep them accurate.
 
 ## Read before doing anything
-1. `contract/API_CONTRACT.md`: the API contract, which either side may change (see below). If code and contract disagree, the code is wrong, unless the contract is what your task changes.
-2. `PROJECT_PLAN.md`: architecture, ownership, issues, schedule, definition of done.
-3. Your side's `PROGRESS.md` (`backend/PROGRESS.md` or `frontend/PROGRESS.md`): where the last session left off.
-4. `docs/PRODUCT_SPEC.md`: the original brief, for intent.
-5. `docs/MULTIPLAYER_PLAN.md`, for multiplayer work: tasks, order and decisions.
+1. `PROJECT_PLAN.md`: architecture, ownership, issues, schedule, definition of done.
+2. Your side's `PROGRESS.md` (`backend/PROGRESS.md` or `frontend/PROGRESS.md`): where the last session left off.
+3. `docs/PRODUCT_SPEC.md`: the original brief, for intent.
+4. `docs/MULTIPLAYER_PLAN.md`, for multiplayer work: tasks, order, decisions and the rules for what isn't built yet.
+5. `docs/API.md`, if your task touches the API: what it does today, with real examples.
 
 ## Who works where
 Jayden and Adit agreed on 2026-12-27 that both of them, and their Claudes, may change any part of the repo. This replaces the stricter ownership rules in `docs/prompts/`.
@@ -15,7 +15,7 @@ Jayden and Adit agreed on 2026-12-27 that both of them, and their Claudes, may c
 - **Go into the other's area** when your human wants it or the task needs it. You don't need permission from the other side. Change what the task needs, and leave the rest of their work as it is.
 - **Before you do:** look at the open PRs (`gh pr list`) and that area's `PROGRESS.md`, so that two people don't change the same files at once. Read that area's own instructions (`frontend/AGENTS.md`). Run that area's tests before you commit, and note the change in its `PROGRESS.md`.
 - **Branches:** the name says who does the work, not which part it touches. Never push to the other's branch unless they ask.
-- **The contract** (`contract/`) must not slow anybody down. Whoever needs a change makes it, in the same PR as the code (steps in `CONTRIBUTING.md`).
+- **There is no API contract any more** (dropped on 2026-12-28). The backend's code decides what the API looks like. Whoever changes the API also changes the frontend's types in the same PR (steps in `CONTRIBUTING.md`). Older notes, prompts and code comments still mention the contract and its § numbers; its last version is `git show 5ab2dcb:contract/API_CONTRACT.md`.
 - **Database migrations:** only one open PR at a time may add one, because they are numbered in a row.
 - **The rules themselves** (`PROJECT_PLAN.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `.github/CODEOWNERS`): change them only when your human asks.
 - Every PR still needs the other developer's approval.
@@ -36,7 +36,7 @@ Jayden and Adit agreed on 2026-12-27 that both of them, and their Claudes, may c
 
 ## Working style
 - Investigate before you change: open and read the files involved before editing them. Never guess at an API, a library signature or the contents of a file you haven't read.
-- Prefer the simplest design that satisfies the contract and the definition of done. Don't add abstractions, config options or files the task doesn't need.
+- Prefer the simplest design that satisfies the task and the definition of done. Don't add abstractions, config options or files the task doesn't need.
 - Write general, correct implementations. Never special-case a test or a demo scenario to make it pass.
 - At the end of every task, update your `PROGRESS.md` (format is in your kickoff prompt) so a fresh session or the other developer can pick up instantly.
 

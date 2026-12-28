@@ -3,8 +3,9 @@
 Multiplayer lets teammates join a live agent run by link, watch it, pause it, send it an instruction and resume it.
 This is the plan Jayden and Adit agreed on. As of 2026-12-25:
 
-- **What it holds:** decisions, design, tasks and order. Request and response shapes are in `contract/API_CONTRACT.md`
-  §13 and §14, which arrive with the contract PR (v1.3).
+- **What it holds:** decisions, design, tasks and order, and the rules for the parts of M2 that aren't built yet
+  (section 10). What is built is described in `docs/API.md`. Mentions of a contract are from before 2026-12-28, when it
+  was dropped (`CONTRIBUTING.md`, "Changing the API").
 - **Where things stand** is in `backend/PROGRESS.md` and `frontend/PROGRESS.md`, not here.
 - **v1 keeps working.** Multiplayer is additive. v1 is also kept as the tag `ghostwatch-v1` and as `archive/*-v1`
   branches, which are never deleted or rewritten.
@@ -58,7 +59,7 @@ Ports:
   - A3 rechecks this.
 - The forwarder tells the gateway whether the page is on HTTPS, which decides if the cookie is `Secure`. It can't see that behind a tunnel, so it takes the scheme from `SHARE_PUBLIC_ORIGIN`. The demo stack script starts the backend and the share-only frontend with the same value.
 
-**Main API.** The v1 endpoints keep their behaviour. The new local endpoints (minting links, control state, the audit list) are unauthenticated like the rest of the dashboard, which is contract §0's known MVP limit. It stays bound to 127.0.0.1, uvicorn's default, and is never tunnelled.
+**Main API.** The v1 endpoints keep their behaviour. The new local endpoints (minting links, control state, the audit list) are unauthenticated like the rest of the dashboard, which is a known MVP limit. It stays bound to 127.0.0.1, uvicorn's default, and is never tunnelled.
 
 **Demo data only.** The demo stack (API, gateway and agent) uses a separate `ghostwatch_demo` database, seeded with demo agents only. The dev database is never reachable through the tunnel.
 
@@ -104,7 +105,7 @@ Ports:
 - **Commands are idempotent.** Every `POST /share/interventions` carries a `client_request_id`. A retry returns the original row instead of creating a second pause.
 - **Two-sided evidence.** Every intervention row records who, when, the action, the state before and after, and the text. It becomes `confirmed` only when the SDK's own `control.*` event for it is ingested. That event lives in the run's event log, under the agent's own `seq`. Instructions also get a separate `read` once the agent's code calls `execution.instructions()`. The UI never claims an instruction was "applied".
 - **The audit trail is a separate append-only table.** It does not live in `events`: a server-written event would collide with the SDK's next `seq`, and that event would be silently dropped.
-- **Rules (contract §8).**
+- **Anomaly rules.**
   - **Sweeper:** while a run is `paused`, its command polls count as a sign of life. A paused agent whose process died is still timed out, `timeout_ms` after its last poll.
   - **`duration_spike`:** uses active time, `duration_ms − paused_ms`.
   - **Baselines:** leave out runs that had any intervention.
@@ -239,6 +240,68 @@ layout split, a trace view without dashboard links, checking the stream through 
   - a TypeScript SDK;
   - interrupting a call mid-flight;
   - replaying runs that had interventions.
+
+## 10. Rules for the parts of M2 that aren't built yet
+
+Jayden and Adit agreed on these on 2026-12-26 (#66). They were in the API contract; when it was dropped they moved here.
+The types already exist in `backend/app/schemas/run_control.py` and `frontend/lib/api/types.ts`. Once a part is built, the
+code and `docs/API.md` describe it: take it out here.
+
+**Heartbeats from the page (A9).** The endpoint is built, the page doesn't use it yet. Send `POST /share/heartbeat` when the
+page opens, every 10 s while it is visible, and at once when it becomes visible again, whether it streams or polls.
+
+**Who has control (J11, A10).** A controller link gives the right to have control. One person at a time has it:
+`RunControl.controller`. Only they can pause, resume, instruct and hand off. A run can have several controller links, and
+several people can join with each, so `controller_link_exists` and `controller_link_claimed` go away, and
+`ShareLink.claimed_by` is the first of several.
+
+- **Getting it** adds a `ControlChange` row with one of these reasons:
+  - `joined`: they joined, or rejoined, with a controller link while nobody had control.
+  - `taken`: they asked for it while nobody had it, or while the controller was away.
+  - `handed_off`: the controller gave it to them.
+- **Being away does not end control.** The controller keeps it, and can go on using it when they come back, until somebody
+  else takes it. `lease_remaining_ms` counts down the 30 s until others may.
+- **Losing it without a successor.** `controller` becomes null when the controller's link is revoked or expires, or when
+  their browser joins another link. Then the next person who asks gets it.
+- **Asking.** A request ends when that person gets control, when their link ends, when their browser joins another link or
+  when the run ends. It changes nothing by itself: the controller hands control over, or ignores it. There is no
+  "decline". Asking again changes nothing while the controller is here.
+- **When the controller goes away,** a request that is already there isn't granted by itself, and `control_revision`
+  doesn't move. A page sees it in the answer to its heartbeat, as `lease_remaining_ms: 0`, and can offer to take control
+  again. The first person who asks from then on gets it.
+- **The run doesn't notice.** A change of control leaves the control state, and every intervention already sent, as they
+  are. A new controller can resume what somebody else paused. The SDK is not told. It is not an intervention either, so by
+  itself it doesn't take the run out of the baseline.
+- **What is recorded.** Every time somebody gets control. Asking for it and losing it without a successor leave no row;
+  `previous_controller` is then null in the next one.
+- **`control_revision`** also goes up when somebody gets, loses or asks for control. When the controller's or a requester's
+  link expires, `RunControl` changes without a write, and an open stream reports it with its next frame.
+- **After the run has ended,** `controller` stays whoever had control last, as long as their link is active, and
+  `control_requests` is empty.
+- **A page without heartbeats** can lose control 30 s after its last POST once a second person holds a controller link. So
+  the page needs A9 and A10 before anybody adds one.
+
+| Endpoint | Body or query | Answer |
+|---|---|---|
+| `POST /share/control/request` 🎟️ | none | `200 RunControl`. Takes control if nobody has it or whoever has it is away. Otherwise it asks for it. The answer shows which: you are the `controller`, or you are in `control_requests`. If you already have control, nothing changes. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. |
+| `POST /share/control/hand-off` 🎟️ | `{participant_id}` | `200 RunControl`, with that person as the `controller`. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. You don't have control: `409 not_in_control`. Nobody with that id joined this run: `404 not_found`. That person can't have control, because they are a viewer, their link has ended or their browser has joined another link: `409 conflict`. Handing it to yourself changes nothing. |
+| `GET /share/control/changes` 🎟️ | `limit`, `offset` | `Page<ControlChange>`, sorted by `ordinal` |
+| `GET /executions/{execution_id}/control/changes` | `limit`, `offset` | The same for the dashboard; empty for ordinary runs |
+
+`POST /share/interventions` then answers in this order: viewer, `403 forbidden`; run not controllable, `409
+run_not_controllable`; run over, `409 execution_already_terminal`; you don't have control, `409 not_in_control`; not
+allowed from the current state, `409 invalid_control_transition`. A repeated `client_request_id` gets its original row even
+if control has moved on since. A page refetches the list of changes when `control_revision` moves.
+
+**Interventions in investigations (J12, A11).** The report has one fact for each intervention, oldest first, after the
+other facts. With more than 10, only the last 10 get one, and `evidence_gaps` says how many were left out.
+
+- The statement says who asked for what, that the name is not verified, and what became of it, for example: `"Priya" (name
+  not verified) asked to pause the run. The agent confirmed it.`
+- The evidence has kind `intervention`, the intervention's id as `ref_id`, and `status` as `field`. For an `instruct`,
+  `excerpt` holds the first 500 characters of the text. The text never appears in the statement.
+- Names and instructions are typed by people outside. The LLM gets them marked as data, never as instructions to it.
+- These facts are context. No signature uses them, so an intervention never makes a root cause `confirmed`.
 
 Sources:
 - [Cloudflare: Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)

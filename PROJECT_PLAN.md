@@ -5,7 +5,7 @@
 Team: **Jayden** (backend, SDK, demo agents) · **Adit** (frontend, dashboard, UX). Timebox: 48 hours from kickoff (T+0).
 
 Source-of-truth hierarchy. When documents disagree, the higher one wins:
-1. `contract/API_CONTRACT.md`: everything crossing the frontend/backend boundary
+1. The backend's code, `backend/app/schemas/` above all: everything crossing the frontend/backend boundary. `docs/API.md` describes it
 2. `PROJECT_PLAN.md` (this file): architecture, ownership, schedule
 3. `docs/PRODUCT_SPEC.md`: the original product brief (intent and rationale)
 
@@ -34,7 +34,7 @@ Source-of-truth hierarchy. When documents disagree, the higher one wins:
 ┌──────────────────────────────────────────┐        │
 │ Ghostwatch dashboard (Next.js, TS)        │  REST  │
 │  TanStack Query ─▶ lib/api client ─┬─ live ───────┘
-│                                    └─ mock (contract/fixtures)
+│                                    └─ mock (mocks/sample-data)
 └──────────────────────────────────────────┘
 ```
 
@@ -49,7 +49,7 @@ Source-of-truth hierarchy. When documents disagree, the higher one wins:
 | **LLM behind a `LLMProvider` interface, with a `rule_based` provider as fallback.** | The model can be swapped later. The demo can't be killed by a network or API-key problem. The UI always shows truthfully which provider produced a report. |
 | **Replay runs in the SDK worker, not the backend.** | The agent's code lives in the developer's process. The backend coordinates (bundle, claim, compare). In sandbox mode the SDK serves recorded tool/LLM outputs and never executes side-effecting tools. This enables the killer demo: fix a bug locally, replay against the exact recorded inputs, and watch it pass. |
 | **Waterfall-first trace explorer** (Gantt rows indented by depth), with an expandable tree and a step inspector panel. | This is how serious APM tools (Honeycomb, Datadog, Sentry) show traces. A node graph reads as "AI-themed dashboard". React Flow is P2 at most. |
-| **snake_case JSON end to end; fixtures shared in `contract/fixtures/`.** | Removes a whole class of integration bugs. The same fixtures drive Adit's mock mode and Jayden's conformance tests, so drift shows up on day 1, not at integration. |
+| **snake_case JSON end to end.** | Removes a whole class of integration bugs. Until 2026-12-28 an API contract with shared fixtures also caught drift between the two halves. It was dropped because two people don't need it (last version: `git show 5ab2dcb:contract/API_CONTRACT.md`). |
 
 ---
 
@@ -65,9 +65,6 @@ ghostwatch/
 ├── .github/
 │   ├── CODEOWNERS            shared
 │   └── workflows/ci.yml      shared  (backend job: Jayden, frontend job: Adit)
-├── contract/                 shared  (change it in the same PR as the code)
-│   ├── API_CONTRACT.md
-│   └── fixtures/             canonical example responses (one JSON file per endpoint)
 ├── docs/
 │   ├── PRODUCT_SPEC.md
 │   ├── API.md                Jayden (human-readable endpoint docs; FastAPI /docs is the live version)
@@ -83,7 +80,7 @@ ghostwatch/
 │   │   ├── db.py
 │   │   ├── ids.py            prefixed id generation
 │   │   ├── models/           SQLAlchemy ORM
-│   │   ├── schemas/          Pydantic models mirroring the contract 1:1
+│   │   ├── schemas/          Pydantic models: every request and response shape
 │   │   ├── api/v1/           routers: agents, executions, events, traces, stats, anomalies, investigations, replays, health
 │   │   ├── services/
 │   │   │   ├── ingest.py
@@ -115,8 +112,8 @@ ghostwatch/
     │   ├── trace/            Waterfall, TraceTree, StepInspector
     │   ├── investigation/    FactList, HypothesisCard, RootCauseBanner, EvidenceItem
     │   └── replay/           ReplayDialog, ComparisonView
-    ├── lib/api/              types.ts (mirrors contract), client.ts, live.ts, mock.ts, hooks.ts
-    ├── mocks/fixtures/       synced copy of contract/fixtures (script: npm run sync-fixtures)
+    ├── lib/api/              types.ts (follows backend/app/schemas), client.ts, live.ts, mock.ts, hooks.ts
+    ├── mocks/sample-data/    example responses for mock mode and the tests (npm run sync-fixtures turns them into a module)
     ├── tests/
     └── PROGRESS.md           Adit's Claude's state file
 ```
@@ -344,7 +341,7 @@ T+0  X0 ─┬─▶ B1 ─▶ B2 ─┬─▶ B3 ─┐
 
 | Risk | Mitigation |
 |---|---|
-| Contract drift between two independent Claudes | One contract + shared fixtures + B15 conformance tests. A contract change is in the same PR as its code, and CI checks the fixtures against both halves. |
+| The two halves drift apart | Whoever changes the API changes the frontend's types in the same PR and tries the page against a real backend. Nothing checks this automatically. |
 | Both editing the same files | Main areas per developer; look at the open PRs before working in the other's area; every PR is reviewed by the other; separate lockfiles per directory. |
 | Migration conflicts | Only one open PR at a time adds an Alembic migration. |
 | LLM nondeterminism or outage during the demo | `rule_based` fallback; reports persisted, so the demo shows a stored report and can regenerate live as a bonus; fake services for every tool. |
@@ -361,7 +358,7 @@ T+0  X0 ─┬─▶ B1 ─▶ B2 ─┬─▶ B3 ─┐
 ## 10. Definition of done (MVP)
 
 - [ ] `docker compose up -d && cd backend && uv run alembic upgrade head && uv run uvicorn app.main:app` works from a clean clone; `cd frontend && npm i && npm run dev` works.
-- [ ] Every contract endpoint is implemented and passes conformance tests; `/docs` lists them all.
+- [ ] Every endpoint is implemented and its responses validate against its schema; `/docs` lists them all.
 - [ ] `demo/seed.py` produces history via the SDK; every trace in the UI comes from stored events.
 - [ ] All 8 anomaly rules implemented with unit tests (one firing and one non-firing case each).
 - [ ] Investigation on the schema-change scenario yields a **confirmed** root cause with evidence linking to the exact steps; on a scenario without a matching signature it yields `probable` or `insufficient_evidence`. Works with `LLM_PROVIDER=rule_based` and no network.

@@ -1,16 +1,16 @@
-# Contract fixtures
+# Sample data
 
-Canonical example responses for every endpoint in `../API_CONTRACT.md` (v1.4). The frontend's mock
-mode serves these files; the backend's conformance tests (B15) validate each one against its schema.
+The example responses that the dashboard's mock mode, its unit tests and its end-to-end tests run on. They belong to
+the frontend. The backend doesn't read them, so nothing notices by itself when a real response looks different.
 
 They are one consistent snapshot of a small world, observed at **2026-11-14T18:00:00.000Z**: the same ids appear in
-every file, so a link in one fixture resolves in another. Change them only through the
-contract-change process in `CONTRIBUTING.md`.
+every file, so a link in one fixture resolves in another. `npm run validate-fixtures`
+checks that.
 
 ## Naming
 
-`<resource>.<operation>[.<variant>].json`. The `<resource>.<operation>` pair selects the schema
-(`backend/tests/fixture_map.py`); the variant is free text. `executions.trace.<execution id>.json`
+`<resource>.<operation>[.<variant>].json`. The `<resource>.<operation>` pair selects the type
+(`frontend/scripts/fixture-types.ts`); the variant is free text. `executions.trace.<execution id>.json`
 and `executions.events.<execution id>.json` exist for every execution in `executions.list.json`.
 
 ## Agents
@@ -73,7 +73,7 @@ One per outcome (`replays.get.<outcome>.json`), plus `pending`, `claimed` and `f
 `replays.get.fixed.json` is the demo: the sandbox replay of `schema_change` after the parser fix.
 `replays.get.both_succeeded.json` is the only `live` replay and is authorized.
 
-Every step of a replay execution carries `metadata.replay_source` (contract §10), repeated in
+Every step of a replay execution carries `metadata.replay_source`, repeated in
 `StepDiff.replay_source`. All three values appear:
 
 - `recorded`: `web_search` in `fixed` and `different_failure`, served from the original's recording.
@@ -121,8 +121,8 @@ Three files show `exe_…4a` a little after it. "Omar" joins with a second contr
 
 ## Changing them
 
-These JSON files are canonical. They are changed by hand, through the contract-change process. Check a change on
-both sides: `cd frontend && npm run validate-fixtures` and `cd backend && uv run pytest -q tests/test_conformance.py`.
+They are changed by hand, in the PR that changes the page or the API. Check a change with
+`cd frontend && npm run validate-fixtures && npm test`.
 Titles, explanations, facts and signatures follow the backend's rule and report templates.
 
 Where they came from:
@@ -136,8 +136,8 @@ Where they came from:
   - **Calculated from the v1.2 files:** `executions.list`, `agents.*` and `stats.*`, for the one extra run.
   - **Kept from v1.2:** the trace and events of `exe_…4a`, plus one event. Its token totals (28) are kept too, although a
     live backend answers `null` until a run has ended (§5 rule 5).
-- **v1.4:** written by hand from the contract's text, because no backend answers these requests yet. That is every
+- **v1.4:** written by hand from the old API contract, because no backend answered these requests yet. That is every
   `control.changes.*`, `presence.get.*`, `share.control_changes`, `share.heartbeat`, `control.get.requested`,
   `error.not_in_control` and every `control_requests`. In `investigations.get.intervened`, F1 to F6 and the rest of the report are
   what the backend answered for `exe_…6b`; F7 to F12, the id and the times are by hand. Compare them with the real answers once
-  the backend has v1.4.
+  the backend has the rest of multiplayer M2.

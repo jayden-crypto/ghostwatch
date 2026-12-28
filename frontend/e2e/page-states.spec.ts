@@ -16,7 +16,7 @@ import type { Agent, Investigation, Replay } from "../lib/api/types";
  * 8 workers, so the default 5 s was too short. 15 s leaves room without hiding a page that never loads.
  */
 const expect = baseExpect.configure({ timeout: 15_000 });
-const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "..", "contract", "fixtures", `${name}.json`), "utf8")) as T;
+const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "mocks", "sample-data", `${name}.json`), "utf8")) as T;
 
 const investigation = fixture<Investigation>("investigations.get.confirmed");
 const replay = fixture<Replay>("replays.get.fixed");

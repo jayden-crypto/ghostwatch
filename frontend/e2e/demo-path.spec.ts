@@ -9,10 +9,10 @@ import type { Investigation, Trace } from "../lib/api/types";
  * The demo path (PROJECT_PLAN.md §5) in mock mode: overview → the failed run → its investigation →
  * a fact's evidence → the exact step, highlighted in the waterfall.
  *
- * Every expected value is read from the contract fixtures the mock adapter serves, so the test
+ * Every expected value is read from the sample data the mock adapter serves, so the test
  * follows the data instead of repeating it.
  */
-const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "..", "contract", "fixtures", `${name}.json`), "utf8")) as T;
+const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "mocks", "sample-data", `${name}.json`), "utf8")) as T;
 
 const investigation = fixture<Investigation>("investigations.get.confirmed");
 const report = investigation.report!;

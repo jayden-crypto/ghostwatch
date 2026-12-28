@@ -1,19 +1,15 @@
-"""Contract conformance.
+"""Every response has exactly the shape its schema says.
 
-Three layers, all using the same strict schemas:
+Two layers, both using the same strict schemas:
 1. The schemas themselves reject drift: a missing key, an extra key, a wrong type, a bad id, a
    timestamp that is not UTC-milliseconds-Z, an unknown enum value.
-2. Every response the running API produces validates against them.
-3. Every file in contract/fixtures/ validates against them.
-
-Because the schemas forbid extra keys and require every key, a fixture and a live response that
-both validate have identical key sets, except inside the fields the contract types as free-form JSON.
+2. Every response the running API produces validates against them. The schemas forbid extra keys and require
+   every key.
 """
 
 import copy
 import json
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,7 +17,6 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
-from app.config import REPO_ROOT
 from app.models import Execution
 from app.schemas.agents import Agent
 from app.schemas.anomalies import Anomaly
@@ -37,24 +32,8 @@ from tests import contract_examples as examples
 from tests import events as ev
 from tests.events import new_step_id, post_events
 from tests.factories import make_anomaly
-from tests.fixture_map import schema_for
 
-FIXTURE_DIR = REPO_ROOT / "contract" / "fixtures"
-FIXTURES = sorted(FIXTURE_DIR.glob("*.json")) if FIXTURE_DIR.is_dir() else []
-
-# Contract §3-§11 plus the error envelope: each needs at least one fixture.
-FIXTURE_RESOURCES = {
-    "agents",
-    "executions",
-    "stats",
-    "anomalies",
-    "investigations",
-    "replays",
-    "health",
-    "error",
-}
-
-# Keys whose values the contract types as arbitrary JSON or a free-form object.
+# Keys whose values the schemas type as arbitrary JSON or a free-form object.
 FREE_FORM = {"metadata", "input", "output", "payload", "params", "observed", "expected", "details"}
 
 
@@ -393,24 +372,3 @@ def test_live_responses_validate_against_the_contract(
     for response, status in errors:
         assert response.status_code == status, response.text
         validate(ErrorEnvelope, response.content)
-
-
-def test_fixture_directory_state() -> None:
-    if not FIXTURES:
-        pytest.skip("contract/fixtures/ has no fixtures yet: X1 (#2) has not merged")
-    covered = {path.name.split(".")[0] for path in FIXTURES}
-    missing = FIXTURE_RESOURCES - covered
-    assert not missing, f"no fixture for these contract resources: {sorted(missing)}"
-
-
-@pytest.mark.parametrize("path", FIXTURES, ids=[path.name for path in FIXTURES])
-def test_fixture_matches_the_contract(path: Path) -> None:
-    adapter = schema_for(path.name)
-    assert adapter is not None, (
-        f"{path.name} is not mapped to a schema. Name fixtures <resource>.<operation>[.<variant>].json "
-        "and map new operations in tests/fixture_map.py."
-    )
-    try:
-        adapter.validate_json(path.read_bytes(), strict=True)
-    except ValidationError as exc:
-        pytest.fail(f"{path.name} does not match the contract:\n{exc}")

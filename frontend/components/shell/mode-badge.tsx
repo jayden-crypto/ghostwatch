@@ -18,7 +18,7 @@ export function ModeBadge() {
             MOCK DATA
           </span>
         </TooltipTrigger>
-        <TooltipContent side="bottom">Everything on screen comes from contract fixtures, not from a backend.</TooltipContent>
+        <TooltipContent side="bottom">Everything on screen is sample data, not from a backend.</TooltipContent>
       </Tooltip>
     );
   }

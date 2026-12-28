@@ -1,4 +1,4 @@
-/** The live adapter: `fetch` against NEXT_PUBLIC_API_BASE_URL, exactly as contract/API_CONTRACT.md describes. */
+/** The live adapter: `fetch` against NEXT_PUBLIC_API_BASE_URL, as docs/API.md describes. */
 import type { GhostwatchApi } from "./client";
 import { API_BASE_URL } from "./config";
 import { ApiError, parseErrorEnvelope } from "./errors";

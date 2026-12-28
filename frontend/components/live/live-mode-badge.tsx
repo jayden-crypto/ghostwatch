@@ -9,7 +9,7 @@ export function LiveModeBadge() {
   return (
     <span
       data-testid="mode-badge"
-      title="Everything on screen comes from contract fixtures, not from a backend."
+      title="Everything on screen is sample data, not from a backend."
       className="rounded-sm border border-timed-out/50 px-1.5 py-0.5 font-mono text-[11px] font-medium tracking-wider text-timed-out"
     >
       MOCK DATA

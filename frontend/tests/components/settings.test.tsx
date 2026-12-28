@@ -39,11 +39,11 @@ beforeEach(() => {
 });
 
 describe("data source", () => {
-  it("says mock data is fixtures, and that the API URL is not in use", () => {
+  it("says mock data is sample data, and that the API URL is not in use", () => {
     renderSettings("mock");
     const source = panel("Data source");
     expect(field(source, "Mode").getByText("Mock")).toBeInTheDocument();
-    expect(field(source, "Mode").getByText(/contract fixtures/)).toBeInTheDocument();
+    expect(field(source, "Mode").getByText(/sample data/)).toBeInTheDocument();
     expect(field(source, "API base URL").getByText(BASE_URL)).toBeInTheDocument();
     expect(field(source, "API base URL").getByText("Configured, but not used in mock mode.")).toBeInTheDocument();
     expect(source.getByLabelText("Environment variables for the data source")).toHaveTextContent(`NEXT_PUBLIC_API_MODE=mock NEXT_PUBLIC_API_BASE_URL=${BASE_URL}`);

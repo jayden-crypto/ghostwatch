@@ -6,7 +6,7 @@ import { expect as baseExpect, test } from "@playwright/test";
  */
 const expect = baseExpect.configure({ timeout: 15_000 });
 
-// A finished controllable run seeded from contract/fixtures (interventions.list.finished).
+// A finished controllable run seeded from mocks/sample-data (interventions.list.finished).
 const finished = "/executions/exe_0000000000000000000000000000006b";
 
 test("the dashboard's control tab links each confirmation to its raw event", async ({ page }) => {

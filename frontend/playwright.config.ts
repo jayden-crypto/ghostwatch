@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 /**
  * End-to-end smoke tests (F13). They drive a production build of the dashboard in mock mode, so
- * they need no backend: every response comes from contract/fixtures through lib/api/mock.ts.
+ * they need no backend: every response comes from mocks/sample-data through lib/api/mock.ts.
  *
  * The same build is also started in share-only mode (`npm run start:share`), in front of a fake share
  * gateway, for e2e/share-only.spec.ts. Playwright starts the servers in this order and waits for each,

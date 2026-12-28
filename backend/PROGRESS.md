@@ -1,4 +1,4 @@
-# Backend progress — updated 2026-12-27
+# Backend progress — updated 2026-12-28
 
 ## Status (v1, on `main`): every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
 
@@ -52,11 +52,12 @@ v1 is saved as the tag `ghostwatch-v1` and the `archive/*-v1` branches. Multipla
   - **Investigations** say the same figure next to the baseline: "This execution took 10000 ms over 2 steps, or 5000 ms without pauses and the time before its first step." Nothing changes for runs that nobody can join.
   - 823 backend and 66 SDK tests pass (macOS).
 - **The control bar** (A5, Adit's PR #71, 603021e) was tested at d8ca12a on real runs, on macOS with Chrome: pause, instruct and resume; a lost answer sent again counts once; a click on an outdated page is refused; after an expired pause (limit set to 6 s) the refund shows as "Blocked by a pause" and Resume works; viewers get no buttons. State changes were on every screen within 0.6 s and never before the API had them.
-- **Who is on a run right now** (J10, contract v1.4 §13 and §14, branch `feature/jayden-mp-presence`, 2026-12-27): `POST /share/heartbeat` for a page to say "I am here", and `GET /executions/{execution_id}/presence` for the dashboard. The contract didn't change.
+- **Who is on a run right now** (J10, contract v1.4 §13 and §14; #80, 5ab2dcb, approved by Adit, merged 2026-12-28): `POST /share/heartbeat` for a page to say "I am here", and `GET /executions/{execution_id}/presence` for the dashboard. The contract didn't change.
   - **Here** means heard from in the last 30 s: joining, a heartbeat, or any other POST, also one that is refused. Somebody whose link has ended, or whose browser joined through another link, is gone at once.
-  - **For the frontend (A9):** `/live` sends no heartbeat yet, so until it does, everybody counts as away 30 s after joining or their last request. The page's rules are in §13: a heartbeat when it opens, every 10 s while it is visible, and at once when it becomes visible again. Presence never wakes a stream; a page reads it from its own heartbeat's answer.
+  - **For the frontend (A9):** `/live` sends no heartbeat yet, so until it does, everybody counts as away 30 s after joining or their last request. The page's rules are in the plan's section 10: a heartbeat when it opens, every 10 s while it is visible, and at once when it becomes visible again. Presence never wakes a stream; a page reads it from its own heartbeat's answer.
+  - **From Adit's review, for A9:** a `/live` tab still open on a first run sends the cookie of the run its browser joined later, so it would get that run's data; the heartbeat's `execution_id` shows it. If the new design shows people who are away, Adit's side wants the backend to send them. That is a contract change, and nobody has decided on it.
   - **`lease_remaining_ms` is right, but nobody can act on it:** at 0, others may take control by the contract, and `POST /share/control/request` isn't built (J11). So don't offer "take control" yet. A controller whose browser joined through another link shows as away but stays the `controller` until J11.
-  - **Migration 0004** (two columns on `participants`), tried up and down on a copy of the demo database with 187 participants. Once a database is at 0004, code from before it can't start on it (`alembic upgrade head` doesn't know the revision). Jayden's demo database is still at 0003.
+  - **Migration 0004** (two columns on `participants`), tried up and down on a copy of the demo database with 187 participants. Once a database is at 0004, code from before it can't start on it (`alembic upgrade head` doesn't know the revision). Jayden's demo database is still at 0003 and moves up at the next `share_stack` start.
   - **Checked** on macOS on a real scripted run, with three pretend people going through the share page's own server: the one who sent nothing was away after 30 s, the controller went away and came back by pressing pause, and 21 heartbeats caused no stream frame. A heartbeat took 14 ms (median of 30). Not tried: a real page, and through the tunnel.
   - 838 backend and 66 SDK tests pass (macOS).
 - **The scripted demo agent is slower on purpose** (2026-12-27, #78, 3e333f8, approved by Adit): the pretend model takes 7 s per answer instead of 1.2 s, so a run works for 72 s instead of 24 s. In the remote test it was over before anybody had pressed Pause. The run now waits 60 minutes for people instead of 15.
@@ -116,14 +117,27 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
 - **Terms**, read on 2026-12-25: Funnel is in every plan and still in beta. Its bandwidth is limited, without a published number. The free plan is for non-commercial use only.
 - **Since then:** Ghostwatch and the forwarder through the tunnel, with one phone and then with both developers (J8, above).
 
+- **The API contract is gone** (Jayden's decision with Adit, 2026-12-28, branch `feature/jayden-mp-no-contract`). No endpoint, response or page changed, only the texts that named it.
+  - **Deleted:** `contract/API_CONTRACT.md` and the backend's tests of the frontend's sample data (`fixture_map.py`). Last version: `git show 5ab2dcb:contract/API_CONTRACT.md`.
+  - **Moved:** the 189 files of `contract/fixtures/` to `frontend/mocks/sample-data/`, because mock mode and the frontend's tests run on them. The rules for what M2 still lacks are in `docs/MULTIPLAYER_PLAN.md`, section 10.
+  - **Now unchecked:** whether the frontend's types and sample data match what the backend sends. `CONTRIBUTING.md`, "Changing the API", says what to do instead.
+  - **Still checked:** every response against its schema, and in `test_openapi.py` which endpoints exist, which need the key and what the share gateway serves. That list is written by hand now; it was compared with the contract's before the file went.
+  - **Not cleaned up:** about 200 comments still say "contract" or give a § number, and the schemas' base class is still `ContractModel`.
+  - 648 backend (190 tests about the contract went with it) and 66 SDK tests pass, and in the frontend typecheck, lint, 333 unit and 63 e2e tests (macOS, Chrome).
+
 ## Next up
-- Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77) and the slower demo agent (#78) are merged. With both and the new rules for who works where (#79, 0e02b4c) in `multiplayer`, 823 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
-- **Contract v1.4 (J9) is merged** into `multiplayer` (#66, 396f105, 2026-12-26), with both sides' types and the forwarder's new paths. 806 backend tests pass on it. Presence is built (J10, above). What the rest of M2 needs in the backend:
-  - **It changes one v1.3 rule:** several people may join with a controller link, and one of them has control at a time.
-  - the four endpoints in `NOT_IMPLEMENTED` and `SHARE_NOT_IMPLEMENTED` (`backend/tests/test_openapi.py`), and `control_requests`, which is always `[]` for now;
+- Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
+- **The rest of M2:** the rules are in `docs/MULTIPLAYER_PLAN.md`, section 10 (from #66, 396f105, with both sides' types and the forwarder's paths). Presence is built (J10, above). What the backend still needs:
+  - **It changes one M1 rule:** several people may join with a controller link, and one of them has control at a time.
+  - the four endpoints in `NOT_IMPLEMENTED` (`backend/tests/test_openapi.py`), and `control_requests`, which is always `[]` for now;
   - several people with controller rights and one in control: drop the unique indexes `uq_share_links_one_controller` and `uq_participants_one_controller`, and return `409 not_in_control`;
   - evidence of kind `intervention` in investigations. (`duration_spike.v3` is built, above.)
   - `docs/API.md` lists the same under "Not implemented".
+- **After M2: agents that don't use our SDK** (Adit's proposal, 2026-12-28; nothing is built). The order: measure what the SDK costs per step, make pausing faster, then Claude Code hooks, a model gateway, framework adapters and OpenTelemetry intake. Jayden agreed to its four decisions the same day, with two additions that Adit hasn't confirmed yet:
+  - **Extra processes** (a local listener for hooks, later a model gateway) will be allowed. Addition: multiplayer still may not cost money, and the gateway gets its own yes before it is built, because it sees prompts and API keys. `CLAUDE.md` and `docs/MULTIPLAYER_PLAN.md` don't say so yet; they change when that work starts.
+  - **When:** after M2.
+  - **Framework adapters** are optional extras of the SDK package, so the core keeps no dependencies.
+  - **Cost per step:** as low as possible, without a fixed number. It is measured first, then CI fails a change that makes it worse. Addition: with a margin, because CI machines vary in speed.
 - **Blank id pages in the dashboard (Adit's flaky `no-frames` e2e test): looked at on macOS on 2026-12-26, trigger not found.** Adit's side owns it. Production build of #68 merged with `multiplayer`, Chrome:
   - Not reproduced: three runs of the real Playwright setup (48, 20 and 48 pass), about 165 loads at normal speed, six forced arrival orders, and heavy load (up to 8.6 s, all recovered). The server's HTML was the same in all 460 requests.
   - The four id pages are a static shell: `main` stays empty until the scripts and one extra request (`?_rsc=`) have arrived. At the test's 5 s limit a slow page and a broken one look the same, so "empty main" does not rule out slowness.
@@ -143,7 +157,7 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
 
 ## Not verified
 - The Fable provider has never called the real API: it is tested with a fake client only. Needs `ANTHROPIC_API_KEY` and `LLM_PROVIDER=fable` in `.env`.
-- One fixture investigation (`contract/fixtures/`, from Adit's PR #35, merged to `main` as 36e3390) has provider `fable` to exercise that UI state; it is example data, not a real model run.
+- One sample investigation (`frontend/mocks/sample-data/`, from Adit's PR #35, merged to `main` as 36e3390) has provider `fable` to exercise that UI state; it is example data, not a real model run.
 - The frontend reached `main` with PR #38 (squash b36be58). Against this backend it has been run only along the demo path (`docs/DEMO_SCRIPT.md`, 2026-11-17, Chromium in the Claude desktop app's browser pane, dev server): Overview, Agents, Anomalies, the trace page with its Investigation tab, the Replay dialog in both modes and the replay comparison. No console errors and no unexpected API errors. On 2026-11-18 a production build of `main` (fe86776) was checked against a scratch backend on port 8001: the five list pages, some filters across a reload, Acknowledge, Resolve and Reopen (API side), Overview, agent detail and the other trace tabs. On 2026-11-21 demo steps 1–7 ran in order on a production build of 4ac9ad6. On 2026-11-23 every F12 (#28) item Adit listed was checked live on a production build of `main` (3a170d2) against a scratch backend, and one authorized live replay ran through the real API and worker. Its `submit_invoice` ran for real against the demo's fake invoice service. The rest of #28's criteria (empty database, 422 and backend-down error states, a running execution and a queued investigation updating live) followed the same day after Adit's review of #48. What was and was not covered is in the script's log, after the 2026-11-18 list. Adit closed F12 (#28) on 2026-11-23.
 
 ## How to run
@@ -206,7 +220,7 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
 - OpenAPI: FastAPI's default validation-error schema is removed; every documented error is the envelope.
 - Tooling: tests use `httpx2`; pytest treats warnings as errors; long literal lines are allowed in tests.
 
-## Contract change requests (none open)
+## Contract change requests (history: there is no contract since 2026-12-28)
 - **v1.3, multiplayer M1**: approved by both and merged into `multiplayer` on 2026-12-25 (#63, 13974c3), with Adit's three fixes: §14 on refreshing `sdk_last_poll_at`, the fixtures README on who authors the files, and squash-merging with both as co-authors. Tested before Adit's commit: 781 backend tests, and in a copy of the frontend with stand-ins for Adit's part, `validate-fixtures`, typecheck, lint, 195 unit and 42 e2e tests. What version 4 added:
   - §13/§14 `StreamHint.control_revision` (Q1, instead of `last_delivered_ordinal`): goes up when anything in `RunControl` or an intervention changes, except `sdk_last_poll_at`. It never goes down. A controller link that expires shows with the stream's next frame, at most 15 s later.
   - §13 `ping` (Q4): a real event with a `StreamHint`.

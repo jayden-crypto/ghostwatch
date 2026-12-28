@@ -1,9 +1,7 @@
 # Ghostwatch API
 
-Human-readable reference for the backend. Two other documents matter more than this one when they disagree:
-
-- [`contract/API_CONTRACT.md`](../contract/API_CONTRACT.md) is the source of truth for every request and response shape.
-- `http://localhost:8000/docs` is the live OpenAPI page, generated from the running code.
+Human-readable reference for the backend. The code decides: `http://localhost:8000/docs` is the live OpenAPI page,
+generated from the running code, and it is right when the two disagree.
 
 Every example below is a real response from a local instance seeded with `demo/seed.py --all`, captured by
 `backend/scripts/api_docs.py`. Responses are shortened mechanically: lists show their first items followed by
@@ -177,7 +175,7 @@ curl -s "http://localhost:8000/api/v1/health"
 
 ## Agents
 
-Contract §3. `stats` is computed from stored executions and anomalies on every request.
+`stats` is computed from stored executions and anomalies on every request.
 
 - `success_rate` = completed / (completed + failed + timed_out) over all of the agent's executions; `null` when none has finished.
 - `health` uses the agent's last 20 terminal executions and its open anomalies: `failing` below 50 % success or with an open `critical` anomaly; `degraded` below 90 % or with an open `high` anomaly; `idle` with no executions; otherwise `healthy`. So an agent can show a high all-time `success_rate` and still be `failing`.
@@ -313,8 +311,6 @@ curl -s "http://localhost:8000/api/v1/agents?health=failing,degraded&sort=name"
 One agent, in the same shape as a list item. `404` if unknown.
 
 ## Executions
-
-Contract §4.
 
 ### `POST /executions` 🔑
 
@@ -456,13 +452,13 @@ no price, so every demo run shows `null`.
 
 ## Event ingestion
 
-Contract §5. Events are the only way an execution's state changes. The `events` table is append-only and is
+Events are the only way an execution's state changes. The `events` table is append-only and is
 the evidence everything else is derived from.
 
 ### `POST /executions/{execution_id}/events` 🔑
 
 Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 1, increases per execution),
-`type`, `timestamp` and a `payload` whose shape depends on the type (contract §5).
+`type`, `timestamp` and a `payload` whose shape depends on the type.
 
 - Events are applied in `seq` order, whatever their order in the batch.
 - A `seq` already stored for the execution is counted in `duplicates` and skipped. Resending a batch is
@@ -536,8 +532,6 @@ curl -s -X POST "http://localhost:8000/api/v1/executions/exe_2db9afa947314eb0809
 ```
 
 ## Traces
-
-Contract §6.
 
 ### `GET /executions/{execution_id}/trace`
 
@@ -774,7 +768,7 @@ curl -s "http://localhost:8000/api/v1/executions/exe_e28657e215614f088fc16beff34
 
 ## Stats
 
-Contract §7. A window is a whole number of UTC-aligned buckets ending with the current one: `24h` is this hour
+A window is a whole number of UTC-aligned buckets ending with the current one: `24h` is this hour
 and the 23 before it, `7d` is today and the 6 days before it, `30d` likewise.
 
 ### `GET /stats/overview?window=24h|7d|30d`
@@ -841,7 +835,7 @@ curl -s "http://localhost:8000/api/v1/stats/timeseries?window=7d"
 
 ## Anomalies
 
-Contract §8. Eight deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
+Eight deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
 `unexpected_pattern`. Their thresholds are constants in `backend/app/services/anomaly/thresholds.py`.
 
@@ -964,7 +958,7 @@ curl -s -X PATCH "http://localhost:8000/api/v1/anomalies/anm_4b0854e14dff4facb3b
 
 ## Investigations
 
-Contract §9. A report separates three things:
+A report separates three things:
 
 - **Facts** are produced by code from stored data. Each has evidence pointing at the step, execution or
   anomaly it came from, with excerpts copied verbatim.
@@ -1164,7 +1158,7 @@ curl -s -X POST "http://localhost:8000/api/v1/investigations/exe_ffaad5cba9d34af
 
 ## Replays
 
-Contract §10. The backend never runs agent code. A replay is a request that a **replay worker** picks up: a
+The backend never runs agent code. A replay is a request that a **replay worker** picks up: a
 process that has the agent's code and the SDK (`ghostwatch.ReplayWorker`; for the demo,
 `cd demo && uv run python replay.py worker`). The worker runs the agent again with the original input, as a
 new execution linked to the original. Until a worker is running, a replay stays `pending`.
@@ -1389,7 +1383,7 @@ and sends its events as usual; when that execution ends, the replay becomes `com
 
 ## Run control
 
-Contract §14. People can pause a running agent, resume it and send it instructions, if the run was started with
+People can pause a running agent, resume it and send it instructions, if the run was started with
 `controllable: true`. Everything they do is stored as an **intervention**: who, what, when, the state before and
 after, and when the agent received and confirmed it.
 
@@ -1715,7 +1709,7 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 
 ## Share API
 
-Contract §13. This is what the page behind a share link uses. The **share gateway**, a process of its own, serves it
+This is what the page behind a share link uses. The **share gateway**, a process of its own, serves it
 and nothing else: no dashboard endpoint, no `/docs`. No endpoint takes an execution id, because the link decides
 which run it is. It sends no CORS headers: a browser reaches it through the frontend, on the page's own origin.
 
@@ -1917,8 +1911,8 @@ data: {"execution_id":"exe_899562f940d94b41a9c6f9288d7ab8f3","execution_status":
 
 ## Not implemented
 
-Contract v1.4 lets several people hold controller links and hand control over (multiplayer M2). It is agreed but
-not built yet. These endpoints answer `404 not_found`:
+In multiplayer M2 several people can hold controller links and hand control over. The rules are agreed
+(`docs/MULTIPLAYER_PLAN.md`, section 10) but not built yet. These endpoints answer `404 not_found`:
 
 | Endpoint | What it is for |
 |---|---|
@@ -1927,7 +1921,7 @@ not built yet. These endpoints answer `404 not_found`:
 | `POST /share/control/hand-off` 🎟️ | Giving control to somebody else |
 | `GET /share/control/changes` 🎟️ | The same list of changes, for the share page |
 
-Until they are built, these v1.4 rules don't hold either:
+Until they are built:
 
 - A run still has at most one active controller link, for one person: `409 controller_link_exists` and
   `409 controller_link_claimed`.
