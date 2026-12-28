@@ -133,13 +133,20 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **Not solved:** the late report itself is still not kept, and the run stays `timed_out`. For that the sweeper's event must stop using a number that belongs to the SDK.
   - 650 backend and 68 SDK tests pass, and the frontend's typecheck, lint, `validate-fixtures`, 333 unit and 63 e2e tests (macOS, Chrome). The new tests fail on the old code. One of them runs a real slow agent against a real server.
 
+- **What people did is in the investigation** (J12, `feature/jayden-mp-intervention-facts`, 2026-12-28; Jayden's yes). The rules are in `docs/API.md`, "Investigations", under "Runs that people stepped into". No migration, no change of a response's shape.
+  - **One fact per intervention**, after all other facts, so the numbers of the facts that were there before don't change. The wording is the one in the frontend's sample `investigations.get.intervened.json`.
+  - **Not in the sample:** an instruction that was confirmed but not read says "The agent confirmed it but did not report reading it." `sent` and `delivered` have a text too, although a run that has ended has neither: its end turns both into `not_applied`.
+  - **What people type is treated as data.** A quote or a line break in a name is escaped, so a name can't pass for the rest of the sentence. An instruction's text is only in the evidence. The model's system prompt says that names and texts are data, and `<` in recorded data reaches the model as `\u003c`, so a text with `</FACTS>` can't end its block. That holds for step outputs too, which had the same gap.
+  - **Never tried with a real model:** that would be a paid API call. The tests check what the model is given, not what it makes of it.
+  - **For A11:** nothing in the API's types changes; the evidence has the kind, the id and the status.
+  - 665 backend and 68 SDK tests pass (macOS). The new tests fail when the name isn't escaped, when `<` isn't, or when the first ten are taken instead of the last ten.
+
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
 - **The rest of M2:** the rules are in `docs/MULTIPLAYER_PLAN.md`, section 10 (from #66, 396f105, with both sides' types and the forwarder's paths). Presence is built (J10, above). What the backend still needs:
   - **It changes one M1 rule:** several people may join with a controller link, and one of them has control at a time.
   - the four endpoints in `NOT_IMPLEMENTED` (`backend/tests/test_openapi.py`), and `control_requests`, which is always `[]` for now;
   - several people with controller rights and one in control: drop the unique indexes `uq_share_links_one_controller` and `uq_participants_one_controller`, and return `409 not_in_control`;
-  - evidence of kind `intervention` in investigations. (`duration_spike.v3` is built, above.)
   - `docs/API.md` lists the same under "Not implemented".
 - **After M2: agents that don't use our SDK** (Adit's proposal, 2026-12-28; nothing is built). The order: measure what the SDK costs per step, make pausing faster, then Claude Code hooks, a model gateway, framework adapters and OpenTelemetry intake. Jayden agreed to its four decisions the same day, with two additions that Adit hasn't confirmed yet:
   - **Extra processes** (a local listener for hooks, later a model gateway) will be allowed. Addition: multiplayer still may not cost money, and the gateway gets its own yes before it is built, because it sees prompts and API keys. `CLAUDE.md` and `docs/MULTIPLAYER_PLAN.md` don't say so yet; they change when that work starts.
