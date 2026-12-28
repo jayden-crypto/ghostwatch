@@ -33,5 +33,9 @@ export function PresenceRow({ executionId, running, control }: { executionId: ID
 
   if (!running || !presence.data || presence.isError || !isPresenceFresh(presence.dataUpdatedAt, now)) return null;
   // The API keeps the last controller after the run ends, so it is only said while the run is running.
-  return <PeopleHere people={presence.data.people} controllerId={control?.controller?.id ?? null} youId={null} />;
+  return (
+    <div className="shrink-0 px-6 pb-3">
+      <PeopleHere people={presence.data.people} controllerId={control?.controller?.id ?? null} youId={null} />
+    </div>
+  );
 }
