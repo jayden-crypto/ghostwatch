@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import subprocess
@@ -278,6 +279,25 @@ def test_a_pause_that_is_lost_blocks_tools_called_from_a_pool(live: StubApi, too
     assert tools.calls == ["lookup"]
     assert gw.flush() is True
     assert control_events(live.events()) == ["paused", "pause_expired"]
+
+
+def test_a_pause_that_is_lost_blocks_async_tools(live: StubApi) -> None:
+    ran = []
+
+    @gw.tool
+    async def refund() -> None:
+        ran.append("refund")
+
+    async def agent() -> None:
+        with gw.execution(controllable=True, max_pause_s=0.2, unreachable_s=FOREVER):
+            call = refund()  # made before the pause, but it only starts when it is awaited
+            live.command("pause")
+            polled(live)
+            with pytest.raises(gw.SideEffectBlocked):
+                await call
+
+    asyncio.run(agent())
+    assert ran == []
 
 
 def test_a_run_that_ends_during_a_hold_releases_its_other_threads(live: StubApi, tools: Tools) -> None:
