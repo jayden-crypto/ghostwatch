@@ -617,6 +617,7 @@ def test_a_warning_says_which_address_did_not_take_the_events(
             with gw.execution():
                 pass
             gw.flush(timeout=0.3)
+            assert wait_for(lambda: caplog.records)  # the request may take longer than the flush waited
         return " ".join(record.message for record in caplog.records)
 
     nobody = "http://127.0.0.1:9/api/v1"
