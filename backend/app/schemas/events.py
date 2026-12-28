@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from app.schemas.common import (
+    MAX_EXACT_INTEGER,
     MAX_INTEGER,
     ContractModel,
     EventId,
@@ -80,13 +81,13 @@ class ControlPausedPayload(ContractModel):
 
 class ControlResumedPayload(ContractModel):
     intervention_id: InterventionId
-    paused_ms: int = Field(ge=0)
+    paused_ms: int = Field(ge=0, lt=MAX_EXACT_INTEGER)
 
 
 class ControlPauseExpiredPayload(ContractModel):
     intervention_id: InterventionId
     reason: PauseExpiryReason
-    paused_ms: int = Field(ge=0)
+    paused_ms: int = Field(ge=0, lt=MAX_EXACT_INTEGER)
 
 
 class ControlInstructionReceivedPayload(ContractModel):

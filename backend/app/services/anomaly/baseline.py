@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Exists, exists, func, select
+from sqlalchemy import BigInteger, Exists, cast, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -152,14 +152,15 @@ def load_uncounted_time(session: Session, execution: Execution) -> UncountedTime
     if first_step is None:
         return UncountedTime(paused_ms=control.paused_ms)
     # A hold that ended before the first step is in `paused_ms` already.
+    paused_ms = cast(Event.payload["paused_ms"].astext, BigInteger)
     held_ms = session.scalar(
-        select(func.coalesce(func.sum(Event.payload["paused_ms"].as_integer()), 0)).where(
+        select(func.coalesce(func.sum(paused_ms), 0)).where(
             Event.execution_id == execution.id,
             Event.type.in_(["control.resumed", "control.pause_expired"]),
             Event.timestamp <= first_step,
         )
     )
-    wait_ms = max(milliseconds_between(execution.started_at, first_step) - held_ms, 0)
+    wait_ms = max(milliseconds_between(execution.started_at, first_step) - int(held_ms), 0)
     return UncountedTime(paused_ms=control.paused_ms, wait_ms=wait_ms)
 
 
