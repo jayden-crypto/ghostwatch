@@ -500,6 +500,28 @@ def test_flush_ends_early_when_there_is_no_time_for_another_try(sdk: StubApi) ->
     assert time.monotonic() - started < 0.4
 
 
+def test_a_warning_says_which_address_did_not_take_the_events(
+    api: StubApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    def warnings(url: str) -> str:
+        caplog.clear()
+        gw.init(agent=AGENT, api_url=url, api_key=API_KEY, flush_interval=60, timeout=1)
+        with caplog.at_level(logging.WARNING, logger="ghostwatch"):
+            with gw.execution():
+                pass
+            gw.flush(timeout=0.3)
+        return " ".join(record.message for record in caplog.records)
+
+    nobody = "http://127.0.0.1:9/api/v1"
+    assert f"unreachable at {nobody}/agents" in warnings(nobody)
+    api.outage = 404  # what a real server says when the address lacks its /api/v1
+    assert f"HTTP 404 from {api.url}/agents" in warnings(api.url)
+    api.outage = 500
+    broken = warnings(api.url)
+    assert f"HTTP 500 from {api.url}/agents" in broken
+    assert "unreachable" not in broken  # it answered
+
+
 def test_a_rejected_batch_stops_recording_that_run_only(
     sdk: StubApi, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -543,7 +565,7 @@ def test_a_run_that_ghostwatch_timed_out_keeps_its_log_lines(
     dropped = 1 if first == "step" else 2
     assert [record.message for record in caplog.records] == [
         f"Ghostwatch: dropped {dropped} event(s) of a run and records only its log lines from now on: "
-        f"HTTP 409 from /executions/{run.id}/events: timed out"
+        f"HTTP 409 from {sdk.url}/executions/{run.id}/events: timed out"
     ]
 
 
@@ -652,6 +674,26 @@ def test_a_cancelled_async_tool_is_not_recorded_as_completed(sdk: StubApi) -> No
     assert "step.completed" not in types(sdk.events())
     (failed,) = [event for event in sdk.events() if event["type"] == "step.failed"]
     assert failed["payload"]["error"]["type"] == "CancelledError"
+
+
+def test_a_decorator_that_hides_an_async_tool_is_named(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    def other_decorator(function: Any) -> Any:
+        return lambda amount: function(amount)
+
+    @gw.tool(name="refund")
+    @other_decorator
+    async def refund(amount: int) -> int:
+        return amount
+
+    async def agent() -> list[int]:
+        with gw.execution():
+            return [await refund(1), await refund(2)]
+
+    assert asyncio.run(agent()) == [1, 2]
+    (record,) = caplog.records
+    assert "refund returned something to be awaited" in record.message
 
 
 def test_a_decorated_async_function_is_still_one_and_works_outside_a_run() -> None:

@@ -82,6 +82,37 @@ class Transport:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._urlopen = urllib.request.urlopen
+
+    def start_over_in_child(self) -> None:
+        """This process is a fork. The parent sends what was waiting, and its sender may have held the locks."""
+        self._states, self._by_run = [], {}
+        self._buffer_lock, self._drain_lock = threading.Lock(), threading.Lock()
+        self._wake, self._stop = threading.Event(), threading.Event()
+        self._thread = None
+        self._urlopen = self._first_urlopen_in_child
+
+    def _first_urlopen_in_child(self, request: urllib.request.Request, *, timeout: float) -> Any:
+        """What `urlopen` does, without two things that a forked process may not survive.
+
+        macOS crashes one that asks the system for its proxies, so this takes those in the environment. And if
+        the parent was setting up TLS when it forked, doing so here can wait forever, so this does it only for
+        an https address, and never in the fork itself.
+        """
+        opener = urllib.request.OpenerDirector()
+        opener.add_handler(urllib.request.ProxyHandler(urllib.request.getproxies_environment()))
+        for handler in (
+            urllib.request.HTTPHandler,
+            urllib.request.HTTPDefaultErrorHandler,
+            urllib.request.HTTPRedirectHandler,
+            urllib.request.HTTPErrorProcessor,
+            urllib.request.UnknownHandler,
+        ):
+            opener.add_handler(handler())
+        if self.api_url.startswith("https:"):
+            opener.add_handler(urllib.request.HTTPSHandler())
+        self._urlopen = opener.open
+        return opener.open(request, timeout=timeout)
 
     # -- called from the agent's threads: must be quick and must not raise ---------------------
 
@@ -121,7 +152,7 @@ class Transport:
     def flush(self, timeout: float = 5.0) -> bool:
         """Send everything that is waiting, trying again while Ghostwatch is unreachable and `timeout` allows.
 
-        Returns True if nothing is left. An agent often ends right after this, so there may be no later try.
+        Returns True if nothing is waiting any more: it was sent, or dropped with a warning. An agent often ends right after this, so there may be no later try.
         """
         deadline = time.monotonic() + timeout
         if not self._drain_lock.acquire(timeout=timeout):
@@ -216,7 +247,8 @@ class Transport:
                 state.next_attempt = time.monotonic() + min(delay, MAX_RETRY_DELAY)
                 if state.failures == 1:
                     logger.warning(
-                        "Ghostwatch is unreachable (%s); the agent continues, events will be retried", exc
+                        "Ghostwatch does not take events right now (%s); the agent continues, events will be retried",
+                        exc,
                     )
 
     def _keep_only_logs(self, state: _RunState, refusal: _AlreadyEnded) -> None:
@@ -272,18 +304,18 @@ class Transport:
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with self._urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
             error = _error_body(exc)
-            message = f"HTTP {exc.code} from {path}: {error.get('message') or 'no error body'}"
+            message = f"HTTP {exc.code} from {self.api_url}{path}: {error.get('message') or 'no error body'}"
             if exc.code >= 500 or exc.code == 429:
                 raise _Unavailable(message) from None
             if error.get("code") == "execution_already_terminal":
                 raise _AlreadyEnded(message, (error.get("details") or {}).get("rejected_seq")) from None
             raise _Rejected(message) from None
         except (OSError, ValueError) as exc:  # connection refused, DNS, timeout, bad JSON
-            raise _Unavailable(f"{type(exc).__name__}: {exc}") from None
+            raise _Unavailable(f"unreachable at {self.api_url}{path}: {type(exc).__name__}: {exc}") from None
 
 
 def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
@@ -296,6 +328,9 @@ def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
 
 class NullTransport:
     """Used before `init()`: the agent still runs, nothing is recorded."""
+
+    def start_over_in_child(self) -> None:
+        pass
 
     def open(self, run: Any) -> None:
         return None
