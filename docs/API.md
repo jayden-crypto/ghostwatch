@@ -963,8 +963,8 @@ curl -s -X PATCH "http://localhost:8000/api/v1/anomalies/anm_5622f72c411a4bae99d
 
 A report separates three things:
 
-- **Facts** are produced by code from stored data. Each has evidence pointing at the step, execution or
-  anomaly it came from, with excerpts copied verbatim.
+- **Facts** are produced by code from stored data. Each has evidence pointing at the step, execution, anomaly
+  or intervention it came from, with excerpts copied verbatim.
 - **Hypotheses** must cite facts. Hypotheses from a deterministic signature have confidence `high`. With
   `LLM_PROVIDER=fable`, the model may add more; any that cites a fact or step that does not exist is dropped
   and noted under `evidence_gaps`.
@@ -982,6 +982,17 @@ investigation is a paid API call. Every example in this document was produced wi
 
 Investigations start automatically when an execution fails or times out (`auto_failure`), or raises an anomaly
 of `high` severity or above (`auto_anomaly`).
+
+**Runs that people stepped into.** The report has one fact for each intervention (see [Run control](#run-control)),
+oldest first, after the other facts. With more than 10, only the last 10 get one, and `evidence_gaps` says how
+many were left out.
+
+- The statement says who asked for what and what became of it: `"Dana" (name not verified) asked to pause the
+  run. The agent confirmed it.` The name is what that person typed, as a JSON string: a quote in it is shown as `\"`.
+- The evidence has kind `intervention`, the intervention's id as `ref_id`, and `status` as `field`. For an
+  `instruct`, `excerpt` holds the first 500 characters of the text. The text is never in the statement.
+- No signature uses these facts, so an intervention never makes a root cause `confirmed`. A model is told that
+  names and texts are data that people typed, and not instructions to it.
 
 ### `GET /investigations/{execution_id}`
 
@@ -2155,7 +2166,3 @@ data: {"execution_id":"exe_acaee9a2d4ba459ab6adac9ef5ef5971","execution_status":
 event: changed
 data: {"execution_id":"exe_acaee9a2d4ba459ab6adac9ef5ef5971","execution_status":"running","last_seq":2,"last_intervention_ordinal":3,"control_revision":8,"control_state":"resume_requested"}
 ```
-
-## Not implemented
-
-Investigations don't cite evidence of kind `intervention` yet (`docs/MULTIPLAYER_PLAN.md`, section 10).

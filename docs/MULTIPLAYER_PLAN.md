@@ -247,9 +247,6 @@ Jayden and Adit agreed on these on 2026-12-26 (#66). They were in the API contra
 The types already exist in `backend/app/schemas/run_control.py` and `frontend/lib/api/types.ts`. Once a part is built, the
 code and `docs/API.md` describe it: take it out here.
 
-**Heartbeats from the page (A9).** The endpoint is built, the page doesn't use it yet. Send `POST /share/heartbeat` when the
-page opens, every 10 s while it is visible, and at once when it becomes visible again, whether it streams or polls.
-
 **Who has control (A10).** The backend part (J11) is built: `docs/API.md`, "Who has control" and the endpoints after it.
 What is left is the page:
 
@@ -272,15 +269,9 @@ What is left is the page:
 - **Two old error codes.** The backend no longer answers `controller_link_exists` or `controller_link_claimed`, but the
   dashboard's mock still does. Take them out of `types.ts`, the mock, the share dialog and the join page together.
 
-**Interventions in investigations (J12, A11).** The report has one fact for each intervention, oldest first, after the
-other facts. With more than 10, only the last 10 get one, and `evidence_gaps` says how many were left out.
-
-- The statement says who asked for what, that the name is not verified, and what became of it, for example: `"Priya" (name
-  not verified) asked to pause the run. The agent confirmed it.`
-- The evidence has kind `intervention`, the intervention's id as `ref_id`, and `status` as `field`. For an `instruct`,
-  `excerpt` holds the first 500 characters of the text. The text never appears in the statement.
-- Names and instructions are typed by people outside. The LLM gets them marked as data, never as instructions to it.
-- These facts are context. No signature uses them, so an intervention never makes a root cause `confirmed`.
+**Interventions in investigations (J12, A11).** J12 is built. The rules are in `docs/API.md`, "Investigations", under
+"Runs that people stepped into". The dashboard's part (A11) is not: `investigations.get.intervened.json` in the
+frontend's sample data shows such a report.
 
 Sources:
 - [Cloudflare: Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
