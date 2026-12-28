@@ -181,6 +181,19 @@ def test_replay_request_validation(
     assert (response.status_code, response.json()["error"]["code"]) == (status, code)
 
 
+@pytest.mark.parametrize("note", [r"a\u0000b", r"\ud800"], ids=["nul", "half a surrogate pair"])
+def test_a_note_that_postgres_cannot_store_is_refused(
+    db_client: TestClient, failed: Execution, note: str
+) -> None:
+    response = db_client.post(
+        f"/api/v1/executions/{failed.id}/replay",
+        content=f'{{"mode": "sandbox", "note": "{note}"}}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "note"]
+
+
 def test_only_ended_known_executions_can_be_replayed(
     db_client: TestClient, db_session: Session, agent: Agent
 ) -> None:

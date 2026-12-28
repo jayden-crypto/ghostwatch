@@ -13,6 +13,7 @@ from app.schemas.common import (
     ParticipantId,
     ShareLinkId,
     Timestamp,
+    Typed,
 )
 from app.schemas.enums import (
     ControlChangeReason,
@@ -27,16 +28,7 @@ from app.schemas.events import Checkpoint
 HOUR_MS = 3_600_000
 
 
-def _storable(value: str) -> str:
-    if "\x00" in value:
-        raise ValueError("must not contain a NUL character")  # Postgres cannot store one
-    return value
-
-
-Typed = Annotated[str, AfterValidator(_storable)]  # typed in by a person, anywhere on the internet
-
-
-_BREAKS_TEXT = {"Cc", "Zl", "Zp"}  # Unicode categories: control characters and line breaks
+_BREAKS_TEXT = {"Cc", "Cs", "Zl", "Zp"}  # Unicode categories: control and broken characters, line breaks
 _TURNS_TEXT = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}  # Unicode bidi classes
 
 

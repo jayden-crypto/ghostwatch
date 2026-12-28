@@ -1,6 +1,7 @@
 """Share links and the share gateway (contract §13, §14), above all what they must refuse."""
 
 import itertools
+import json
 import re
 from collections.abc import Iterator
 from datetime import timedelta
@@ -273,10 +274,11 @@ def test_a_name_cannot_break_up_or_turn_around_the_text_it_is_shown_in(
     )
 
 
-@pytest.mark.parametrize("char", BREAKS_UP_TEXT)
+@pytest.mark.parametrize("char", [*BREAKS_UP_TEXT, "\ud800"])
 def test_a_link_label_is_checked_like_a_name(db_client: TestClient, execution: Execution, char: str) -> None:
     links = f"/api/v1/executions/{execution.id}/share-links"
-    response = db_client.post(links, json={"role": "viewer", "label": f"On{char}call"})
+    body = json.dumps({"role": "viewer", "label": f"On{char}call"})
+    response = db_client.post(links, content=body, headers={"Content-Type": "application/json"})
     assert_error(response, 422, "validation_error")
     (detail,) = response.json()["error"]["details"]
     assert (detail["loc"], detail["msg"]) == (

@@ -4,7 +4,16 @@ from typing import Self
 
 from pydantic import StrictBool, model_validator
 
-from app.schemas.common import ContractModel, ErrorInfo, ExecutionId, Json, ReplayId, StepId, Timestamp
+from app.schemas.common import (
+    ContractModel,
+    ErrorInfo,
+    ExecutionId,
+    Json,
+    ReplayId,
+    StepId,
+    Timestamp,
+    Typed,
+)
 from app.schemas.enums import (
     ReplayMode,
     ReplayOutcome,
@@ -87,4 +96,4 @@ class ReplayCreate(ContractModel):
     mode: ReplayMode
     # Strict on purpose: consent to real side effects must be the JSON value true, never "yes" or 1.
     authorize_side_effects: StrictBool = False
-    note: str | None = None
+    note: Typed | None = None

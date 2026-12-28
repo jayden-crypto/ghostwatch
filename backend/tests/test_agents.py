@@ -1,5 +1,6 @@
 """Contract §3: Agents."""
 
+import json
 import re
 from datetime import timedelta
 
@@ -63,6 +64,30 @@ RESEARCH = {"name": "Research Assistant", "slug": "research-assistant"}
 )
 def test_compute_health(total: int, rate: float | None, critical: bool, high: bool, expected: str) -> None:
     assert compute_health(total, rate, open_critical=critical, open_high=high) == expected
+
+
+def test_text_that_postgres_cannot_store_does_not_cost_an_agent_its_runs(
+    db_client: TestClient, auth: dict
+) -> None:
+    """No run is recorded for an agent that can't be registered."""
+    body = {
+        "slug": "reader",
+        "name": "Reader\x00",
+        "description": "\ud800",
+        "framework": "a\x00b",
+        "metadata": {"k\x00": ["\udfff", {"n": float("inf")}]},
+    }
+    headers = {**auth, "Content-Type": "application/json"}
+    for status in (201, 200):  # as a new agent, and as an update
+        response = db_client.post("/api/v1/agents", content=json.dumps(body), headers=headers)
+        assert response.status_code == status, response.text
+        agent = response.json()
+        assert (agent["name"], agent["description"], agent["framework"]) == (
+            "Reader\ufffd",
+            "\ufffd",
+            "a\ufffdb",
+        )
+        assert agent["metadata"] == {"k\ufffd": ["\ufffd", {"n": "inf"}]}
 
 
 def test_register_creates_an_idle_agent(db_client: TestClient, auth: dict) -> None:
