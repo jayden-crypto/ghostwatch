@@ -349,3 +349,69 @@ describe("LiveRun, who has control", () => {
   });
 });
 
+describe("an agent that stops asking for requests", () => {
+  /** Answers as the server does: a new object each time, also when nothing in it has changed. */
+  const polls = (lastPollAt: () => string | null, control: RunControl = CONTROL) =>
+    share.control.mockImplementation(async () => ({ ...control, sdk_last_poll_at: lastPollAt() }));
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const note = () => screen.queryByTestId("agent-silent");
+  const start = async (status: StreamHint["execution_status"] = "running") => {
+    vi.useFakeTimers();
+    show();
+    await pass(100);
+    await frame({ event: "hello", data: hint({ execution_status: status }) });
+  };
+
+  it("is said once the same time has come back for 15 s, and taken back when it asks again", async () => {
+    let at = "2026-12-28T12:26:46.736Z";
+    polls(() => at);
+    await start();
+    await pass(12_000);
+    expect(note()).not.toBeInTheDocument();
+    await pass(10_000);
+    expect(note()).toHaveTextContent(/for at least (19|20)\.0 s \(last at 12:26:46\.736 UTC\)/);
+    at = "2026-12-28T12:27:20.000Z";
+    await pass(10_000);
+    expect(note()).not.toBeInTheDocument();
+  });
+
+  it("is not said while it goes on asking", async () => {
+    polls(() => new Date().toISOString());
+    await start();
+    await pass(60_000);
+    expect(note()).not.toBeInTheDocument();
+  });
+
+  it("is not made up from a server that doesn't answer", async () => {
+    polls(() => "2026-12-28T12:26:46.736Z");
+    await start();
+    share.control.mockRejectedValue(new ApiError("network_error", "offline"));
+    await pass(60_000);
+    expect(note()).not.toBeInTheDocument();
+  });
+
+  it("leaves a slow request to finish instead of replacing it", async () => {
+    polls(() => "2026-12-28T12:26:46.736Z");
+    await start();
+    const calls = share.control.mock.calls.length;
+    share.control.mockImplementation(() => new Promise(() => {}));
+    await pass(35_000);
+    expect(share.control).toHaveBeenCalledTimes(calls + 1);
+  });
+
+  it("is no longer asked about once the run has ended, or when it can't be controlled", async () => {
+    polls(() => null, { ...CONTROL, controllable: false, state: null });
+    await start();
+    let calls = share.control.mock.calls.length;
+    await pass(30_000);
+    expect(share.control).toHaveBeenCalledTimes(calls);
+
+    polls(() => "2026-12-28T12:26:46.736Z");
+    await frame({ event: "end", data: hint({ execution_status: "completed", control_revision: 1 }) });
+    await pass(5_000);
+    calls = share.control.mock.calls.length;
+    await pass(30_000);
+    expect(share.control).toHaveBeenCalledTimes(calls);
+    expect(note()).not.toBeInTheDocument();
+  });
+});

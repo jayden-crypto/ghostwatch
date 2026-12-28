@@ -14,6 +14,9 @@
  *
  * It says that this person is here (plan A9, lib/live/heartbeat) and shows who else is, from the answers.
  * The answers' lease says how long until the controller counts as away (A10, lib/live/handover).
+ *
+ * While the run goes on it also asks for `/share/control` every SILENCE_CHECK_MS, to say when the agent has
+ * stopped asking for requests (lib/live/agent-silence).
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { Ghost, Radio, RefreshCw, Unplug } from "lucide-react";
@@ -33,6 +36,7 @@ import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
 import type { ControlRequest, ControlState, ID, RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { pluralize } from "@/lib/format";
+import { hear, SILENCE_CHECK_MS, silenceOf, type Heard } from "@/lib/live/agent-silence";
 import { requestKey } from "@/lib/live/handover";
 import { startHeartbeat, type HeartbeatAnswer } from "@/lib/live/heartbeat";
 import { startHintSync, type SyncMode } from "@/lib/live/hint-sync";
@@ -119,11 +123,19 @@ export function LiveRun({ session }: { session: ShareSession }) {
   const { onHint: traceHint, reload: reloadTrace } = synced;
   const controlKeyOf = useMemo(() => controlKey(session), [session]);
   const interventionsKeyOf = useMemo(() => interventionsKey(session), [session]);
-  const controlSync = useSyncedQuery({ key: controlKeyOf, fetch: shareApi.control, markOf: controlMark, latest, ended });
+  const [heard, setHeard] = useState<Heard | null>(null);
+  const fetchControl = useCallback(async () => {
+    const sentAt = performance.now();
+    const control = await shareApi.control();
+    const receivedAt = performance.now();
+    setHeard((before) => hear(before, control, sentAt, receivedAt));
+    return control;
+  }, []);
+  const controlSync = useSyncedQuery({ key: controlKeyOf, fetch: fetchControl, markOf: controlMark, latest, ended });
   const interventionsSync = useSyncedQuery({ key: interventionsKeyOf, fetch: fetchInterventions, markOf: controlMark, latest, ended });
   const changesKeyOf = useMemo(() => controlChangesKey(session), [session]);
   const changesSync = useSyncedQuery({ key: changesKeyOf, fetch: fetchControlChanges, markOf: controlMark, latest, ended });
-  const { onHint: controlHint, reload: reloadControl } = controlSync;
+  const { onHint: controlHint, reload: reloadControl, refresh: refreshControl } = controlSync;
   const { onHint: interventionsHint, reload: reloadInterventions } = interventionsSync;
   const { onHint: changesHint, reload: reloadChanges } = changesSync;
   const reloadControlAndInterventions = useCallback(() => {
@@ -178,6 +190,12 @@ export function LiveRun({ session }: { session: ShareSession }) {
     requests ?? NO_REQUESTS,
   );
   const running = trace.data?.execution.status === "running" && mode !== "ended";
+  const checkSilence = running && !signedOut && controlSync.query.data?.controllable === true;
+  useEffect(() => {
+    if (!checkSilence) return;
+    const timer = setInterval(refreshControl, SILENCE_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [checkSilence, refreshControl]);
   /** The lease counts for the controller `/share/control` names only: an answer about an earlier one is dropped. */
   const lease = here && here.owner === controllerId ? { ms: here.presence.lease_remaining_ms, receivedAt: here.receivedAt } : null;
   const present = useMemo(
@@ -243,6 +261,7 @@ export function LiveRun({ session }: { session: ShareSession }) {
           ended={trace.data.execution.status !== "running" || mode === "ended"}
           onSent={reloadControlAndInterventions}
           onControl={answered}
+          silence={heard?.runId === session.execution_id ? silenceOf(heard) : null}
           lease={lease}
           present={present}
           onCheckAway={checkAway}
