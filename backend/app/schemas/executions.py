@@ -35,7 +35,10 @@ class ExecutionSummary(ContractModel):
 
 
 class ExecutionConfig(ContractModel):
-    """The four known keys are always present; free-form extras are allowed and preserved."""
+    """The four known keys are always present; free-form extras are allowed and preserved.
+
+    `limits` (RunLimits) is only there if the run declared some, so it comes back like an extra.
+    """
 
     model_config = ConfigDict(extra="allow")
 
@@ -55,6 +58,14 @@ class ExecutionDetail(ExecutionSummary):
     replay_ids: list[ReplayId]
 
 
+class RunLimits(ContractModel):
+    """Ceilings that the developer declares for a run. Going over one is flagged; it stops nothing."""
+
+    max_steps: int | None = Field(default=None, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0)
+    max_duration_ms: int | None = Field(default=None, gt=0)
+
+
 class ExecutionConfigInput(ContractModel):
     """Request form of ExecutionConfig: every known key is optional."""
 
@@ -64,6 +75,7 @@ class ExecutionConfigInput(ContractModel):
     params: dict[str, Json] = Field(default_factory=dict)
     expected_steps: list[str] | None = None
     timeout_ms: int | None = Field(default=None, gt=0)
+    limits: RunLimits | None = None
 
 
 class ExecutionCreate(ContractModel):
@@ -89,4 +101,7 @@ class ExecutionCreate(ContractModel):
         return self
 
     def stored_config(self) -> dict[str, Any]:
-        return self.config.model_dump()
+        config = self.config.model_dump(exclude={"limits"})
+        if self.config.limits is not None:
+            config["limits"] = self.config.limits.model_dump(exclude_none=True)
+        return config

@@ -322,6 +322,8 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
     updateAnomaly: (anomalyId, body) =>
       respond(() => {
         const anomaly = rows("anomalies").find((a) => a.id === anomalyId) ?? fail("not_found", `Anomaly ${anomalyId} does not exist.`);
+        if (body.status === "expected" && anomaly.execution_id && db.traces.get(anomaly.execution_id)?.execution.status === "running")
+          fail("conflict", "The execution is still running. Its anomalies can be marked as expected once it has ended.");
         const agent = db.agents.find((a) => a.id === anomaly.agent_id);
         if (agent) agent.stats.open_anomalies += Number(body.status === "open") - Number(anomaly.status === "open");
         anomaly.status = body.status;

@@ -125,7 +125,7 @@ def test_facts_of_the_schema_change_failure() -> None:
         f"output:{plan.id}": "Step 1 plan (reasoning, completed) returned an object with keys: query.",
         f"output:{search.id}": "Step 2 web_search (tool_call, completed) returned an object with keys: data, meta.",
         "baseline": (
-            "This execution took 400 ms over 3 steps. Over the last 20 completed runs of research-assistant, "
+            "This execution took 400 ms over 3 steps. Over the 20 completed runs of research-assistant in its baseline, "
             "the median duration is 1000 ms (p95 1000 ms) and the largest step count is 4."
         ),
     }
@@ -425,7 +425,7 @@ def test_timeout_in_step() -> None:
     ctx = context("timed_out", [step(1, "plan"), tool(2, "web_search", "running")])
     match = signatures.timeout_in_step(ctx, build_facts(ctx))
     # Only what the events show: the step may have been stuck, or slow and healthy.
-    assert match.statement == "Step 2 web_search had not finished when the execution timed out."
+    assert match.statement == "Step 2 web_search had not reported its end when the execution timed out."
     assert match.rationale.endswith("That does not show whether it was stuck or only slow.")
     assert matched(ctx) == ["timeout_in_step"]
 

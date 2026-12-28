@@ -52,9 +52,15 @@ def shorten(value: Any, keep: int) -> Any:
         return kept + ([f"… {len(value) - limit} more"] if len(value) > limit else [])
     if isinstance(value, dict):
         return {key: shorten(item, keep) for key, item in value.items()}
-    if isinstance(value, str) and len(value) > MAX_STRING:
-        return value[:MAX_STRING] + "…"
+    if isinstance(value, str):
+        value = hide_folder(value)  # before cutting: a cut path would no longer be recognised
+        return value[:MAX_STRING] + "…" if len(value) > MAX_STRING else value
     return value
+
+
+def hide_folder(text: str) -> str:
+    """Stack traces name the local folder."""
+    return text.replace(str(REPO_ROOT), "/path/to/ghostwatch")
 
 
 def call(
@@ -325,7 +331,7 @@ def build() -> str:
         document = document.replace(placeholder, rendered)
     if "{{" in document:
         raise SystemExit("the template has a placeholder with no example")
-    return document.replace(str(REPO_ROOT), "/path/to/ghostwatch")  # stack traces name the local folder
+    return hide_folder(document)
 
 
 TEMPLATE = """\
@@ -394,11 +400,11 @@ Every non-2xx response has the same shape.
 | 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
 | 403 | `forbidden` | A viewer called an endpoint that is for the controller |
 | 404 | `not_found` | Unknown id, or unknown route; handing control to somebody who never joined this run |
-| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; any event on the `seq` that the run's timeout took; a controller link, an intervention or a change of control for one |
+| 409 | `execution_already_terminal` | A new non-log event for an execution that its agent has ended (for one that Ghostwatch timed out, see Event ingestion); a controller link, an intervention or a change of control for one |
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
 | 409 | `not_in_control` | Steering a run, handing control over or giving it up without having it. `details.controller` says who has control, or is `null` if nobody has |
 | 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
-| 409 | `conflict` | Investigating or replaying an execution that is still running; claiming a replay that is no longer pending; handing control to somebody who can't have it |
+| 409 | `conflict` | Investigating or replaying an execution that is still running; marking its anomaly as `expected`; claiming a replay that is no longer pending; handing control to somebody who can't have it |
 | 422 | `validation_error` | `details` is a list of `{loc, msg}`; `loc` is a path such as `["body", "slug"]` |
 | 422 | `side_effect_authorization_required` | A `live` replay requested without `authorize_side_effects: true` |
 | 500 | `internal_error` | Unexpected failure; the body never contains a stack trace |
@@ -474,6 +480,10 @@ Starts a run in status `running`. Everything after this arrives as events.
 `config.expected_steps` lists step names that must complete for the run to count as done (the ghost-completion
 rule). `config.timeout_ms` is how long the run may send nothing before it is timed out (default 300000).
 
+`config.limits` is optional and declares ceilings for the run: `max_steps`, `max_tokens` and `max_duration_ms`, each a
+positive integer. Going over one raises `run_limit_exceeded`; the run itself goes on. An unknown key or another value is
+a `422`. Responses have `limits` only if the run declared it.
+
 {{create}}
 
 ### `GET /executions`
@@ -534,13 +544,23 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
 - `step.completed` or `step.failed` for a step that was never started in this execution, or has already
   ended, is a `422`. A step id can be started once.
 - After a terminal event, a new non-`log` event is a `409 execution_already_terminal`.
-- When Ghostwatch times a run out, its `execution.timed_out` event takes the next free `seq`. An agent that was only
-  slow uses that `seq` for its own next event. That event is refused with the same `409`, even if it is a `log`, and
-  is not stored. `details.rejected_seq` says which one it was. Later `log` events are stored.
-- The SDK then drops what was refused, logs one warning, and goes on sending only log lines.
+- When Ghostwatch times a run out, the agent may only have been slow or cut off, so **late events** are still stored, until
+  the agent reports its own end. After that, only `log` events are accepted again.
+  - Late step events start and end their steps, and count in `step_count`. The run itself stays as it ended: `status`,
+    `ended_at`, `duration_ms`, `error`, `output`, token totals, cost, anomalies and run control don't change.
+  - The timeout is an `execution.timed_out` event with the payload `{"ended_by": "ghostwatch"}` and the next free `seq`.
+    The agent doesn't know of it and uses that `seq` too, so its events from there on are stored **one higher** than it
+    sent them. Resending them is as safe as before. `details.rejected_seq` is always the number that was sent.
+  - When the agent's own end arrives, the run is investigated once more, with the late events as a fact.
+  - A run that was timed out before late events were kept has no such payload and still answers `409`. The SDK then drops
+    what was refused, logs one warning, and goes on sending only log lines.
 - A terminal event sets `ended_at`, `duration_ms` (from the client's timestamps, never negative), token
-  totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or raised an
-  anomaly of `high` severity or above. Steps still running at that point are left running: that is evidence.
+  totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or has an
+  anomaly of `high` severity or above, including one raised while it was running. A completed run is not
+  investigated if the agent's last investigated run had all of its problems too: anomalies of the same types, about the
+  same tools, steps or limits. One that is `resolved` there counts as new when it comes back. So does a spike that is
+  `expected` there, because it is only raised again if it goes beyond what was accepted.
+  Steps still running at that point are left running: that is evidence.
 
 {{ingest}}
 
@@ -594,22 +614,48 @@ counted in the overview but are not in the points.
 
 ## Anomalies
 
-Eight deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
+Ten deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
-`unexpected_pattern`. Their thresholds are constants in `backend/app/services/anomaly/thresholds.py`.
+`unexpected_pattern`, `repeated_step`, `run_limit_exceeded`. Their thresholds are constants in
+`backend/app/services/anomaly/thresholds.py`.
 
-- The baseline is the agent's last 20 completed executions that are not replays and that nobody has intervened in.
-  Rules that need it are skipped below 5 runs.
+- All but `repeated_timeouts`, `ghost_completion` and `stale_execution` also run on every sweep
+  (`SWEEPER_INTERVAL_SECONDS`, default 30) while the execution is still `running`; `repeated_tool_failure` then only looks
+  inside that execution. What they find stays true, whatever the run does next. An investigation starts at the end, not
+  before.
+- An execution has at most one anomaly per type. One that was raised early keeps its `id` and `detected_at`. Its other
+  fields are updated when the finding becomes more severe, and when the execution ends, unless it would be weaker or gone
+  by then because the baseline has changed. If the severity goes up, the `status` is `open` again.
+- While an execution runs, its tokens are those of the steps that have ended, and its duration goes up to the `timestamp`
+  of its newest event. The duration of a controllable run is only judged at the end, because it may have been paused.
+- `unexpected_pattern` (`low`) is a tool that no baseline run called, more than twice as many steps as the largest
+  baseline run, or a missing usual step. That is a step that completed in every baseline run, if there are at least 10. It
+  is only looked for in a completed run that nobody paused or instructed, and steps in `config.expected_steps` are left to
+  `ghost_completion`.
+- A new tool is `high` if it may have side effects, that is, unless its steps carry `metadata.side_effects: false`. A
+  tool that an earlier normal run used, but none of the last 20, is `low`.
+- `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
+  500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
+- `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
+  call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
+  meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with
+  `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out.
+- A call that a pause blocked (error type `SideEffectBlocked`) is a failed step in the trace, but its tool never ran. So
+  `repeated_tool_failure`, `excessive_retries` and `repeated_step` leave it out.
+- The baseline is the agent's last 20 completed executions that are not replays, that nobody has intervened in, and that
+  have no anomaly of `medium` severity or above, except ones marked as `expected`. So an agent that keeps misbehaving does
+  not become normal. Rules that need the baseline are skipped below 5 runs. An agent that is flagged in every run never
+  gets one.
 - `explanation` states the observed value, the baseline figures and the threshold formula.
 - Every `evidence` item points at a stored step or execution through `ref_id` and copies the value found there.
+  `metric` and `baseline` items have no `ref_id`: their number is computed from the stored steps and executions.
 - `stale_execution` is raised by a background sweeper: a running execution that sends no event for
   `config.timeout_ms` is timed out through an appended `execution.timed_out` event. While a run is being held by a
   pause, its SDK's command polls count as signs of life too.
 - `duration_spike` leaves out the time a run was paused and, for runs that people can join, the time before the first
   step, when they are still joining. The baseline leaves out that wait too.
-- `rule_id` names the version of the rule. `duration_spike` is at `.v3` and `stale_execution` at `.v2`, because of runs
-  that people can join and pause. An agent without such runs gets the same results as with `.v1`. The other rules are
-  at `.v1`.
+- `rule_id` names the version of the rule: `duration_spike.v4`, for example. It goes up when the rule's definition changes,
+  and stored anomalies keep the one they were raised with.
 - Agent-level anomalies (`repeated_timeouts`, and `repeated_tool_failure` across executions) carry the id of
   the execution that completed the pattern.
 
@@ -630,9 +676,20 @@ One anomaly. `404` if unknown.
 
 ### `PATCH /anomalies/{anomaly_id}`
 
-Body: `{"status": "open" | "acknowledged" | "resolved"}`. Returns the anomaly. Only the status can be changed,
+Body: `{"status": "open" | "acknowledged" | "expected" | "resolved"}`. Returns the anomaly. Only the status can be changed,
 and any status may follow any other, so a resolved anomaly can be reopened. Only `open` anomalies count
 towards `open_anomalies` and towards an agent's `health`.
+
+`expected` means: this is normal for the agent from now on. It changes what is flagged in later runs:
+
+- The run counts for the baseline again, once each of its anomalies of `medium` severity or above is `expected`.
+- `unexpected_pattern`: the tools of the run are known from then on.
+- `duration_spike` and `token_spike`: the threshold is at least 1.5 times the value of the run, for as long as the run is
+  in the baseline. By the time it leaves, later runs like it have taken its place.
+- Every other type is raised again in the next run. A tool that is meant to repeat needs `may_repeat`.
+
+It is a `409 conflict` while the execution is still running, because the run could still do something nobody has seen.
+Reopening the anomaly takes all of this back.
 
 {{acknowledge}}
 
@@ -646,9 +703,12 @@ A report separates three things:
   `LLM_PROVIDER=fable`, the model may add more; any that cites a fact or step that does not exist is dropped
   and noted under `evidence_gaps`.
 - **`root_cause.status`** is `confirmed` only when a deterministic signature matched
-  (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `timeout_in_step`,
-  `ghost_completion`). A model's hypothesis is `probable` at most. With no signature and no surviving
-  hypothesis it is `insufficient_evidence`.
+  (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `stuck_in_loop`,
+  `timeout_in_step`, `ghost_completion`). The first match in this order is the root cause, and the others are listed
+  as further hypotheses. A model's hypothesis is `probable` at most. With no signature and no surviving hypothesis it
+  is `insufficient_evidence`.
+- **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least
+  10 times since its last new tool call, counted as for `repeated_step`. It says that the run was repeating itself, not why.
 
 `provider` says who contributed the hypotheses. If the model call fails or no key is configured, the report is
 produced by `rule_based`, `provider` says so, and `evidence_gaps` gives the reason. `summary` is always a

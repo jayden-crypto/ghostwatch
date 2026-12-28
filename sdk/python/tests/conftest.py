@@ -29,7 +29,7 @@ class StubApi:
         self.polls = 0
         self.outage: int | None = None  # answer every request with this status instead
         self.hang_s = 0.0  # wait this long before answering a poll
-        self.timed_out_at: int | None = None  # the run was timed out, and this seq is the timeout's own
+        self.timed_out_at: int | None = None  # an older backend's timeout took this seq
         self._failures: list[int] = []
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -188,6 +188,13 @@ def wait_for(predicate: Callable[[], bool], timeout: float = 3.0) -> bool:
             return True
         time.sleep(0.01)
     return predicate()
+
+
+def wait_until_open(run: gw.Execution) -> None:
+    """The run is in Ghostwatch and the sender is idle: from here on, a test's `flush()` sends the events."""
+    assert wait_for(lambda: run.id is not None)
+    with gw._sdk.transport._drain_lock:
+        pass
 
 
 def closed_port_url() -> str:

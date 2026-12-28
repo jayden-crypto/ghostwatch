@@ -355,6 +355,33 @@ def test_an_expired_pause_blocks_side_effects_and_nothing_else(live: StubApi, to
     assert resumed["payload"] == {"intervention_id": resume_id, "paused_ms": 0}  # that hold was closed
 
 
+def test_a_blocked_call_is_not_an_attempt(live: StubApi) -> None:
+    """The tool never ran. The next real call goes on counting where the last real one stopped."""
+    works = False
+
+    @gw.tool
+    def charge() -> str:
+        if not works:
+            raise RuntimeError("declined")
+        return "charged"
+
+    with gw.execution(controllable=True, max_pause_s=0.2, unreachable_s=FOREVER):
+        with pytest.raises(RuntimeError):
+            charge()
+        live.command("pause")
+        polled(live)
+        for _ in range(2):
+            with pytest.raises(gw.SideEffectBlocked):
+                charge()
+        live.command("resume")
+        assert seen(live, "control.resumed")
+        works = True
+        charge()
+    assert gw.flush() is True
+    started = [event["payload"]["attempt"] for event in of_type(live.events(), "step.started")]
+    assert started == [1, 2, 2, 2]
+
+
 @pytest.mark.parametrize("status", [503, 401, 404])
 def test_losing_contact_during_a_pause_blocks_side_effects(live: StubApi, tools: Tools, status: int) -> None:
     """A refused poll counts as lost contact too: either way a resume could not be seen."""

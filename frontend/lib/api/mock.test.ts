@@ -164,6 +164,8 @@ describe("agents and anomalies", () => {
     expect((await api.getAnomaly(ghost.id)).status).toBe("acknowledged");
     expect((await api.getTrace(ghost.execution_id!)).anomalies[0].status).toBe("acknowledged");
     expect((await api.getAgent(ghost.agent_id)).stats.open_anomalies).toBe(before - 1);
+    expect((await api.updateAnomaly(ghost.id, { status: "expected" })).status).toBe("expected");
+    expect((await api.getAgent(ghost.agent_id)).stats.open_anomalies).toBe(before - 1);
   });
 });
 

@@ -2,10 +2,10 @@
 
 Every network call happens on a daemon thread (or inside an explicit, time-bounded `flush`). When
 Ghostwatch is unreachable the events of a run are retried a few times and then dropped with a
-warning. The events of a controllable run are retried for as long as the process lives, because they
+warning. A run that has no events yet loses nothing by waiting, so it is retried until it has some. The events of a controllable run are retried for as long as the process lives, because they
 are the evidence of what a paused run did during an outage. When Ghostwatch has timed a run out that is
-still going, it takes only log lines from it: the rest is dropped with a warning. Nothing here raises
-into the host program.
+still going, it stores what the run sends later. If it refuses that, as older versions do, only log lines
+are sent from then on, and the rest is dropped with a warning. Nothing here raises into the host program.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ logger = logging.getLogger("ghostwatch")
 
 MAX_EVENTS_PER_REQUEST = 500  # API limit per batch
 MAX_PENDING_PER_RUN = 10_000
-MAX_ATTEMPTS = 5  # then the run is given up on, unless it is controllable
-MAX_RETRY_DELAY = 5.0  # seconds; only controllable runs retry often enough to reach it
+MAX_ATTEMPTS = 5  # to send a run's events; then the run is given up on, unless it is controllable
+MAX_RETRY_DELAY = 5.0  # seconds
 
 
 class _Rejected(Exception):
@@ -32,7 +32,7 @@ class _Rejected(Exception):
 
 
 class _AlreadyEnded(_Rejected):
-    """The run has ended in Ghostwatch, for example by a timeout. From then on it only takes log events."""
+    """The run has ended in Ghostwatch, which only takes log events from it now."""
 
     def __init__(self, message: str, rejected_seq: int | None) -> None:
         super().__init__(message)
@@ -50,7 +50,8 @@ class _RunState:
         self.closed = False  # the terminal event has been queued
         self.dead = False  # given up on: further events are dropped
         self.logs_only = False  # Ghostwatch ended the run before the agent did
-        self.failures = 0
+        self.failures = 0  # in a row
+        self.failed_sends = 0  # those of them with events waiting
         self.next_attempt = 0.0
         self.create_now = False  # create the execution even if no event is waiting
 
@@ -84,7 +85,7 @@ class Transport:
     # -- called from the agent's threads: must be quick and must not raise ---------------------
 
     def open(self, run: Any) -> None:
-        """Create the run in Ghostwatch now, not with its first event, so people can already join it."""
+        """Create the run in Ghostwatch now, not with its first event: that one may never come."""
         with self._buffer_lock:
             self._state_of(run).create_now = True
         self._ensure_thread()
@@ -188,13 +189,15 @@ class Transport:
                 with self._buffer_lock:
                     for _ in batch:
                         state.pending.popleft()
-            state.failures = 0
+            state.failures = state.failed_sends = 0
         except _Rejected as exc:
             with self._buffer_lock:
                 self._give_up(state, str(exc))
         except _Unavailable as exc:
             state.failures += 1
-            if state.failures >= MAX_ATTEMPTS and not state.run.controllable:
+            if state.pending:
+                state.failed_sends += 1
+            if state.failed_sends >= MAX_ATTEMPTS and not state.run.controllable:
                 with self._buffer_lock:
                     self._give_up(state, f"{exc} ({MAX_ATTEMPTS} attempts)")
             else:
@@ -278,6 +281,9 @@ def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
 
 class NullTransport:
     """Used before `init()`: the agent still runs, nothing is recorded."""
+
+    def open(self, run: Any) -> None:
+        return None
 
     def enqueue(self, run: Any, event: dict[str, Any], *, terminal: bool = False) -> None:
         return None

@@ -194,10 +194,22 @@ def test_the_running_app_times_out_an_execution_that_goes_quiet(live_api: str) -
     assert trace.event_count == 1
 
 
-def test_a_slow_agent_learns_that_its_run_was_timed_out(
+def test_an_agent_that_hangs_before_its_first_step_is_noticed(live_api: str) -> None:
+    init_sdk(live_api)
+    with httpx2.Client(base_url=live_api) as http, gw.execution(config={"timeout_ms": 300}) as run:
+        deadline = time.monotonic() + 10
+        while run.id is None or http.get(f"/executions/{run.id}").json()["status"] == "running":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        trace = validate(Trace, http.get(f"/executions/{run.id}/trace").content)
+    assert (trace.execution.status, trace.steps) == ("timed_out", [])
+    assert [anomaly.type for anomaly in trace.anomalies] == ["stale_execution"]
+
+
+def test_what_a_slow_agent_reports_after_the_timeout_is_kept(
     live_api: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Its step does finish, but only after the timeout. The report is lost, and the agent's log says so."""
+    """Its step does finish, but only after the timeout. The report is stored, and the run investigated again."""
     init_sdk(live_api)
     with httpx2.Client(base_url=live_api) as http, caplog.at_level(logging.WARNING, logger="ghostwatch"):
         with gw.execution(config={"timeout_ms": 300}) as run:
@@ -213,14 +225,23 @@ def test_a_slow_agent_learns_that_its_run_was_timed_out(
 
         trace = validate(Trace, http.get(f"/executions/{run.id}/trace").content)
         events = http.get(f"/executions/{run.id}/events").json()["items"]
-        investigation = f"/investigations/{run.id}"
-        while http.get(investigation).json().get("status") != "completed":
+        report: dict = {}
+        while not any(
+            "reported the run as completed" in fact["statement"] for fact in report.get("facts", [])
+        ):
             assert time.monotonic() < deadline
             time.sleep(0.05)
-        root_cause = http.get(investigation).json()["report"]["root_cause"]
-    assert (trace.execution.status, [step.status for step in trace.steps]) == ("timed_out", ["running"])
-    assert [event["type"] for event in events] == ["step.started", "execution.timed_out", "log"]
-    assert root_cause["statement"] == "Step 1 slow but healthy had not finished when the execution timed out."
-    warnings = [record.getMessage() for record in caplog.records if record.name == "ghostwatch"]
-    assert len(warnings) == 1
-    assert "dropped 1 event(s)" in warnings[0] and "seq 2 is the timeout's own" in warnings[0]
+            report = http.get(f"/investigations/{run.id}").json().get("report") or {}
+    assert (trace.execution.status, [step.status for step in trace.steps]) == ("timed_out", ["completed"])
+    assert [(event["seq"], event["type"]) for event in events] == [
+        (1, "step.started"),
+        (2, "execution.timed_out"),
+        (3, "step.completed"),
+        (4, "log"),
+        (5, "execution.completed"),
+    ]
+    assert report["root_cause"]["statement"] == (
+        "Step 1 slow but healthy had not reported its end when the execution timed out."
+    )
+    assert "So it was not stuck" in report["recommendations"][0]["rationale"]
+    assert [record for record in caplog.records if record.name == "ghostwatch"] == []  # nothing was dropped

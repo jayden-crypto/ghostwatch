@@ -489,7 +489,7 @@ def test_waiting_for_people_to_join_is_not_the_agents_own_time(run: Run, wait_ms
     assert ("duration_spike" in raised) == spike
     if spike:
         anomaly = raised["duration_spike"]
-        assert anomaly.rule_id == "duration_spike.v3"
+        assert anomaly.rule_id == "duration_spike.v4"
         assert anomaly.explanation.startswith(
             f"Execution took 10,000 ms, of which {wait_ms:,} ms were before its first step and are not counted. "
             "Baseline median"
@@ -572,7 +572,7 @@ def test_an_investigation_compares_the_same_time_as_the_rule(run: Run) -> None:
     (fact,) = [fact for fact in facts.facts if fact["id"] == facts.ids["baseline"]]
     assert fact["statement"].startswith(
         "This execution took 10000 ms over 2 steps, or 5000 ms without pauses and the time before its first "
-        "step. Over the last 5 completed runs of"
+        "step. Over the 5 completed runs of"
     )
     observed = fact["evidence"][0]["observed"]
     assert (observed["duration_ms"], observed["paused_ms"], observed["wait_ms"]) == (10_000, 2000, 3000)
