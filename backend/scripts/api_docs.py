@@ -374,7 +374,7 @@ cd backend && uv run uvicorn app.share_gateway:app --port 8002
 | Timestamps | ISO 8601, UTC, milliseconds, `Z`: `2026-11-14T10:32:05.123Z`. Requests may use any UTC offset; epoch numbers and times without an offset are rejected |
 | Durations | Integer milliseconds, in fields ending `_ms` |
 | Missing values | A field with no value is `null`; it is never left out. Unknown tokens and cost are `null`, never `0` |
-| Pagination | `limit` (default 50, max 200) and `offset` (default 0). Lists return `{items, total, limit, offset}`; `total` counts all matches |
+| Pagination | `limit` (default 50, max 200) and `offset` (default 0, max 2147483647). Lists return `{items, total, limit, offset}`; `total` counts all matches |
 | Sorting | `sort=field` or `sort=-field` (descending). Unknown values sort last in both directions |
 | Large payloads | Any `input`, `output` or `metadata` over 64 KB is stored as `{"_truncated": true, "original_bytes": <int>, "preview": "<first 2000 chars>"}`. Error messages, stack traces and log messages over 64 KB stay strings, cut to 64 KB with a `[truncated: N bytes in total]` note |
 | Text | Postgres can't store a NUL character or half of a surrogate pair. In what an agent reports, each is stored as the replacement character, U+FFFD. In what a person types, it is a `422` |

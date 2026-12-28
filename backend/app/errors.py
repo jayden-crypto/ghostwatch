@@ -58,7 +58,7 @@ async def _handle_http_exception(request: Request, exc: HTTPException) -> JSONRe
 
 
 class UnhandledErrorMiddleware:
-    """Turn any unhandled exception into a 500 envelope without leaking its text.
+    """Turn any unhandled exception into a 500 envelope without leaking its text, and refuse a NUL.
 
     This sits inside the CORS middleware, so the browser can read the error body. Starlette's own
     last-resort handler runs outside all user middleware and its responses carry no CORS headers.
@@ -70,6 +70,10 @@ class UnhandledErrorMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+        if "\x00" in scope["path"] or b"%00" in scope["query_string"]:  # Postgres has no such text
+            response = error_response(400, "bad_request", "An address can't contain a NUL character.")
+            await response(scope, receive, send)
             return
 
         response_started = False

@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app import models
-from app.api.deps import PageDep, SessionDep, SessionFactoryDep
+from app.api.deps import MAX_INTEGER, PageDep, SessionDep, SessionFactoryDep
 from app.errors import ApiError
 from app.schemas.common import Page
 from app.schemas.events import StoredEvent
@@ -121,7 +121,10 @@ def get_trace(session: SessionDep, seat: SeatDep) -> Trace:
 
 @router.get("/events", response_model=Page[StoredEvent])
 def list_events(
-    session: SessionDep, seat: SeatDep, page: PageDep, after_seq: Annotated[int | None, Query(ge=0)] = None
+    session: SessionDep,
+    seat: SeatDep,
+    page: PageDep,
+    after_seq: Annotated[int | None, Query(ge=0, le=MAX_INTEGER)] = None,
 ) -> Page[StoredEvent]:
     return traces.list_events(
         session, seat.link.execution_id, limit=page.limit, offset=page.offset, after_seq=after_seq

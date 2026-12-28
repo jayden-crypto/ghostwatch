@@ -1065,3 +1065,14 @@ def test_a_participant_reaches_only_the_run_of_their_link(
     assert_error(to_sam, 404, "not_found")
     there = db_session.get(RunControl, other.id)
     assert (there.state, there.controller_id) == ("running", sam_elsewhere)
+
+
+@pytest.mark.parametrize(
+    "address", ["/share/events?after_seq=3000000000", f"/share/interventions?offset={10**30}"]
+)
+def test_a_number_too_large_for_the_database_is_refused(
+    db_client: TestClient, gateway: FastAPI, execution: Execution, address: str
+) -> None:
+    person = browser(gateway)
+    assert join(person, mint(db_client, execution).token).status_code == 200
+    assert_error(person.get(address), 422, "validation_error")
