@@ -41,6 +41,7 @@ MAX_SCALARS = 8  # lists of plain values (step names, loc paths) are shown nearl
 
 client = httpx2.Client(base_url=BASE_URL, timeout=30)
 gateway = httpx2.Client(base_url=SHARE_URL, timeout=30)  # keeps its cookie, like a browser
+second_browser = httpx2.Client(base_url=SHARE_URL, timeout=30)
 
 
 def shorten(value: Any, keep: int) -> Any:
@@ -57,16 +58,24 @@ def shorten(value: Any, keep: int) -> Any:
 
 
 def call(
-    method: str, path: str, *, body: Any = None, auth: bool = False, link_token: str = "", keep: int = 1
+    method: str,
+    path: str,
+    *,
+    body: Any = None,
+    auth: bool = False,
+    link_token: str = "",
+    keep: int = 1,
+    browser: httpx2.Client = gateway,
 ) -> tuple[Any, str]:
     """Run the request for real. Returns the response, and a curl command with the shortened response.
 
-    A path under /share goes to the share gateway: with `link_token` to join, otherwise with the cookie.
+    A path under /share goes to the share gateway: with `link_token` to join, otherwise with the cookie
+    that `browser` got by joining.
     """
     share = path.startswith("/share/")
     token, shown_token = (KEY, "$GHOSTWATCH_API_KEY") if auth else (link_token, "$LINK_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    response = (gateway if share else client).request(method, path, json=body, headers=headers)
+    response = (browser if share else client).request(method, path, json=body, headers=headers)
     cookies = "" if not share else " -c cookies.txt" if link_token else " -b cookies.txt"
     verb = "" if method == "GET" else f" -X {method}"
     command = [f'curl -s{cookies}{verb} "{DOCUMENTED_SHARE_URL if share else DOCUMENTED_BASE_URL}{path}"']
@@ -185,6 +194,16 @@ def shared_run(agent_id: str) -> dict[str, str]:
     shown["share_refused"] = (
         f"`{refused.status_code}`\n\n```json\n{json.dumps(refused.json(), indent=1)}\n```"
     )
+
+    kim, _ = call(
+        "POST", "/share/join", body={"display_name": "Kim"}, link_token=link["token"], browser=second_browser
+    )
+    shown["share_request"] = example("POST", "/share/control/request", browser=second_browser)
+    to_kim = {"participant_id": kim["participant"]["id"]}
+    shown["share_hand_off"] = example("POST", "/share/control/hand-off", body=to_kim)
+    shown["share_not_in_control"] = example("POST", "/share/control/release")
+    second_browser.post("/share/control/release").raise_for_status()
+    shown["control_changes"] = example("GET", f"{run}/control/changes", keep=3)
 
     send("execution.completed", output={"refunds": 0})
     shown["revoke"] = example("DELETE", f"{run}/share-links/{link['link']['id']}")
@@ -374,13 +393,12 @@ Every non-2xx response has the same shape.
 | 400 | `bad_request` | `sort` names a field the endpoint cannot sort by; on the share gateway, a body that is not `application/json` or is over 64 KB |
 | 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
 | 403 | `forbidden` | A viewer called an endpoint that is for the controller |
-| 404 | `not_found` | Unknown id, or unknown route |
-| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; any event on the `seq` that the run's timeout took; a controller link or an intervention for one |
-| 409 | `controller_link_exists` | The run already has an active controller link |
-| 409 | `controller_link_claimed` | Somebody else has already joined through this controller link |
+| 404 | `not_found` | Unknown id, or unknown route; handing control to somebody who never joined this run |
+| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; any event on the `seq` that the run's timeout took; a controller link, an intervention or a change of control for one |
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
+| 409 | `not_in_control` | Steering a run, handing control over or giving it up without having it. `details.controller` says who has control, or is `null` if nobody has |
 | 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
-| 409 | `conflict` | Investigating or replaying an execution that is still running; claiming a replay that is no longer pending |
+| 409 | `conflict` | Investigating or replaying an execution that is still running; claiming a replay that is no longer pending; handing control to somebody who can't have it |
 | 422 | `validation_error` | `details` is a list of `{loc, msg}`; `loc` is a path such as `["body", "slug"]` |
 | 422 | `side_effect_authorization_required` | A `live` replay requested without `authorize_side_effects: true` |
 | 500 | `internal_error` | Unexpected failure; the body never contains a stack trace |
@@ -773,7 +791,7 @@ Makes a link that lets others join this run.
 
 | Body field | Type | Notes |
 |---|---|---|
-| `role` | `viewer` or `controller` | Required. Any number of people can use a viewer link, on any run. A controller link belongs to the first person who joins through it; a run has at most one active controller link, must be controllable and must still be running |
+| `role` | `viewer` or `controller` | Required. With a viewer link people can watch, on any run. A controller link gives the right to have control (see "Who has control"); its run must be controllable and must still be running. A run can have any number of links, and any number of people can join through each |
 | `label` | string or null | Optional, shown in the list of links |
 | `expires_in_ms` | integer | Optional, default 24 hours, at most 7 days |
 
@@ -785,7 +803,8 @@ that is not set.
 
 ### `GET /executions/{execution_id}/share-links`
 
-`Page<ShareLink>`, newest first, including expired and revoked links. Tokens are never shown again.
+`Page<ShareLink>`, newest first, including expired and revoked links. Tokens are never shown again. `claimed_by`
+is the first person who joined through a controller link, and always `null` for a viewer link.
 
 {{share_links}}
 
@@ -802,6 +821,23 @@ What the run is doing now. An ordinary run answers with `controllable: false`. A
 keeps its last value, so look at the execution's status first.
 
 {{control}}
+
+### `GET /executions/{execution_id}/control/changes`
+
+`Page<ControlChange>`, in the order they happened: every time somebody got control of the run, and every time
+somebody gave it up. Empty for an ordinary run.
+
+| `reason` | What happened |
+|---|---|
+| `joined` | They joined through a controller link while nobody had control |
+| `taken` | They asked for control while nobody had it, or while `previous_controller` was away |
+| `handed_off` | `previous_controller` gave it to them |
+| `released` | `previous_controller` gave it up, and nobody has it now: `controller` is `null` |
+
+Asking for control leaves no row, and neither does losing it because a link ended or because the controller's browser
+joined through another link. After that, and after a `released` row, the next one has no `previous_controller`.
+
+{{control_changes}}
 
 ### `GET /executions/{execution_id}/presence`
 
@@ -874,6 +910,28 @@ which run it is. It sends no CORS headers: a browser reaches it through the fron
 - **One seat per browser:** to try a viewer and a controller on one computer, use two browser profiles.
 - **Credentials are checked first:** a request without valid ones gets `401`, whatever else is wrong with it.
 
+### Who has control
+
+A controller link gives the right to have control of the run. One person at a time has it: `controller` in
+`GET /share/control`. Only they can pause, resume, instruct, hand control over or give it up.
+
+- **Getting it:** whoever takes a new seat through a controller link while nobody has control gets it. After that it
+  takes `POST /share/control/request`, or the controller hands it over. Opening the link again with a browser that
+  already has a seat on it changes nothing.
+- **Being away doesn't end it.** Once the controller has not been heard from for 30 seconds (`lease_remaining_ms` is
+  `0`), others may take control by asking. Until somebody does, the controller can come back and go on. So a page has
+  to send heartbeats, or its controller can lose control while they are looking at it.
+- **Losing it:** when the controller's link expires or is revoked, or when their browser joins through another link,
+  nobody has control. A request for control ends in the same cases, and when that person gets control.
+- **Requests are never granted by themselves,** also not when the controller goes away or gives control up. The
+  controller hands control over or ignores the request. Once control is free, the next person who asks or newly joins
+  gets it.
+- **The run doesn't notice.** A change of control leaves the control state and every intervention as they are, so the
+  new controller can resume what somebody else paused. The SDK is not told.
+- **Names are not checked,** so control belongs to a participant id. Compare ids, not names.
+- **After the run has ended** nothing changes hands. `controller` stays whoever had control last, as long as their
+  link is active and they have not joined through another one. It is `null` if nobody had control when the run ended.
+
 ### `POST /share/join`
 
 `Authorization: Bearer <link token>`, and a body with `display_name` (1 to 40 characters). Names are typed by the
@@ -898,7 +956,47 @@ The run's raw events, as in `GET /executions/{execution_id}/events`. With `after
 
 ### `GET /share/control` 🎟️
 
-As in `GET /executions/{execution_id}/control`.
+As in `GET /executions/{execution_id}/control`. `control_requests` says who is waiting for control, in the order they
+asked. It is empty once the run has ended.
+
+### `GET /share/control/changes` 🎟️
+
+As in `GET /executions/{execution_id}/control/changes`. Fetch it again when `control_revision` has moved.
+
+### `POST /share/control/request` 🎟️
+
+Takes control if nobody has it or whoever has it is away. Otherwise it asks for it, and asking again changes nothing.
+The answer is the run's control state, and shows which it was: you are the `controller`, or you are in
+`control_requests`. If you already have control, nothing changes. There is no body.
+
+`403 forbidden` for a viewer, `409 execution_already_terminal` once the run is over, and `409 conflict` for a seat that
+was given up by joining through another link.
+
+{{share_request}}
+
+### `POST /share/control/hand-off` 🎟️
+
+Gives control to `participant_id`, whether they asked for it or not. The answer is the run's control state, with them as
+the `controller`. Handing it to yourself changes nothing.
+
+These are checked in this order: `403 forbidden` for a viewer; `409 execution_already_terminal` once the run is over;
+`409 not_in_control` if you don't have control; `404 not_found` if nobody with that id joined this run; `409 conflict`
+if they can't have control, because they are a viewer, their link has ended or their browser has joined through another
+link.
+
+{{share_hand_off}}
+
+### `POST /share/control/release` 🎟️
+
+Gives control up without naming anybody. The answer is the run's control state, with `controller` `null`. If the run is
+paused, nobody can resume it until somebody takes control. There is no body.
+
+`403 forbidden` for a viewer, `409 execution_already_terminal` once the run is over, and `409 not_in_control` if you
+don't have control. So a page that repeats a request whose answer got lost can get `not_in_control` although it worked.
+
+Dana tries it after handing control to Kim:
+
+{{share_not_in_control}}
 
 ### `POST /share/heartbeat` 🎟️
 
@@ -915,13 +1013,16 @@ As in `GET /executions/{execution_id}/interventions`.
 
 ### `POST /share/interventions` 🎟️
 
-For the controller. `201` with the intervention, always in status `sent`.
+For whoever has control. `201` with the intervention, always in status `sent`.
 
 | Body field | Type | Notes |
 |---|---|---|
 | `action` | `pause`, `resume` or `instruct` | Required. `pause` needs a run that is `running`; `resume` one that is `pause_requested`, `paused` or `pause_expired`; `instruct` works in any state |
 | `text` | string | Required for `instruct` (1 to 2000 characters), not allowed otherwise |
-| `client_request_id` | string | Required, up to 100 characters. Sending the same one again returns the first intervention with `200` and does nothing else, so a retry is safe |
+| `client_request_id` | string | Required, up to 100 characters. Sending the same one again returns the first intervention with `200` and does nothing else, so a retry is safe, also when somebody else has control by then |
+
+These are checked in this order: `403 forbidden` for a viewer; `409 run_not_controllable`;
+`409 execution_already_terminal`; `409 not_in_control`; `409 invalid_control_transition`.
 
 {{share_pause}}
 
@@ -934,8 +1035,8 @@ The same request from a viewer:
 What has changed, in one small answer. Fetch the trace again when `last_seq` has moved, and the control state and
 interventions when `control_revision` has.
 
-- **`control_revision`** goes up whenever the control state, who has control or one of the interventions changes, also
-  when the SDK has fetched or confirmed one. It never goes down. Only compare it with the value you had: the size of a
+- **`control_revision`** goes up whenever the control state, who has control, who asks for it or one of the
+  interventions changes, also when the SDK has fetched or confirmed one. It never goes down. Only compare it with the value you had: the size of a
   step means nothing, and it can go up when nothing you can see has changed. It is `0` for an ordinary run.
 - **What doesn't move it:** somebody going away or coming back, and `sdk_last_poll_at`, which changes about once a
   second. A page that shows that time asks for `/share/control` on a timer.
@@ -957,7 +1058,7 @@ is missed.
 | `revoked` | The link was revoked or has expired; data is `{}` and the stream closes |
 
 An open stream hears of a revoked link at once, and of an expired one at most 15 seconds later. That goes for the
-reader's own link and for the controller's.
+reader's own link and for the links of the controller and of those who asked for control.
 
 A page that uses the stream should do the following. `/live` does (`frontend/lib/live/hint-sync.ts`).
 
@@ -971,27 +1072,6 @@ A page that uses the stream should do the following. `/live` does (`frontend/lib
 This is the start of a stream on the paused run, up to the moment somebody asked for a resume:
 
 {{share_stream}}
-
-## Not implemented
-
-In multiplayer M2 several people can hold controller links and hand control over. The rules are agreed
-(`docs/MULTIPLAYER_PLAN.md`, section 10) but not built yet. These endpoints answer `404 not_found`:
-
-| Endpoint | What it is for |
-|---|---|
-| `GET /executions/{execution_id}/control/changes` | Who got control of the run, when and why |
-| `POST /share/control/request` 🎟️ | Asking for control, or taking it when the controller is away |
-| `POST /share/control/hand-off` 🎟️ | Giving control to somebody else |
-| `GET /share/control/changes` 🎟️ | The same list of changes, for the share page |
-
-Until they are built:
-
-- A run still has at most one active controller link, for one person: `409 controller_link_exists` and
-  `409 controller_link_claimed`.
-- `control_requests` is always empty, and nothing answers `409 not_in_control`.
-- Nobody can take control from a controller who is away, also when `lease_remaining_ms` is `0`.
-- A controller whose browser joins through another link is away at once, but stays the run's `controller`. Revoke
-  their link to give control to somebody else.
 """
 
 if __name__ == "__main__":

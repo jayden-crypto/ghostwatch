@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, Query
 from app.api.deps import PageDep, SessionDep, require_api_key
 from app.api.responses import errors
 from app.schemas.common import Page
-from app.schemas.run_control import CommandBatch, Intervention, Presence, RunControl
+from app.schemas.run_control import CommandBatch, ControlChange, Intervention, Presence, RunControl
 from app.services import control as service
-from app.services import presence
+from app.services import handover, presence
 
 router = APIRouter(prefix="/executions/{execution_id}", tags=["control"])
 
@@ -21,6 +21,17 @@ def get_control(execution_id: str, session: SessionDep) -> RunControl:
     what the agent itself reported.
     """
     return service.get_control(session, execution_id)
+
+
+@router.get(
+    "/control/changes",
+    response_model=Page[ControlChange],
+    responses=errors(404, 422),
+    summary="List who got control of a run",
+)
+def list_control_changes(execution_id: str, session: SessionDep, page: PageDep) -> Page[ControlChange]:
+    """Every time somebody got control of the run or gave it up, in order. Empty for an ordinary run."""
+    return handover.list_changes(session, execution_id, limit=page.limit, offset=page.offset)
 
 
 @router.get("/presence", response_model=Presence, responses=errors(404), summary="Who is on a run right now")

@@ -12,6 +12,8 @@ test("shows the shared run with the stream live", async ({ page }) => {
   await expect(page.getByRole("region", { name: "The shared run" })).toBeVisible();
   await expect(page.getByRole("tree", { name: "Execution steps" }).getByRole("treeitem").first()).toBeVisible();
   await expect(page.getByRole("navigation")).toHaveCount(0); // no dashboard sidebar
+  // Its own heartbeat makes this browser (Dana, in control of the mock run) the one person here.
+  await expect(page.getByTestId("people-here")).toHaveText("Here now (names not verified): you (have control)");
   await page.getByRole("tree", { name: "Execution steps" }).getByRole("treeitem").first().click();
   await expect(page.getByRole("tab", { name: "Overview" })).toBeVisible();
 });

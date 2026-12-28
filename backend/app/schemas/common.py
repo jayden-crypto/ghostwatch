@@ -115,8 +115,6 @@ ErrorCode = Literal[
     "not_found",
     "conflict",
     "execution_already_terminal",
-    "controller_link_exists",
-    "controller_link_claimed",
     "not_in_control",
     "run_not_controllable",
     "invalid_control_transition",

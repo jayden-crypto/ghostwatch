@@ -99,8 +99,12 @@ class ControlChange(ContractModel):
     ordinal: int
     changed_at: Timestamp
     reason: ControlChangeReason
-    controller: ParticipantRef
+    controller: ParticipantRef | None  # null when they gave it up without naming anybody
     previous_controller: ParticipantRef | None
+
+
+class ControlHandOff(ContractModel):
+    participant_id: ParticipantId
 
 
 class Presence(ContractModel):

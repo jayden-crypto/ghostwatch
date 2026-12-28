@@ -79,6 +79,7 @@ export function createLiveApi(baseUrl: string, fetcher: typeof fetch = fetch): G
     revokeShareLink: (executionId, linkId) => request("DELETE", `/executions/${id(executionId)}/share-links/${id(linkId)}`),
     getControl: (executionId) => request("GET", `/executions/${id(executionId)}/control`),
     listInterventions: (executionId, params) => request("GET", `/executions/${id(executionId)}/interventions${toQuery(params)}`),
+    getPresence: (executionId) => request("GET", `/executions/${id(executionId)}/presence`),
   };
 }
 

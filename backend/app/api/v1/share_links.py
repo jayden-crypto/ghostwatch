@@ -17,8 +17,7 @@ router = APIRouter(prefix="/executions/{execution_id}/share-links", tags=["contr
         404,
         (
             409,
-            "`controller_link_exists`, `run_not_controllable` or `execution_already_terminal`, all for a "
-            "controller link only.",
+            "`run_not_controllable` or `execution_already_terminal`, both for a controller link only.",
         ),
         422,
     ),
@@ -29,9 +28,9 @@ def create_share_link(
 ) -> ShareLinkCreated:
     """The `token` is in this response only; Ghostwatch stores a hash of it.
 
-    A viewer link can be used by any number of people. A controller link gives the right to pause, resume
-    and instruct to the first person who opens it, and a run has at most one at a time. Links last 24
-    hours unless `expires_in_ms` says otherwise (at most 7 days).
+    Any number of people can join through a link, and a run can have any number of links. A controller link
+    gives the right to have control of the run, which one person at a time has. Links last 24 hours unless
+    `expires_in_ms` says otherwise (at most 7 days).
     """
     return service.create_link(session, execution_id, body, settings.share_public_origin)
 

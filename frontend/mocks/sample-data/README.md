@@ -96,7 +96,7 @@ Two runs are controllable. Human actions are squeezed together; only their order
 | `share.*` (without `share.stream.*`) | What Dana's page gets from the share API. `trace`, `events`, `control`, `control_changes` and `interventions` are equal to the files of `exe_…4a` on the main API |
 | `share.stream.*` | The frames of three streams, with `after_ms` counted from the moment each opened: a live one, one opened after the end of `exe_…6b`, and Sam's when the viewer link is revoked |
 | `control.get.*` | `exe_…4a` now, and with a request for control (`requested`); `exe_…6b` while paused, after the pause expired, while a resume is on its way, and at the end; an ordinary run (`not_controllable`) |
-| `control.changes.*` | Who got control and how: `exe_…4a` now and later (`handed_over`), and `exe_…6b` (`finished`) |
+| `control.changes.*` | Who got control and how: `exe_…4a` now and later (`handed_over`, then `released`), and `exe_…6b` (`finished`) |
 | `presence.get.*` | Who is here: `exe_…4a` now and later (`away`), and `exe_…6b` (`finished`) |
 | `share.heartbeat.json` | The answer to Dana's own heartbeat at 18:00:00.000, so the lease is full again. `presence.get.json` is from just before it |
 | `interventions.*` | The audit lists of both runs. `create.*` is how `POST` answers, always `sent` |
@@ -104,7 +104,7 @@ Two runs are controllable. Human actions are squeezed together; only their order
 
 `control.get.paused`, `.pause_expired` and `.resume_requested`, and `interventions.create.*`, show a moment before the snapshot.
 
-Three files show `exe_…4a` a little after it. "Omar" joins with a second controller link and asks for control at 18:00:01.400 (`control.get.requested`). Dana hands it over at 18:00:02.300. Omar then goes away: at 18:00:40.000 Omar still has control, but isn't here, so anybody with a controller link may take it (`presence.get.away`). Dana does at 18:00:48.900 (`control.changes.handed_over`). Omar and the second link are not in the snapshot's other files.
+Four files show `exe_…4a` a little after it. "Omar" joins with a second controller link and asks for control at 18:00:01.400 (`control.get.requested`). Dana hands it over at 18:00:02.300. Omar then goes away: at 18:00:40.000 Omar still has control, but isn't here, so anybody with a controller link may take it (`presence.get.away`). Dana does at 18:00:48.900 (`control.changes.handed_over`), and gives control up at 18:01:10.000 (`control.changes.released`). Omar and the second link are not in the snapshot's other files.
 
 ## Things that are deliberately here
 

@@ -43,21 +43,23 @@ def get_hint(session: Session, execution_id: str) -> StreamHint:
     """The run's cursors, read in one statement so that they belong together."""
     last_seq = select(func.max(Event.seq)).where(Event.execution_id == execution_id)
     last_ordinal = select(func.max(Intervention.ordinal)).where(Intervention.execution_id == execution_id)
-    # Who the controller is depends on the links, and one that expires is not a write that could raise the
-    # stored revision. So the seats taken and the links ended are counted here: neither ever goes down.
-    ended = or_(ShareLink.revoked_at.is_not(None), ShareLink.expires_at <= utcnow())
-    controller_changes = (
-        select(func.count(Participant.id) + func.count().filter(ended))
-        .select_from(ShareLink)
-        .outerjoin(Participant, Participant.share_link_id == ShareLink.id)  # at most one per controller link
-        .where(ShareLink.execution_id == execution_id, ShareLink.role == "controller")
+    # Somebody loses control, or stops waiting for it, when their link ends or their browser takes a seat on
+    # another one (control.still_seated). Neither raises the stored revision, and a link that expires is not
+    # even a write. So the seats that ended are counted here. That count never goes down.
+    ended = or_(
+        ShareLink.revoked_at.is_not(None), ShareLink.expires_at <= utcnow(), Participant.left_at.is_not(None)
     )
-    status, state, revision, changes, seq, ordinal = session.execute(
+    ended_seats = (
+        select(func.count(Participant.id))
+        .join(ShareLink, ShareLink.id == Participant.share_link_id)
+        .where(ShareLink.execution_id == execution_id, ShareLink.role == "controller", ended)
+    )
+    status, state, revision, seats, seq, ordinal = session.execute(
         select(
             Execution.status,
             RunControl.state,
             RunControl.revision,
-            controller_changes.scalar_subquery(),
+            ended_seats.scalar_subquery(),
             last_seq.scalar_subquery(),
             last_ordinal.scalar_subquery(),
         )
@@ -69,7 +71,7 @@ def get_hint(session: Session, execution_id: str) -> StreamHint:
         execution_status=status,
         last_seq=seq or 0,
         last_intervention_ordinal=ordinal or 0,
-        control_revision=(revision or 0) + changes,
+        control_revision=(revision or 0) + seats,
         control_state=state,
     )
 

@@ -19,6 +19,8 @@ from app.errors import ApiError
 from app.schemas.common import Page
 from app.schemas.events import StoredEvent
 from app.schemas.run_control import (
+    ControlChange,
+    ControlHandOff,
     Intervention,
     InterventionCreate,
     JoinRequest,
@@ -28,7 +30,7 @@ from app.schemas.run_control import (
     StreamHint,
 )
 from app.schemas.traces import Trace
-from app.services import control, live, presence, share, traces
+from app.services import control, handover, live, presence, share, traces
 from app.timeutil import utcnow
 
 COOKIE = "gw_participant"
@@ -129,6 +131,30 @@ def list_events(
 @router.get("/control", response_model=RunControl)
 def get_control(session: SessionDep, seat: SeatDep) -> RunControl:
     return control.get_control(session, seat.link.execution_id)
+
+
+@router.get("/control/changes", response_model=Page[ControlChange])
+def list_control_changes(session: SessionDep, seat: SeatDep, page: PageDep) -> Page[ControlChange]:
+    return handover.list_changes(session, seat.link.execution_id, limit=page.limit, offset=page.offset)
+
+
+@router.post("/control/request", response_model=RunControl)
+def request_control(session: SessionDep, seat: PresentSeatDep) -> RunControl:
+    return handover.request_control(session, seat.participant)
+
+
+@router.post("/control/hand-off", response_model=RunControl)
+def hand_off(
+    session: SessionDep,
+    seat: PresentSeatDep,
+    body: Annotated[ControlHandOff, _json_body(ControlHandOff, _present_seat)],
+) -> RunControl:
+    return handover.hand_off(session, seat.participant, body.participant_id)
+
+
+@router.post("/control/release", response_model=RunControl)
+def release_control(session: SessionDep, seat: PresentSeatDep) -> RunControl:
+    return handover.release(session, seat.participant)
 
 
 @router.post("/heartbeat", response_model=Presence)

@@ -52,7 +52,7 @@ def share(run: gw.Execution) -> dict[str, str]:
 def share_and_wait(run: gw.Execution) -> None:
     for role, link in share(run).items():
         print(f"{role:<11}: {link}")
-    print("The controller link works for the first person who opens it; the viewer link for anyone.")
+    print("Any number of people can open either link. The first one on the controller link gets control.")
     # Ghostwatch gives up on a run that sends nothing for this long, and a waiting agent sends nothing.
     minutes = refund_desk.CONFIG["timeout_ms"] // 60_000
     input(f"\nPress Enter within {minutes} minutes to let the agent start. ")

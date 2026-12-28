@@ -119,9 +119,9 @@ export const ERROR_CODES = [
   "internal_error",
   "llm_unavailable",
   "forbidden",
-  /** Not returned since v1.4, but still valid codes. */
+  /** The backend no longer returns this one: a run can have several controller links. Only the mock still does (A10). */
   "controller_link_exists",
-  /** Not returned since v1.4, but still valid codes. */
+  /** Nor this one: several people can join through each. Only the mock still does (A10). */
   "controller_link_claimed",
   "run_not_controllable",
   "invalid_control_transition",
@@ -142,7 +142,7 @@ export const PAUSE_EXPIRY_REASONS = ["max_pause", "ghostwatch_unreachable"] as c
 export type PauseExpiryReason = (typeof PAUSE_EXPIRY_REASONS)[number];
 export const STREAM_EVENT_NAMES = ["hello", "changed", "ping", "end", "revoked"] as const;
 export type StreamEventName = (typeof STREAM_EVENT_NAMES)[number];
-export const CONTROL_CHANGE_REASONS = ["joined", "taken", "handed_off"] as const;
+export const CONTROL_CHANGE_REASONS = ["joined", "taken", "handed_off", "released"] as const;
 export type ControlChangeReason = (typeof CONTROL_CHANGE_REASONS)[number];
 
 export const STATS_WINDOWS = ["24h", "7d", "30d"] as const;
@@ -561,14 +561,14 @@ export interface ControlRequest {
   requested_at: Timestamp;
 }
 
-/** One row per time somebody got control. */
+/** One row for every time somebody got control or gave it up. */
 export interface ControlChange {
   /** 1-based within the execution. */
   ordinal: number;
   changed_at: Timestamp;
   reason: ControlChangeReason;
-  /** Who got control. */
-  controller: ParticipantRef;
+  /** Who got control; null when somebody gave it up ("released"), so that nobody has it. */
+  controller: ParticipantRef | null;
   /** Who had it until then; null if nobody did. */
   previous_controller: ParticipantRef | null;
 }

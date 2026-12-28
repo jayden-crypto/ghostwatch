@@ -101,7 +101,7 @@ Ports:
 
 ## 4. Other design points
 
-- **One controller (change B).** Before leases exist (M2), a run has at most one active controller link. This is enforced by a partial unique index; a second one returns 409 `controller_link_exists`. The first person to join with a controller link claims it, and anyone else gets 409 `controller_link_claimed`. One link opened by two people is therefore never two controllers. The person who claimed it can reload or reopen the tab, because the cookie lasts until the link expires. There is one cookie per browser, though: opening a second link there gives up the first seat. To move control before M2, the owner revokes the link and mints a new one.
+- **One controller at a time (change B).** In M1 a run had at most one active controller link, and only the first person to join could use it. J11 replaced that: a run can have several controller links, several people can join with each, and one person at a time has control (`docs/API.md`, "Who has control"). There is still one cookie per browser: joining through a second link gives up the first seat, and control with it.
 - **Commands are idempotent.** Every `POST /share/interventions` carries a `client_request_id`. A retry returns the original row instead of creating a second pause.
 - **Two-sided evidence.** Every intervention row records who, when, the action, the state before and after, and the text. It becomes `confirmed` only when the SDK's own `control.*` event for it is ingested. That event lives in the run's event log, under the agent's own `seq`. Instructions also get a separate `read` once the agent's code calls `execution.instructions()`. The UI never claims an instruction was "applied".
 - **The audit trail is a separate append-only table.** It does not live in `events`: a server-written event would collide with the SDK's next `seq`, and that event would be silently dropped.
@@ -247,68 +247,27 @@ Jayden and Adit agreed on these on 2026-12-26 (#66). They were in the API contra
 The types already exist in `backend/app/schemas/run_control.py` and `frontend/lib/api/types.ts`. Once a part is built, the
 code and `docs/API.md` describe it: take it out here.
 
-**Heartbeats from the page (A9).** The endpoint is built, the page doesn't use it yet. Send `POST /share/heartbeat` when the
-page opens, every 10 s while it is visible, and at once when it becomes visible again, whether it streams or polls.
+**Who has control (A10).** The backend part (J11) is built: `docs/API.md`, "Who has control" and the endpoints after it.
+What is left is the page:
 
-**Who has control (J11, A10).** A controller link gives the right to have control. One person at a time has it:
-`RunControl.controller`. Only they can pause, resume, instruct, hand off and give up control. A run can have several
-controller links, and several people can join with each, so `controller_link_exists` and `controller_link_claimed` go
-away, and `ShareLink.claimed_by` is the first of several.
-
-- **Getting it** adds a `ControlChange` row with one of these reasons:
-  - `joined`: they joined with a controller link while nobody had control, and got a new seat by it. A browser that
-    already had a seat on that link gets none by joining again: it has to ask ("Take control"). Otherwise somebody who
-    gave up control would get it straight back by opening their link again.
-  - `taken`: they asked for it while nobody had it, or while the controller was away.
-  - `handed_off`: the controller gave it to them.
-- **Giving it up** adds a `ControlChange` row with the reason `released`: `controller` is null and `previous_controller`
-  is the person who gave it up. Afterwards nobody has control. Open requests are not granted by themselves: the next
-  person who asks or newly joins gets it.
-- **Names are not verified.** Control goes to a participant id, never to a name: "Sam" is whoever typed that name. So a
-  page compares ids to find out whether its own person has control.
-- **Being away does not end control.** The controller keeps it, and can go on using it when they come back, until somebody
-  else takes it. `lease_remaining_ms` counts down the 30 s until others may.
-- **Losing it without a successor.** `controller` becomes null when the controller's link is revoked or expires, or when
-  their browser joins another link. Then the next person who asks or newly joins gets it.
-- **Asking.** A request ends when that person gets control, when their link ends, when their browser joins another link or
-  when the run ends. It changes nothing by itself: the controller hands control over, or ignores it. There is no
-  "decline". Asking again changes nothing while the controller is here.
-- **When the controller goes away,** a request that is already there isn't granted by itself, and `control_revision`
-  doesn't move. A page sees it in the answer to its heartbeat, as `lease_remaining_ms: 0`, and can offer to take control
-  again. The first person who asks from then on gets it.
-- **The run doesn't notice.** A change of control leaves the control state, and every intervention already sent, as they
-  are. A new controller can resume what somebody else paused. The SDK is not told. It is not an intervention either, so by
-  itself it doesn't take the run out of the baseline.
-- **What is recorded.** Every time somebody gets control, and every time somebody gives it up (`released`). Asking for it
-  leaves no row, and neither does losing it without a successor in any other way. After such a loss, and after a
-  `released` row, `previous_controller` is null in the next one. So `ControlChange.controller` becomes
-  `ParticipantRef | null`, and `ControlChangeReason` gets `released`: J11 changes both types.
-- **`control_revision`** also goes up when somebody gets, gives up, loses or asks for control. When the controller's or a
-  requester's link expires, `RunControl` changes without a write, and an open stream reports it with its next frame, at
-  most 15 s later.
-- **After the run has ended,** `controller` stays whoever had control last, as long as their link is active, and
-  `control_requests` is empty.
+- **Taking, asking, handing over.** After `POST /share/control/request` the answer shows whether you are the `controller`
+  or one of the `control_requests`. There is no "decline": the controller hands control over, or ignores the request.
+- **Names are not verified.** "Sam" is whoever typed that name, so compare ids to find out whether your own person has
+  control.
+- **When the controller goes away,** `control_revision` doesn't move. A page sees it in the answer to its heartbeat, as
+  `lease_remaining_ms: 0`, and can offer to take control again, also to somebody who had asked before.
+- **`409 not_in_control`** says who has control in `details.controller`, a `ParticipantRef` or null, so that the page can
+  show it ("Sam has control").
+- **The list of changes** (`GET /share/control/changes`) is worth fetching again whenever `control_revision` moves.
 - **A page without heartbeats** can lose control 30 s after its last POST once a second person holds a controller link. So
   the page needs A9 and A10 before anybody adds one.
-- **"Give up control" on the page (A10).** A button for the controller only. If the run is paused, say before they confirm
+- **"Give up control".** A button for the controller only. If the run is paused, say before they confirm
   that nobody can resume it until somebody takes control. If the answer is lost and the page sends it again, the second
   try gets `409 not_in_control`: refetch `/share/control` and show no error. Afterwards everybody with a controller link
-  sees that nobody has control, and a "Take control" button. Build it last, in J11 and in A10, so that it can't hold up
-  taking control, handing it over or asking for it.
-
-| Endpoint | Body or query | Answer |
-|---|---|---|
-| `POST /share/control/request` 🎟️ | none | `200 RunControl`. Takes control if nobody has it or whoever has it is away. Otherwise it asks for it. The answer shows which: you are the `controller`, or you are in `control_requests`. If you already have control, nothing changes. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. |
-| `POST /share/control/hand-off` 🎟️ | `{participant_id}` | `200 RunControl`, with that person as the `controller`. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. You don't have control: `409 not_in_control`. Nobody with that id joined this run: `404 not_found`. That person can't have control, because they are a viewer, their link has ended or their browser has joined another link: `409 conflict`. Handing it to yourself changes nothing. |
-| `POST /share/control/release` 🎟️ | none | `200 RunControl`, with `controller` null. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. You don't have control: `409 not_in_control`, with `details.controller`. |
-| `GET /share/control/changes` 🎟️ | `limit`, `offset` | `Page<ControlChange>`, sorted by `ordinal` |
-| `GET /executions/{execution_id}/control/changes` | `limit`, `offset` | The same for the dashboard; empty for ordinary runs |
-
-`POST /share/interventions` then answers in this order: viewer, `403 forbidden`; run not controllable, `409
-run_not_controllable`; run over, `409 execution_already_terminal`; you don't have control, `409 not_in_control`; not
-allowed from the current state, `409 invalid_control_transition`. A repeated `client_request_id` gets its original row even
-if control has moved on since. `409 not_in_control` says who has control in `details.controller`, a `ParticipantRef` or
-null, so that the page can show it ("Sam has control"). A page refetches the list of changes when `control_revision` moves.
+  sees that nobody has control, and a "Take control" button. Build it last, so that it can't hold up taking control,
+  handing it over or asking for it.
+- **Two old error codes.** The backend no longer answers `controller_link_exists` or `controller_link_claimed`, but the
+  dashboard's mock still does. Take them out of `types.ts`, the mock, the share dialog and the join page together.
 
 **Interventions in investigations (J12, A11).** J12 is built. The rules are in `docs/API.md`, "Investigations", under
 "Runs that people stepped into". The dashboard's part (A11) is not: `investigations.get.intervened.json` in the
