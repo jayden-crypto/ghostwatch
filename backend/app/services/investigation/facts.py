@@ -22,6 +22,7 @@ MAX_EVIDENCE_PER_FACT = 10
 # How Python's tracebacks link an exception to the one that it was raised from.
 _DIRECT_CAUSE = "\n\nThe above exception was the direct cause of the following exception:"
 MAX_INTERVENTIONS = 10  # the last ones; evidence_gaps says how many were left out
+MAX_HTTP_ERRORS = 10  # the same
 _HTTP_STATUS_KEYS = ("status", "status_code", "http_status")
 # "HTTP 503", "HTTPError 429 ..." or "status code: 404". Deliberately strict: a number that merely
 # appears near the word HTTP ("HTTP timeout after 500 ms") must not be read as a status.
@@ -321,13 +322,15 @@ def build_facts(context: InvestigationContext) -> FactSet:
     names_with_retries = list(dict.fromkeys(step.name for step in steps if step.attempt > 1))
     for name in names_with_retries:
         attempts = [step for step in steps if step.name == name]
+        shown = attempts[-MAX_EVIDENCE_PER_FACT:]  # the last ones: how it ended matters most
         history = ", ".join(
             f"attempt {step.attempt} {step.status}" + (f" ({step.error['type']})" if step.error else "")
-            for step in attempts
+            for step in shown
         )
+        last = f". The last {len(shown)}" if len(shown) < len(attempts) else ""
         facts.add(
             f"retry:{name}",
-            f"{name} was attempted {len(attempts)} times: {history}.",
+            f"{name} was attempted {len(attempts)} times{last}: {history}.",
             [
                 evidence_item(
                     "step",
@@ -337,37 +340,45 @@ def build_facts(context: InvestigationContext) -> FactSet:
                     observed=step.error.get("message") if step.error else step.status,
                     excerpt=step.error.get("message") if step.error else None,
                 )
-                for step in attempts
+                for step in shown
             ],
         )
 
-    for step in steps:
-        status = http_status_of(step)
-        if status is not None:
-            facts.http_statuses[step.id] = status
-            source = (
-                "output"
-                if isinstance(step.output, dict)
-                and any(step.output.get(key) == status for key in _HTTP_STATUS_KEYS)
-                else "error.message"
-            )
-            facts.add(
-                f"http:{step.id}",
-                f"{step_label(step)} (tool {step.tool_name}) reported HTTP status {status}.",
-                [
-                    evidence_item(
-                        "step",
-                        f"HTTP status reported by {step_label(step)}",
-                        ref_id=step.id,
-                        field=source,
-                        observed=status,
-                        expected="below 400",
-                        excerpt=step.error.get("message")
-                        if source == "error.message"
-                        else json_excerpt(step.output),
-                    )
-                ],
-            )
+    facts.http_statuses = {step.id: status for step in steps if (status := http_status_of(step)) is not None}
+    http_errors = [step for step in steps if step.id in facts.http_statuses]
+    listed = http_errors
+    if len(http_errors) > MAX_HTTP_ERRORS:  # rather those that led to the failure than any after it
+        before_failure = [step for step in http_errors if failing is None or step.ordinal <= failing.ordinal]
+        listed = (before_failure or http_errors)[-MAX_HTTP_ERRORS:]
+        facts.gaps.append(
+            f"{len(http_errors)} tool calls reported an HTTP error. Only {len(listed)} of them are listed as "
+            f"facts ({len(http_errors) - len(listed)} left out)."
+        )
+    for step in listed:
+        status = facts.http_statuses[step.id]
+        source = (
+            "output"
+            if isinstance(step.output, dict)
+            and any(step.output.get(key) == status for key in _HTTP_STATUS_KEYS)
+            else "error.message"
+        )
+        facts.add(
+            f"http:{step.id}",
+            f"{step_label(step)} (tool {step.tool_name}) reported HTTP status {status}.",
+            [
+                evidence_item(
+                    "step",
+                    f"HTTP status reported by {step_label(step)}",
+                    ref_id=step.id,
+                    field=source,
+                    observed=status,
+                    expected="below 400",
+                    excerpt=step.error.get("message")
+                    if source == "error.message"
+                    else json_excerpt(step.output),
+                )
+            ],
+        )
 
     running = [step for step in steps if step.status == "running" and step is not failing]
     if running:

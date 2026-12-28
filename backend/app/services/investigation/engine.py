@@ -33,6 +33,10 @@ NO_ROOT_CAUSE = (
     "No deterministic signature matched this execution and no supported hypothesis is available, so the "
     "recorded evidence is not sufficient to name a root cause."
 )
+NO_PROBLEM = (
+    "The run completed, none of its steps failed and no anomaly was raised on it. "
+    "Ghostwatch does not check whether the result itself is right."
+)
 
 
 def make_provider(settings: Settings) -> tuple[LLMProvider, str | None]:
@@ -44,6 +48,15 @@ def make_provider(settings: Settings) -> tuple[LLMProvider, str | None]:
 
         return FableProvider(settings), None
     return RuleBasedProvider(), None
+
+
+def _nothing_wrong(context: InvestigationContext) -> bool:
+    """Whether the record of a finished run shows no problem at all, not even one that the agent got over."""
+    return (
+        context.execution.status == "completed"
+        and not context.anomalies
+        and all(step.status == "completed" for step in context.steps)
+    )
 
 
 def _summary(context: InvestigationContext, facts: FactSet, root_status: str, signature: str | None) -> str:
@@ -63,6 +76,7 @@ def _summary(context: InvestigationContext, facts: FactSet, root_status: str, si
         "confirmed": f"The root cause is confirmed by the deterministic signature {signature}.",
         "probable": "The root cause given is a hypothesis; it is not confirmed.",
         "insufficient_evidence": "The recorded evidence is not sufficient to determine a root cause.",
+        "no_problem_found": "The recorded evidence shows no problem.",
     }[root_status]
     return f"{what} {verdict}"
 
@@ -143,9 +157,10 @@ def build_report(
             "signature": None,
         }
     else:
+        fine = not hypotheses and _nothing_wrong(context)
         root_cause = {
-            "status": "insufficient_evidence",
-            "statement": NO_ROOT_CAUSE,
+            "status": "no_problem_found" if fine else "insufficient_evidence",
+            "statement": NO_PROBLEM if fine else NO_ROOT_CAUSE,
             "hypothesis_id": None,
             "signature": None,
         }
@@ -203,7 +218,16 @@ def run(investigation_id: str, session_factory: SessionFactory) -> None:
         session.commit()
         if claimed is None:
             return
-        investigation = session.get(Investigation, investigation_id, populate_existing=True)
+        # The row stays locked until the report is stored. That is how run_queued tells an investigation that
+        # is being worked on from one whose process is gone.
+        investigation = session.scalar(
+            select(Investigation)
+            .where(Investigation.id == investigation_id, Investigation.status == "running")
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if investigation is None:  # run_queued came in between and took it for a lost one
+            return
         try:
             with session.begin_nested():
                 execution = session.get(Execution, investigation.execution_id)
@@ -229,8 +253,17 @@ def run(investigation_id: str, session_factory: SessionFactory) -> None:
 
 
 def run_queued(session_factory: SessionFactory) -> int:
-    """Run every investigation that is still queued (for example after a restart). Returns how many."""
+    """Run every investigation that is still queued (for example after a restart). Returns how many.
+
+    One that is marked as running, but that nobody works on, was cut off when its process ended. It is run again.
+    """
     with session_factory() as session:
+        cut_off = select(Investigation.id).where(Investigation.status == "running")
+        lost = session.scalars(cut_off.with_for_update(skip_locked=True)).all()
+        if lost:
+            logger.warning("Running %s investigation(s) again that were cut off", len(lost))
+            session.execute(update(Investigation).where(Investigation.id.in_(lost)).values(status="queued"))
+        session.commit()  # also without any, to let go of the locks
         queued = session.scalars(
             select(Investigation.id)
             .where(Investigation.status == "queued")

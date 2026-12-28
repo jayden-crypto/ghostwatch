@@ -1,7 +1,7 @@
 """Contract §8 stale_execution: a running execution that stops sending events is timed out by the sweeper."""
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -103,6 +103,14 @@ def test_staleness_is_measured_against_the_executions_timeout(
     assert db_session.scalar(select(Anomaly.type).where(Anomaly.execution_id == execution.id)) == (
         "stale_execution" if stale else None
     )
+
+
+def test_a_run_that_seems_to_have_started_in_1970_can_time_out(db_session: Session) -> None:
+    execution = running(db_session, idle_ms=400_000)
+    execution.started_at = datetime(1970, 1, 1, tzinfo=UTC)
+    db_session.flush()
+    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
+    assert execution.duration_ms == (NOW - execution.started_at) // timedelta(milliseconds=1)
 
 
 def test_terminal_and_unknown_executions_are_left_alone(db_session: Session) -> None:

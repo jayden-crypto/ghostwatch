@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app import models
-from app.api.deps import PageDep, SessionDep, SessionFactoryDep
+from app.api.deps import MAX_INTEGER, PageDep, SessionDep, SessionFactoryDep
 from app.errors import ApiError
 from app.schemas.common import Page
 from app.schemas.events import StoredEvent
@@ -42,7 +42,9 @@ router = APIRouter(prefix="/share")
 
 def _link(request: Request, session: SessionDep) -> models.ShareLink:
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    return share.link_for_token(session, token if scheme.lower() == "bearer" else None)
+    link = share.link_for_token(session, token if scheme.lower() == "bearer" else None)
+    session.commit()  # gives the database connection back: the body is read next, and may take any time to come
+    return link
 
 
 def _seat(request: Request, session: SessionDep) -> share.Seat:
@@ -121,7 +123,10 @@ def get_trace(session: SessionDep, seat: SeatDep) -> Trace:
 
 @router.get("/events", response_model=Page[StoredEvent])
 def list_events(
-    session: SessionDep, seat: SeatDep, page: PageDep, after_seq: Annotated[int | None, Query(ge=0)] = None
+    session: SessionDep,
+    seat: SeatDep,
+    page: PageDep,
+    after_seq: Annotated[int | None, Query(ge=0, le=MAX_INTEGER)] = None,
 ) -> Page[StoredEvent]:
     return traces.list_events(
         session, seat.link.execution_id, limit=page.limit, offset=page.offset, after_seq=after_seq

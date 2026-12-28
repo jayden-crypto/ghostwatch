@@ -22,7 +22,7 @@ from app.config import get_settings
 from app.db import get_engine, new_session
 from app.models import ControlChange, Execution, Participant, RunControl, ShareLink
 from app.schemas.run_control import StreamHint
-from app.services import live
+from app.services import control, live
 from app.share_gateway import create_share_app
 from app.timeutil import utcnow
 from tests import events as ev
@@ -31,6 +31,7 @@ from tests.factories import make_controllable_execution
 from tests.test_conformance import validate
 from tests.test_control_e2e import wait_for
 
+PATIENT = 30.0  # for requests whose speed is not what a test is about: the computer may be busy
 SOON = 2.0  # far below PING_INTERVAL: only a notification can make a frame arrive this fast
 
 
@@ -103,12 +104,13 @@ class Shared:
     def join(self, role: str = "viewer") -> tuple[str, str]:
         """Returns (link id, cookie)."""
         created = httpx2.post(
-            f"{self.api}/executions/{self.execution_id}/share-links", json={"role": role}
+            f"{self.api}/executions/{self.execution_id}/share-links", json={"role": role}, timeout=PATIENT
         ).json()
         joined = httpx2.post(
             f"{self.gateway}/share/join",
             json={"display_name": "Dana"},
             headers={"Authorization": f"Bearer {created['token']}"},
+            timeout=PATIENT,
         )
         assert joined.status_code == 200, joined.text
         return created["link"]["id"], joined.cookies[COOKIE]
@@ -123,6 +125,7 @@ class Shared:
             f"{self.api}/executions/{self.execution_id}/events",
             json={"events": [event(self.seq, self.seq, **payload)]},
             headers={"Authorization": f"Bearer {get_settings().ghostwatch_api_key}"},
+            timeout=PATIENT,
         )
         assert response.status_code == 202, response.text
 
@@ -328,6 +331,31 @@ def test_open_streams_do_not_use_up_the_database_connections(shared: Shared) -> 
     assert wait_for(lambda: all(stream.last.event == "changed" for stream in streams), SOON)
 
 
+@pytest.mark.parametrize("path", ["join", "interventions"])
+def test_slow_uploads_do_not_use_up_the_database_connections(shared: Shared, path: str) -> None:
+    """Whoever has a link can start to send a body and then stop. That must not lock everybody else out."""
+    with httpx2.Client() as owner:
+        link = f"{shared.api}/executions/{shared.execution_id}/share-links"
+        token = owner.post(link, json={"role": "viewer"}).json()["token"]
+    _, cookie = shared.join()
+    address = httpx2.URL(shared.gateway)
+    head = (
+        f"POST /api/v1/share/{path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n"
+        f"Cookie: {COOKIE}={cookie}\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{{"
+    )
+    uploads = [socket.create_connection((address.host, address.port)) for _ in range(20)]
+    try:
+        for upload in uploads:
+            upload.sendall(head.encode())
+        time.sleep(0.5)  # until the gateway has checked who they are and waits for the rest
+        headers = {"Cookie": f"{COOKIE}={cookie}"}
+        response = httpx2.get(f"{shared.gateway}/share/trace", headers=headers, timeout=SOON)
+        assert response.status_code == 200
+    finally:
+        for upload in uploads:
+            upload.close()
+
+
 def test_a_stream_is_let_go_when_its_reader_leaves(shared: Shared) -> None:
     """A tab that is closed must not keep running queries here for as long as the run lasts."""
     waiting = shared.app.state.changes._waiting
@@ -434,6 +462,44 @@ def test_one_of_many_who_take_control_from_somebody_who_is_away_gets_it(shared: 
             "joined", "taken", joined.controller_id,
         )  # fmt: skip
         assert taken.controller_id == control["controller"]["id"]
+
+
+def test_whoever_waits_to_join_gets_control_when_they_have_joined(shared: Shared) -> None:
+    """Not when they started to wait: until then somebody else may have used the control they had."""
+    created = httpx2.post(
+        f"{shared.api}/executions/{shared.execution_id}/share-links", json={"role": "controller"}
+    ).json()
+
+    def join() -> httpx2.Response:
+        headers = {"Authorization": f"Bearer {created['token']}"}
+        return httpx2.post(
+            f"{shared.gateway}/share/join", json={"display_name": "Kim"}, headers=headers, timeout=PATIENT
+        )
+
+    waiting = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+    with ThreadPoolExecutor(1) as pool, new_session() as somebody, new_session() as looking:
+        somebody.get(Execution, shared.execution_id, with_for_update=True)
+        joining = pool.submit(join)
+        wait_for(lambda: looking.scalar(waiting) > 0)
+        released_at = utcnow()
+        somebody.rollback()
+        assert joining.result().status_code == 200
+    with new_session() as session:
+        (change,) = session.query(ControlChange)
+        assert change.reason == "joined" and change.changed_at >= released_at
+
+
+def test_somebody_who_asks_again_at_once_is_waiting(shared: Shared) -> None:
+    """Whoever answers a hand-off still has the person in memory as they were: no longer waiting."""
+    shared.join("controller")
+    shared.join("controller")
+    with new_session() as answering, new_session() as asking:
+        _, person = answering.query(Participant).order_by(Participant.joined_at)
+        assert person.control_requested_at is None
+        asking.get(Participant, person.id).control_requested_at = utcnow()
+        asking.commit()
+        (request,) = control.get_control(answering, shared.execution_id).control_requests
+        assert request.participant.id == person.id
 
 
 def test_a_sign_of_life_is_kept_whatever_becomes_of_the_request(shared: Shared) -> None:

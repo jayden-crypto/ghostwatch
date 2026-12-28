@@ -273,6 +273,9 @@ def test_bundle_numbers_repeated_calls_and_keeps_their_errors(
     )
     make_step(db_session, original, 5, name="note", type="custom", output="not a call")
     make_step(db_session, original, 6, name="classify", type="llm_call", output={"text": "bug"})
+    # A call that never ended has nothing to serve. It is left out, and the next one keeps its number.
+    make_step(db_session, original, 7, name="classify", type="llm_call", status="running")
+    make_step(db_session, original, 8, name="classify", type="llm_call", output={"text": "late"})
 
     calls = claim(db_client, auth, request_replay(db_client, original.id)["id"])["bundle"]["recorded_calls"]
     assert [(c["step_type"], c["step_name"], c["tool_name"], c["occurrence"]) for c in calls] == [
@@ -281,11 +284,13 @@ def test_bundle_numbers_repeated_calls_and_keeps_their_errors(
         ("tool_call", "retrieve_kb", "retrieve_kb", 2),
         ("tool_call", "retrieve_kb", "retrieve_kb", 3),
         ("llm_call", "classify", None, 2),
+        ("llm_call", "classify", None, 4),
     ]
     assert [c["error"] and c["error"]["type"] for c in calls] == [
         None,
         "RateLimited",
         "RateLimited",
+        None,
         None,
         None,
     ]

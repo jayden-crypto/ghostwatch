@@ -37,9 +37,10 @@ cd backend && uv run uvicorn app.share_gateway:app --port 8002
 | Timestamps | ISO 8601, UTC, milliseconds, `Z`: `2026-11-14T10:32:05.123Z`. Requests may use any UTC offset; epoch numbers and times without an offset are rejected |
 | Durations | Integer milliseconds, in fields ending `_ms` |
 | Missing values | A field with no value is `null`; it is never left out. Unknown tokens and cost are `null`, never `0` |
-| Pagination | `limit` (default 50, max 200) and `offset` (default 0). Lists return `{items, total, limit, offset}`; `total` counts all matches |
+| Pagination | `limit` (default 50, max 200) and `offset` (default 0, max 2147483647). Lists return `{items, total, limit, offset}`; `total` counts all matches |
 | Sorting | `sort=field` or `sort=-field` (descending). Unknown values sort last in both directions |
 | Large payloads | Any `input`, `output` or `metadata` over 64 KB is stored as `{"_truncated": true, "original_bytes": <int>, "preview": "<first 2000 chars>"}`. Error messages, stack traces and log messages over 64 KB stay strings, cut to 64 KB with a `[truncated: N bytes in total]` note |
+| Numbers | A `seq`, `attempt` or token count from 2147483647 on is a `422`. Infinity and NaN, which JSON doesn't have but some programs send, are stored as text |
 | Text | Postgres can't store a NUL character or half of a surrogate pair. In what an agent reports, each is stored as the replacement character, U+FFFD. In what a person types, it is a `422` |
 | Deep nesting | What an agent nests more than 100 levels deep in one request is stored as the text `[cut off: nested too deeply]` from there on |
 | Unknown ids | An id in a path that matches nothing is a `404`, whatever it looks like |
@@ -1025,7 +1026,9 @@ A report separates three things:
   (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `stuck_in_loop`,
   `timeout_in_step`, `ghost_completion`). The first match in this order is the root cause, and the others are listed
   as further hypotheses. A model's hypothesis is `probable` at most. With no signature and no surviving hypothesis it
-  is `insufficient_evidence`.
+  is `no_problem_found` if the run completed, all of its steps completed and no anomaly was raised on it, and
+  `insufficient_evidence` otherwise. `no_problem_found` is about the record. Ghostwatch doesn't check whether the
+  agent's result is right.
 - **`failing_step_id`** of a failed run is the step whose error ended it. It is null if no step can be blamed: the last
   step that failed did so with another error, and the agent went on after it. No signature about that step matches then.
 - **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least
@@ -1079,7 +1082,7 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_e1b1e1332570430ebf7923e
   "failing_step_id": "stp_1fd6ed07d084459fab4363dbdc7421ee",
   "root_cause": {
    "status": "confirmed",
-   "statement": "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) does not contain. That output's keys are: data, meta.",
+   "statement": "Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta.",
    "hypothesis_id": "H1",
    "signature": "missing_key_in_upstream_output"
   },
@@ -1119,9 +1122,9 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_e1b1e1332570430ebf7923e
   "hypotheses": [
    {
     "id": "H1",
-    "statement": "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) does not contain. That output's keys are: data, meta.",
+    "statement": "Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta.",
     "confidence": "high",
-    "reasoning": "Signature missing_key_in_upstream_output: the failing step raised KeyError for 'results' and the nearest preceding tool output has no key 'results'. Both conditions are read directly from the recorded step error and the recorded tool output.",
+    "reasoning": "Signature missing_key_in_upstream_output: the failing step raised KeyError for 'results' and the output of the last completed tool call before it has no key 'results'. Both conditions are read directly from the recorded step error and the recorded tool output. They do not show that the step read this output, or whether the output ever had the key.",
     "supporting_fact_ids": [
      "F3",
      "F5"
@@ -1132,8 +1135,8 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_e1b1e1332570430ebf7923e
   "recommendations": [
    {
     "id": "R1",
-    "action": "Make parse_results handle the response shape web_search now returns (keys: data, meta), or pin the response format of web_search.",
-    "rationale": "parse_results indexes the key 'results' directly, and the tool's output no longer has it.",
+    "action": "Check where parse_results reads the key 'results'. If it is in the output of web_search (keys: data, meta), make parse_results handle that shape, or pin the response format of web_search.",
+    "rationale": "parse_results needed the key 'results', and the recorded output of web_search does not have it.",
     "hypothesis_id": "H1"
    }
   ],
@@ -1240,9 +1243,12 @@ What runs during a replay depends on `mode`:
 - **`sandbox`** (the default choice): no tool with side effects ever runs.
   - A tool or model call the original execution made returns its recorded output, or raises its recorded
     error. The function is not called.
-  - A call the original never made runs for real only if it is a model call or a tool declared
-    `side_effects=False`. Any other tool is blocked: its step fails with error type
+  - A call the original never made, or that never ended there, runs for real only if it is a model call or a
+    tool declared `side_effects=False`. Any other tool is blocked: its step fails with error type
     `SandboxRecordingMissing`. A tool that does not declare `side_effects` counts as having them.
+  - The first execution the agent opens is the replay. A tool that may have side effects is also blocked outside
+    it, in every thread, and in processes the agent starts, until the agent's handler has returned. Don't leave a
+    thread running after that.
 - **`live`**: every tool runs for real. It is refused unless the request says `authorize_side_effects: true`.
 
 Every step of a replay's execution carries `metadata.replay_source`:
@@ -1450,8 +1456,8 @@ For replay workers. Gives a `pending` replay to exactly one worker: the first cl
 a `409 conflict`. The response is `{replay, bundle}`. `bundle.original_execution` is the execution being
 replayed, and `bundle.recorded_calls` lists its tool and model calls in order, each with `step_name`,
 `step_type`, `tool_name`, `occurrence` (1 for the first call of that tool or step name, 2 for the second, and
-so on), `input`, `output` and `error`. The worker then starts an execution with `replay_of` and `replay_id` set
-and sends its events as usual; when that execution ends, the replay becomes `completed`.
+so on), `input`, `output` and `error`. A call that never ended is left out, and those after it keep their numbers.
+The worker then starts an execution with `replay_of` and `replay_id` set and sends its events as usual; when that execution ends, the replay becomes `completed`.
 
 ## Run control
 
@@ -1851,6 +1857,15 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 - **When Ghostwatch comes back** and nobody has resumed the run, it is held again before its next call. A pause that
   used up `max_pause_s` does not hold it again.
 - A blocked tool is recorded as a failed step with error type `SideEffectBlocked`.
+- **Threads:** a tool that is called in another thread belongs to the run that is open. If several runs are open in the
+  process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
+  context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
+- **Async agents:** decorated `async def` functions work like the others: they are recorded, held and blocked when they
+  are awaited. A held run holds its event loop, so nothing else on that loop goes on either. A function that returns a
+  generator is recorded as soon as it has returned it, not while the agent reads from it. The same goes for an
+  `async def` with another decorator between it and `@gw.tool`, so put `@gw.tool` directly on it. The SDK warns once.
+- **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
+  Open an execution in the child to see what it does. A process started in another way knows nothing of the run.
 
 ## Share API
 

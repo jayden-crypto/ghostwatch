@@ -40,7 +40,7 @@ from typing import Any
 
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import Execution, Step, current_execution
+from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
@@ -81,7 +81,7 @@ class Agent:
             "name": self.name,
             "description": self.description,
             "framework": self.framework,
-            "metadata": self.metadata,
+            "metadata": to_json(self.metadata),
         }
 
 
@@ -107,6 +107,16 @@ class _Sdk:
 
 _sdk = _Sdk()
 _atexit_registered = False
+
+
+def _after_fork_in_child() -> None:
+    _sdk._lock = threading.Lock()
+    _sdk.transport.start_over_in_child()
+    after_fork_in_child()
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows, which can't fork
+    os.register_at_fork(after_in_child=_after_fork_in_child)
 
 
 def init(
@@ -187,7 +197,10 @@ def last_execution() -> Execution | None:
 
 
 def flush(timeout: float = 5.0) -> bool:
-    """Send everything recorded so far, waiting at most `timeout` seconds. True if nothing is left."""
+    """Send everything recorded so far, waiting at most `timeout` seconds.
+
+    True if nothing is waiting any more. What Ghostwatch refuses is dropped with a warning, not kept.
+    """
     try:
         return _sdk.transport.flush(timeout)
     except Exception:

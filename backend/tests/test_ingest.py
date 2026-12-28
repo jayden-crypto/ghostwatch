@@ -2,7 +2,7 @@
 
 import json
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -404,6 +404,86 @@ def test_characters_the_database_cannot_store_are_replaced(
     assert (shown["output"], shown["error"]["message"]) == (stored, stored)
     events = db_client.get(f"/api/v1/executions/{execution.id}/events").json()["items"]
     assert events[2]["payload"]["message"] == stored
+
+
+@pytest.mark.parametrize("number", ["1e400", "-1e400", "NaN"])
+def test_a_number_that_json_does_not_have_is_kept_as_text(
+    db_client: TestClient, db_session: Session, auth: dict, number: str
+) -> None:
+    def post(path: str, body: dict) -> dict:
+        content = json.dumps(body).replace('"THE NUMBER"', number)
+        headers = {**auth, "Content-Type": "application/json"}
+        response = db_client.post(f"/api/v1/executions{path}", content=content, headers=headers)
+        assert response.is_success, response.text
+        return response.json()
+
+    agent = make_agent(db_session)
+    execution = post("", {"agent_id": agent.id, "input": {"score": "THE NUMBER"}})
+    started = ev.step_started(1, new_step_id(), 10, input="THE NUMBER")
+    post(f"/{execution['id']}/events", {"events": [started]})
+
+    trace = db_client.get(f"/api/v1/executions/{execution['id']}/trace").json()
+    text = str(float(number))
+    assert (trace["execution"]["input"], trace["steps"][0]["input"]) == ({"score": text}, text)
+
+
+def test_a_run_whose_clock_was_set_while_it_ran(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    """A device without a battery for its clock starts in 1970 and learns the time from the network."""
+    execution = make_execution(
+        db_session, make_agent(db_session), started_at=datetime(1970, 1, 1, tzinfo=UTC)
+    )
+    step = new_step_id()
+    events = [
+        {**ev.step_started(1, step), "timestamp": "1970-01-01T00:00:01.000Z"},
+        ev.step_completed(2, step, 10, tokens_input=2**31 - 2),
+        ev.step_started(3, other := new_step_id(), 20),
+        ev.step_completed(4, other, 30, tokens_input=2**31 - 2),
+        ev.execution_completed(5, 40),
+    ]
+    response = post_events(db_client, auth, execution.id, events)
+    assert response.status_code == 202, response.text
+
+    trace = db_client.get(f"/api/v1/executions/{execution.id}/trace").json()
+    took = (T0 - execution.started_at) // timedelta(milliseconds=1)
+    assert took > 2**40
+    assert trace["execution"]["duration_ms"] == took + 40
+    assert trace["execution"]["tokens_input"] == 2**32 - 4
+    assert trace["steps"][0]["duration_ms"] == took - 1000 + 10
+    agent = db_client.get(f"/api/v1/agents/{execution.agent_id}").json()
+    assert agent["stats"]["avg_duration_ms"] == took + 40
+
+
+TOO_LARGE = 2**31 - 1  # an integer column holds it, but after a timeout a seq is stored one higher
+
+
+@pytest.mark.parametrize(
+    ("event", "field", "value"),
+    [
+        (ev.step_started(1, new_step_id(), 10), "attempt", TOO_LARGE),
+        (ev.step_completed(1, new_step_id(), 10), "tokens_input", TOO_LARGE),
+        (ev.step_completed(1, new_step_id(), 10), "tokens_output", TOO_LARGE),
+        (ev.log(1, 10), "seq", TOO_LARGE),
+        (ev.log(1, 10), "timestamp", "0001-01-01T00:00:00+14:00"),
+        (ev.log(1, 10), "timestamp", "9999-12-31T23:59:59-12:00"),
+    ],
+)
+def test_what_the_database_has_no_room_for_is_refused(
+    db_client: TestClient,
+    db_session: Session,
+    auth: dict,
+    execution: Execution,
+    event: dict[str, Any],
+    field: str,
+    value: Any,
+) -> None:
+    changed = {**event, "payload": dict(event["payload"])}
+    (changed if field in changed else changed["payload"])[field] = value
+    response = post_events(db_client, auth, execution.id, [changed])
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["loc"][-1] == field
+    assert_nothing_stored(db_session, execution)
 
 
 def test_what_is_nested_too_deeply_is_cut_off_there(

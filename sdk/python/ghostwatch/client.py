@@ -10,8 +10,11 @@ are sent from then on, and the rest is dropped with a warning. Nothing here rais
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import json
 import logging
+import socket
 import threading
 import time
 import urllib.error
@@ -26,6 +29,7 @@ MAX_PENDING_PER_RUN = 10_000
 MAX_ATTEMPTS = 5  # to send a run's events in the background; then the run is given up on, unless controllable
 FIRST_RETRY_DELAY = 0.5  # seconds; it doubles from one try to the next
 MAX_RETRY_DELAY = 5.0
+MAX_ANSWER_BYTES = 16 * 1024 * 1024  # far more than Ghostwatch ever answers the SDK
 
 
 class _Rejected(Exception):
@@ -57,6 +61,15 @@ class _RunState:
         self.create_now = False  # create the execution even if no event is waiting
 
 
+class _Flush:
+    """Somebody waits until `deadline` for everything to be sent."""
+
+    def __init__(self, deadline: float) -> None:
+        self.deadline = deadline
+        self.sent = False
+        self.done = threading.Event()
+
+
 class Transport:
     def __init__(
         self,
@@ -81,7 +94,44 @@ class Transport:
         self._drain_lock = threading.Lock()  # one sender at a time keeps events in order
         self._wake = threading.Event()
         self._stop = threading.Event()
+        self._flushes: list[_Flush] = []
         self._thread: threading.Thread | None = None
+        self._urlopen = urllib.request.urlopen
+        # A process's first lookup of an address loads a codec and sets up the system's resolver. An agent that
+        # forked while the sender was at it left the child with half of that: on Linux it could never send
+        # anything, on macOS it crashed. So get it over with, for an address that needs no network.
+        with contextlib.suppress(OSError):
+            socket.getaddrinfo("127.0.0.1", 0)
+
+    def start_over_in_child(self) -> None:
+        """This process is a fork. The parent sends what was waiting, and its sender may have held the locks."""
+        self._states, self._by_run, self._flushes = [], {}, []
+        self._buffer_lock, self._drain_lock = threading.Lock(), threading.Lock()
+        self._wake, self._stop = threading.Event(), threading.Event()
+        self._thread = None
+        self._urlopen = self._first_urlopen_in_child
+
+    def _first_urlopen_in_child(self, request: urllib.request.Request, *, timeout: float) -> Any:
+        """What `urlopen` does, without two things that a forked process may not survive.
+
+        macOS crashes one that asks the system for its proxies, so this takes those in the environment. And if
+        the parent was setting up TLS when it forked, doing so here can wait forever, so this does it only for
+        an https address, and never in the fork itself.
+        """
+        opener = urllib.request.OpenerDirector()
+        opener.add_handler(urllib.request.ProxyHandler(urllib.request.getproxies_environment()))
+        for handler in (
+            urllib.request.HTTPHandler,
+            urllib.request.HTTPDefaultErrorHandler,
+            urllib.request.HTTPRedirectHandler,
+            urllib.request.HTTPErrorProcessor,
+            urllib.request.UnknownHandler,
+        ):
+            opener.add_handler(handler())
+        if self.api_url.startswith("https:"):
+            opener.add_handler(urllib.request.HTTPSHandler())
+        self._urlopen = opener.open
+        return opener.open(request, timeout=timeout)
 
     # -- called from the agent's threads: must be quick and must not raise ---------------------
 
@@ -121,12 +171,23 @@ class Transport:
     def flush(self, timeout: float = 5.0) -> bool:
         """Send everything that is waiting, trying again while Ghostwatch is unreachable and `timeout` allows.
 
-        Returns True if nothing is left. An agent often ends right after this, so there may be no later try.
+        Returns True if nothing is waiting any more: it was sent, or dropped with a warning. An agent often ends
+        right after this, so there may be no later try.
+
+        The background thread does the sending. Not every step of a request can be given a time limit (looking up
+        the server's name can't, nor can an answer that comes in small pieces), but waiting for the thread can.
         """
-        deadline = time.monotonic() + timeout
-        if not self._drain_lock.acquire(timeout=timeout):
-            return False
-        try:  # and keeps it between two tries, so that the background thread doesn't give a run up meanwhile
+        with self._buffer_lock:
+            if not self._states:
+                return True
+            request = _Flush(time.monotonic() + timeout)
+            self._flushes.append(request)
+        self._ensure_thread()
+        self._wake.set()
+        return request.done.wait(timeout) and request.sent
+
+    def _flush(self, deadline: float) -> bool:
+        with self._drain_lock:
             delay = FIRST_RETRY_DELAY
             while True:
                 self._drain(force=True, deadline=deadline)
@@ -136,8 +197,6 @@ class Transport:
                     return self.pending_count() == 0
                 time.sleep(delay)
                 delay = min(delay * 2, MAX_RETRY_DELAY)
-        finally:
-            self._drain_lock.release()
 
     def pending_count(self) -> int:
         with self._buffer_lock:
@@ -163,6 +222,15 @@ class Transport:
             self._wake.wait(self.flush_interval)
             self._wake.clear()
             try:
+                with self._buffer_lock:
+                    flushes, self._flushes = self._flushes, []
+                for flush in flushes:
+                    try:
+                        flush.sent = self._flush(flush.deadline)
+                    finally:
+                        flush.done.set()
+                if flushes:
+                    continue  # that was a try already: another one would count against the run
                 with self._drain_lock:
                     self._drain(force=False, deadline=None)
             except Exception:  # the sender must survive anything
@@ -216,7 +284,8 @@ class Transport:
                 state.next_attempt = time.monotonic() + min(delay, MAX_RETRY_DELAY)
                 if state.failures == 1:
                     logger.warning(
-                        "Ghostwatch is unreachable (%s); the agent continues, events will be retried", exc
+                        "Ghostwatch does not take events right now (%s); the agent continues, events will be retried",
+                        exc,
                     )
 
     def _keep_only_logs(self, state: _RunState, refusal: _AlreadyEnded) -> None:
@@ -245,8 +314,14 @@ class Transport:
 
     def _create_execution(self, run: Any, deadline: float | None) -> str:
         if self._agent_id is None:
-            self._agent_id = self._post("/agents", self.agent.to_payload(), deadline)["id"]
-        return self._post("/executions", {"agent_id": self._agent_id, **run.create_payload()}, deadline)["id"]
+            self._agent_id = self._create("/agents", self.agent.to_payload(), deadline)
+        return self._create("/executions", {"agent_id": self._agent_id, **run.create_payload()}, deadline)
+
+    def _create(self, path: str, body: dict[str, Any], deadline: float | None) -> str:
+        created = self._post(path, body, deadline).get("id")
+        if not isinstance(created, str):
+            raise _Unavailable(f"wrong answer from {self.api_url}{path}: it has no id")
+        return created
 
     def get(self, path: str) -> dict[str, Any]:
         """One GET on the calling thread. Raises when Ghostwatch is unreachable or refuses."""
@@ -258,40 +333,60 @@ class Transport:
     def _request(
         self, method: str, path: str, body: dict[str, Any] | None, deadline: float | None
     ) -> dict[str, Any]:
+        try:
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+        except Exception as exc:  # it never can be sent, and trying again would hold up every other run
+            raise _Rejected(f"not JSON: {exc}") from None
         timeout = self.timeout
         if deadline is not None:
             timeout = max(min(timeout, deadline - time.monotonic()), 0.1)
         request = urllib.request.Request(
             self.api_url + path,
-            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            data=data,
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                return json.loads(response.read())
+            with self._urlopen(request, timeout=timeout) as response:
+                body = response.read(MAX_ANSWER_BYTES + 1)
+            if len(body) > MAX_ANSWER_BYTES:
+                raise ValueError(f"the answer is larger than {MAX_ANSWER_BYTES} bytes")
+            answer = json.loads(body)
+            if not isinstance(answer, dict):
+                raise ValueError("the answer is not a JSON object")
+            return answer
         except urllib.error.HTTPError as exc:
             error = _error_body(exc)
-            message = f"HTTP {exc.code} from {path}: {error.get('message') or 'no error body'}"
+            message = f"HTTP {exc.code} from {self.api_url}{path}: {error.get('message') or 'no error body'}"
             if exc.code >= 500 or exc.code == 429:
                 raise _Unavailable(message) from None
             if error.get("code") == "execution_already_terminal":
                 raise _AlreadyEnded(message, (error.get("details") or {}).get("rejected_seq")) from None
             raise _Rejected(message) from None
-        except (OSError, ValueError) as exc:  # connection refused, DNS, timeout, bad JSON
-            raise _Unavailable(f"{type(exc).__name__}: {exc}") from None
+        except OSError as exc:  # connection refused, DNS, timeout
+            raise _Unavailable(f"unreachable at {self.api_url}{path}: {type(exc).__name__}: {exc}") from None
+        except (
+            ValueError,
+            http.client.HTTPException,
+        ) as exc:  # not Ghostwatch's answer, perhaps not its address
+            raise _Unavailable(
+                f"wrong answer from {self.api_url}{path}: {type(exc).__name__}: {exc}"
+            ) from None
 
 
 def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
     """`error` of the response: `code`, `message` and `details`. Something else may have answered instead."""
     try:
-        return dict(json.loads(exc.read())["error"])
+        return dict(json.loads(exc.read(MAX_ANSWER_BYTES))["error"])
     except Exception:
         return {"message": exc.reason if isinstance(exc.reason, str) else None}
 
 
 class NullTransport:
     """Used before `init()`: the agent still runs, nothing is recorded."""
+
+    def start_over_in_child(self) -> None:
+        pass
 
     def open(self, run: Any) -> None:
         return None

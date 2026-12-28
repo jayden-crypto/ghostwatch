@@ -1,5 +1,6 @@
 """Every non-2xx response uses the contract's envelope: {"error": {code, message, details}}."""
 
+import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
@@ -127,3 +128,25 @@ def test_cors_allows_the_dashboard_origin_only(client: TestClient) -> None:
 
     other = client.get("/api/v1/health", headers={"Origin": "http://evil.example"})
     assert "access-control-allow-origin" not in other.headers
+
+
+BAD_ADDRESSES = [
+    ("/api/v1/executions?offset=3000000000", 422, "validation_error"),
+    (f"/api/v1/executions?offset={10**30}", 422, "validation_error"),
+    ("/api/v1/executions/exe_1/commands?after_ordinal=3000000000", 422, "validation_error"),
+    ("/api/v1/executions/exe_%00", 400, "bad_request"),
+    ("/api/v1/executions?agent_id=a%00", 400, "bad_request"),
+]
+
+
+@pytest.mark.parametrize(("address", "status", "code"), BAD_ADDRESSES)
+def test_an_address_the_database_cannot_use_is_the_callers_error(
+    db_client: TestClient, auth: dict, address: str, status: int, code: str
+) -> None:
+    response = db_client.get(address, headers=auth)
+    assert response.status_code == status, response.text
+    assert_envelope(response.json(), code)
+
+
+def test_a_percent_sign_before_two_zeros_is_no_nul(db_client: TestClient) -> None:
+    assert db_client.get("/api/v1/executions?agent_id=a%2500").status_code == 200

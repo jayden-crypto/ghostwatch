@@ -1,5 +1,6 @@
 """Contract §0 and §2: conventions and types shared by every schema."""
 
+import math
 import re
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -20,6 +21,8 @@ from pydantic import (
 from app.schemas.enums import EvidenceKind
 from app.timeutil import format_timestamp
 
+MAX_INTEGER = 2**31 - 1  # the largest that an integer column holds, such as `seq`
+MAX_EXACT_INTEGER = 2**53 - 1  # the largest that JavaScript reads exactly; a bigint column holds more
 _LOST_CHARACTER = re.compile("[\x00\ud800-\udfff]")
 _CONTRACT_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
@@ -41,10 +44,13 @@ def storable(value: Any, level: int = 0) -> Any:
 
     Postgres stores neither a NUL character nor half of a surrogate pair, and an agent that reads a binary
     file has both. Refusing such a body would cost the run everything else in it. The same goes for a value
-    that is nested deeper than we can write out again.
+    that is nested deeper than we can write out again. Infinity and NaN, which Python reads although JSON
+    has neither, become text, as in the SDK.
     """
     if isinstance(value, str):
         return value if value.isascii() and "\x00" not in value else _LOST_CHARACTER.sub("\ufffd", value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
     if not isinstance(value, dict | list):
         return value
     if level >= MAX_NESTING:
@@ -111,10 +117,15 @@ def _require_string(value: Any) -> Any:
     return value
 
 
+def _to_utc(value: datetime) -> datetime:
+    try:
+        return value.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("timestamp is before the year 1 or after the year 9999 in UTC") from None
+
+
 # Timestamp in a request: any ISO 8601 string with a UTC offset; converted to UTC.
-InputTimestamp = Annotated[
-    AwareDatetime, BeforeValidator(_require_string), AfterValidator(lambda value: value.astimezone(UTC))
-]
+InputTimestamp = Annotated[AwareDatetime, BeforeValidator(_require_string), AfterValidator(_to_utc)]
 
 
 class Page[T](ContractModel):
