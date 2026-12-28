@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import copy
+import io
 import logging
+import sys
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -534,6 +538,37 @@ def test_an_agent_that_raises_does_not_stop_the_worker(
     assert any("the agent raised ValueError: still broken" in record.message for record in caplog.records)
 
 
+def test_an_agent_that_exits_ends_its_replay_and_not_the_worker(api: StubApi) -> None:
+    def agent(input: Any) -> None:
+        with gw.execution(input=input):
+            sys.exit("no configuration")
+
+    assert replay(api, claim([]), agent) == [RPL]
+    assert api.events()[-1]["type"] == "execution.failed"
+
+
+@pytest.mark.parametrize("answer", [b"<html>Bad gateway</html>", b"{}", b'{"items": ['])
+def test_the_worker_outlives_an_answer_it_cannot_read(
+    api: StubApi, monkeypatch: pytest.MonkeyPatch, answer: bytes
+) -> None:
+    """A proxy's page, or an answer that breaks off when the backend restarts."""
+    answers, urlopen = [answer], urllib.request.urlopen
+
+    def first_unreadable(request: Any, **options: Any) -> Any:
+        return io.BytesIO(answers.pop()) if answers else urlopen(request, **options)
+
+    def agent(input: Any) -> None:
+        raise KeyboardInterrupt  # what ends a worker
+
+    api.add_replay(claim([]), AGENT.slug)
+    worker = gw.ReplayWorker(api_url=api.url, api_key=API_KEY, timeout=2)
+    worker.register(AGENT, agent)
+    monkeypatch.setattr(urllib.request, "urlopen", first_unreadable)
+    with pytest.raises(KeyboardInterrupt):
+        worker.run_forever(poll_interval=0.01)
+    assert answers == []
+
+
 def test_the_worker_leaves_other_agents_replays_and_lost_claims_alone(api: StubApi) -> None:
     ran = []
     api.add_replay(claim([]), "someone-elses-agent")
@@ -556,6 +591,31 @@ def test_the_worker_leaves_other_agents_replays_and_lost_claims_alone(api: StubA
     api._read = claimed_meanwhile  # type: ignore[method-assign]
     assert worker.run_once() == []
     assert ran == [] and api.posts("/executions") == []
+
+
+def test_replays_that_nobody_runs_do_not_hide_the_ones_after_them(
+    api: StubApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def waiting(number: int) -> dict:
+        one = copy.deepcopy(claim([]))
+        original = one["bundle"]["original_execution"]
+        one["replay"]["id"] = f"rpl_{number:032x}"
+        one["replay"]["original_execution_id"] = original["id"] = f"exe_{number:032x}"
+        original["agent_id"] = f"agt_{number:032x}"
+        return one
+
+    for number in range(120):
+        api.add_replay(waiting(number), "nobody-runs-this")
+    api.add_replay(waiting(120), AGENT.slug)
+    reads, read = [], api._read
+    monkeypatch.setattr(api, "_read", lambda path: (reads.append(path), read(path))[1])
+
+    worker = gw.ReplayWorker(api_url=api.url, api_key=API_KEY, timeout=2)
+    worker.register(AGENT, lambda input: None)
+    assert worker.run_once() == [f"rpl_{120:032x}"]
+    reads.clear()
+    assert worker.run_once() == []
+    assert all(path.startswith("/replays?") for path in reads)  # it remembers whose replays they are
 
 
 def test_outside_a_worker_a_session_applies_to_the_next_execution_only(sdk: StubApi) -> None:

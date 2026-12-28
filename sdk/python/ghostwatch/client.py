@@ -268,6 +268,7 @@ class Transport:
                 with self._buffer_lock:
                     for _ in batch:
                         state.pending.popleft()
+                state.failed_sends = 0  # some got through, so it is worth trying the rest
             state.failures = state.failed_sends = 0
         except _Rejected as exc:
             with self._buffer_lock:
@@ -385,6 +386,8 @@ def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
         return dict(json.loads(exc.read(MAX_ANSWER_BYTES))["error"])
     except Exception:
         return {"message": exc.reason if isinstance(exc.reason, str) else None}
+    finally:
+        exc.close()
 
 
 def _first_problem(error: dict[str, Any]) -> str:
