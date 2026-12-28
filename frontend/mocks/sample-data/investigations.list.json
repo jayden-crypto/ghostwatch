@@ -1242,7 +1242,7 @@
           },
           {
             "id": "F2",
-            "statement": "The execution ended with the error TimeoutError: Execution timed out after 141649 ms..",
+            "statement": "The execution ended with the error TimeoutError: Execution timed out after 141649 ms.",
             "evidence": [
               {
                 "kind": "execution",
@@ -1711,7 +1711,7 @@
           },
           {
             "id": "F2",
-            "statement": "The execution ended with the error TimeoutError: Execution timed out after 126734 ms..",
+            "statement": "The execution ended with the error TimeoutError: Execution timed out after 126734 ms.",
             "evidence": [
               {
                 "kind": "execution",
@@ -1874,7 +1874,7 @@
           },
           {
             "id": "F2",
-            "statement": "The execution ended with the error TimeoutError: Execution timed out after 144043 ms..",
+            "statement": "The execution ended with the error TimeoutError: Execution timed out after 144043 ms.",
             "evidence": [
               {
                 "kind": "execution",

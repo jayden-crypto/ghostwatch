@@ -35,7 +35,7 @@
       },
       {
         "id": "F2",
-        "statement": "The execution ended with the error TimeoutError: Execution timed out after 141649 ms..",
+        "statement": "The execution ended with the error TimeoutError: Execution timed out after 141649 ms.",
         "evidence": [
           {
             "kind": "execution",

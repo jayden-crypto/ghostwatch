@@ -55,7 +55,12 @@ def step_label(step: Step) -> str:
 
 
 def error_text(error: dict[str, Any] | None) -> str:
-    return f"{error['type']}: {error['message']}" if error else "no error recorded"
+    """For the end of a clause: the sentence around it brings the full stop."""
+    return f"{error['type']}: {error['message']}".removesuffix(".") if error else "no error recorded"
+
+
+def _as_in_a_traceback(error: dict[str, Any]) -> str:
+    return f"{error['type']}: {error['message']}".removesuffix(": ")
 
 
 def _got_over(failed: Step, steps: Sequence[Step]) -> bool:
@@ -93,7 +98,7 @@ def find_failing_step(execution: Execution, steps: Sequence[Step]) -> Step | Non
         direct_cause = [
             step
             for step in failed
-            if step.error and f"{error_text(step.error).removesuffix(': ')}{_DIRECT_CAUSE}" in trace
+            if step.error and f"{_as_in_a_traceback(step.error)}{_DIRECT_CAUSE}" in trace
         ]
         last = [step for step in failed[-1:] if not _got_over(step, steps)]
         candidates = same_error or direct_cause or last
