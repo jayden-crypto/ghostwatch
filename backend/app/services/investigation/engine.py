@@ -218,7 +218,16 @@ def run(investigation_id: str, session_factory: SessionFactory) -> None:
         session.commit()
         if claimed is None:
             return
-        investigation = session.get(Investigation, investigation_id, populate_existing=True)
+        # The row stays locked until the report is stored. That is how run_queued tells an investigation that
+        # is being worked on from one whose process is gone.
+        investigation = session.scalar(
+            select(Investigation)
+            .where(Investigation.id == investigation_id, Investigation.status == "running")
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if investigation is None:  # run_queued came in between and took it for a lost one
+            return
         try:
             with session.begin_nested():
                 execution = session.get(Execution, investigation.execution_id)
@@ -244,8 +253,17 @@ def run(investigation_id: str, session_factory: SessionFactory) -> None:
 
 
 def run_queued(session_factory: SessionFactory) -> int:
-    """Run every investigation that is still queued (for example after a restart). Returns how many."""
+    """Run every investigation that is still queued (for example after a restart). Returns how many.
+
+    One that is marked as running, but that nobody works on, was cut off when its process ended. It is run again.
+    """
     with session_factory() as session:
+        cut_off = select(Investigation.id).where(Investigation.status == "running")
+        lost = session.scalars(cut_off.with_for_update(skip_locked=True)).all()
+        if lost:
+            logger.warning("Running %s investigation(s) again that were cut off", len(lost))
+            session.execute(update(Investigation).where(Investigation.id.in_(lost)).values(status="queued"))
+        session.commit()  # also without any, to let go of the locks
         queued = session.scalars(
             select(Investigation.id)
             .where(Investigation.status == "queued")
