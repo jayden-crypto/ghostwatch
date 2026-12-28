@@ -65,6 +65,11 @@ Every live check below was run by Jayden's Claude session on macOS against a scr
 - **From Jayden's side with RJ4 (2026-12-28):** the anomaly type `repeated_step` is in `types.ts` and `lib/enums.ts`, with an example in the sample data (`anomalies.list.while_running.json` and the trace of `exe_…4c`, a run that is flagged while it is still running). No page was changed: the trace page already shows an anomaly on a running run.
 - **From Jayden's side with RJ5 (2026-12-28):** the anomaly type `run_limit_exceeded` and `config.limits` are in `types.ts`, the type's label is in `lib/enums.ts`, and the same recorded run shows both.
 - **From Jayden's side with RJ7 (2026-12-28):** the anomaly status `expected`. An anomaly card has a new button, "Mark as expected", for open and acknowledged anomalies, and an expected one can be reopened. While the run is still running the API answers `409`, and the card shows its message. The agent page sorts expected anomalies after acknowledged ones, and the empty anomalies page no longer says that eight rules run only at the end. Example: `anomalies.list.expected.json` and the trace of `exe_…4d`. Looked at by eye at 1440 px (dev server, real backend): refused with the reason while the run was going, accepted after it had ended.
+- **RA3 ("Mark as expected" explained)** on `feature/adit-mp-expected` (2026-12-29).
+  - **"Mark as expected…"** on an anomaly card opens a short explanation as visible text, with the button that does it and Cancel. `lib/expected.ts` has the words per type, from `docs/API.md` and `services/anomaly/baseline.py`. The tooltip and "counts for its baseline again" are gone.
+  - **Not offered while the run is going:** the card says so instead. An anomaly only has its run's id, so the cards share one request for the running executions (`useRunningExecutionIds`). Until that has answered, or if it fails, the button is there and the API still refuses.
+  - **When an investigation starts by itself** is now said as it is since RJ7, on the Investigation tab and the investigations page.
+  - Not tried against a real backend.
 
 ## Waiting on backend (endpoint → why)
 Per `backend/PROGRESS.md` on `origin/jayden/backend` (cd7261e) every contract endpoint is implemented, including replays (B12, B13), cost (B14) and `PATCH /anomalies/{id}`.

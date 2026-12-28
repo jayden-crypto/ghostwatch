@@ -75,7 +75,7 @@ export function InvestigationsView() {
   return (
     <Page
       title="Investigations"
-      description="One per failed, timed-out or anomalous run. Each separates facts computed from recorded events from the hypotheses proposed to explain them."
+      description="For failed, timed-out and anomalous runs. Each separates facts computed from recorded events from the hypotheses proposed to explain them."
       actions={
         <>
           <Refreshing active={isFetching && data !== undefined} />
@@ -149,7 +149,7 @@ export function InvestigationsView() {
                     <EmptyState
                       icon={FileSearch}
                       title="No investigations yet"
-                      description="One starts automatically when a run fails, times out, or raises a high or critical anomaly. To produce a failing run:"
+                      description="Every failed or timed-out run is investigated automatically. So is a completed run with a high or critical anomaly, unless the agent's last investigated run had the same problems. To produce a failing run:"
                       command="cd demo && uv run python run_scenario.py schema-change"
                     />
                   )}
