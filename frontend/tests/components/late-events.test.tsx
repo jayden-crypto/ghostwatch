@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -146,6 +146,25 @@ describe("a run that Ghostwatch timed out", () => {
       { limit: 200, offset: 551 },
       { limit: 200, offset: 351 },
     ]);
+  });
+
+  it("reads no further back than a timeout that the agent reported itself", async () => {
+    const lines = (from: number, count: number): StoredEvent[] =>
+      Array.from({ length: count }, (_, index) => ({ ...log[4], id: `evt_l${from + index}`, seq: from + index, type: "log", payload: { message: "x" } }));
+    world.events = [...lines(1, 500), { ...log[3], seq: 501, timestamp: sample.execution.ended_at!, payload: {} }];
+    world.trace = { ...sample, event_count: 501 };
+    await open();
+    expect(screen.queryByTestId("late-report")).not.toBeInTheDocument();
+    expect(calls.events).toEqual([{ limit: 200, offset: 301 }]);
+
+    // One that it reports after Ghostwatch's timeout is not the run's end: the log is read on.
+    world.events = [...lines(1, 10), { ...log[3], seq: 11 }, ...lines(12, 250), { ...agentEnd, seq: 262, type: "execution.timed_out", timestamp: "2026-12-01T00:00:00.000Z" }];
+    world.trace = { ...sample, event_count: 262 };
+    calls.events = [];
+    cleanup();
+    await open();
+    expect(note()).toHaveTextContent("received 251 more events");
+    expect(calls.events).toHaveLength(2);
   });
 
   it("shows no note for a timeout from before late events were kept, and stops asking", async () => {

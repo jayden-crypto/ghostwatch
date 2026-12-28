@@ -12,7 +12,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
-import { awaitsLateEvents, isGhostwatchTimeout, lateEventsOf, type LateEvents } from "@/lib/trace/late";
+import { awaitsLateEvents, isTimeoutAt, lateEventsOf, type LateEvents } from "@/lib/trace/late";
 import { useNow } from "@/lib/use-now";
 
 import { api } from "./client";
@@ -127,15 +127,18 @@ export function useTrace(executionId: ID) {
 /** The API's maximum page size for events. */
 const EVENTS_PAGE = 200;
 
-/** Reads the log from its end back to Ghostwatch's timeout: there is no filter to ask for that event directly. */
-async function readLateEvents(executionId: ID, eventCount: number): Promise<LateEvents | null> {
+/**
+ * Reads the log from its end back to the timeout: there is no filter to ask for that event directly. When the agent
+ * reported the timeout itself, nothing before it matters either, so a long log isn't read to its start.
+ */
+async function readLateEvents(executionId: ID, eventCount: number, endedAt: string | null): Promise<LateEvents | null> {
   let events: StoredEvent[] = [];
   let end = eventCount;
   while (end > 0) {
     const offset = Math.max(0, end - EVENTS_PAGE);
     const page = await api.listEvents(executionId, { limit: end - offset, offset });
     events = [...page.items, ...events];
-    if (page.items.some(isGhostwatchTimeout)) break;
+    if (page.items.some((event) => isTimeoutAt(event, endedAt))) break;
     end = offset;
   }
   return lateEventsOf(events);
@@ -150,6 +153,7 @@ export function useLateEvents(executionId: ID, trace: Trace | undefined) {
   const now = useNow();
   const status = trace?.execution.status;
   const eventCount = trace?.event_count ?? 0;
+  const endedAt = trace?.execution.ended_at ?? null;
 
   // A change of this, not its first value, means that the run ended or that something arrived after its end.
   const revision = status === undefined ? null : status === "running" ? "running" : `${status} ${eventCount}`;
@@ -164,7 +168,7 @@ export function useLateEvents(executionId: ID, trace: Trace | undefined) {
 
   const query = useQuery({
     queryKey: keys.lateEvents(executionId, eventCount),
-    queryFn: () => readLateEvents(executionId, eventCount),
+    queryFn: () => readLateEvents(executionId, eventCount, endedAt),
     enabled: status === "timed_out",
     // What was known of this run stays until the new page is read; never another run's.
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === executionId ? previous : undefined),

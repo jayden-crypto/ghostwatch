@@ -22,8 +22,15 @@ export interface LateEvents {
 
 const AGENT_ENDS: readonly EventType[] = ["execution.completed", "execution.failed", "execution.timed_out"];
 
-export const isGhostwatchTimeout = (event: StoredEvent): boolean =>
+const isGhostwatchTimeout = (event: StoredEvent): boolean =>
   event.type === "execution.timed_out" && event.payload.ended_by === "ghostwatch";
+
+/**
+ * The timeout that ended the run, whoever reported it: the run's `ended_at` is that event's own timestamp. An end
+ * that the agent reports after Ghostwatch's timeout doesn't change `ended_at`, so it isn't taken for this one.
+ */
+export const isTimeoutAt = (event: StoredEvent, endedAt: string | null): boolean =>
+  event.type === "execution.timed_out" && event.timestamp === endedAt;
 
 /** From events in `seq` order that reach back to the timeout, or null when Ghostwatch didn't end the run. */
 export function lateEventsOf(events: StoredEvent[]): LateEvents | null {
