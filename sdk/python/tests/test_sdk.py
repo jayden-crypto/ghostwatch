@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import inspect
 import logging
 import re
+import socket
 import threading
 import time
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
@@ -16,6 +19,7 @@ import pytest
 from conftest import AGENT, API_KEY, StubApi, closed_port_url, wait_for, wait_until_open
 
 import ghostwatch as gw
+from ghostwatch import client
 from ghostwatch.client import MAX_ATTEMPTS
 from ghostwatch.execution import to_json
 
@@ -419,6 +423,109 @@ def test_fail_open_when_ghostwatch_is_unreachable(caplog: pytest.LogCaptureFixtu
     assert run.id is None
 
 
+class RawServer:
+    """Answers every request with `answer(connection)`, however wrong that is."""
+
+    def __init__(self, answer: Callable[[socket.socket], None]) -> None:
+        self._answer = answer
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self._listener.getsockname()[1]}/api/v1"
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        with contextlib.suppress(OSError):  # closed
+            while True:
+                connection, _ = self._listener.accept()
+                threading.Thread(target=self._one, args=(connection,), daemon=True).start()
+
+    def _one(self, connection: socket.socket) -> None:
+        with connection, contextlib.suppress(OSError):  # the SDK has hung up
+            with connection.makefile("rb") as request:  # all of it, or closing would reset the connection
+                length = 0
+                while (line := request.readline().strip()) != b"":
+                    if line.lower().startswith(b"content-length:"):
+                        length = int(line.split(b":")[1])
+                request.read(length)
+            self._answer(connection)
+
+    def close(self) -> None:
+        self._listener.close()
+
+
+@pytest.fixture
+def raw_server() -> Iterator[Callable[..., RawServer]]:
+    servers: list[RawServer] = []
+
+    def start(answer: Callable[[socket.socket], None]) -> RawServer:
+        servers.append(RawServer(answer))
+        return servers[-1]
+
+    yield start
+    for server in servers:
+        server.close()
+
+
+@pytest.mark.parametrize("part", ["headers", "body"])
+def test_a_flush_ends_in_time_however_slowly_the_server_answers(raw_server: Any, part: str) -> None:
+    def dribble(connection: socket.socket) -> None:
+        connection.sendall(b"HTTP/1.1 200 OK\r\n" + (b"" if part == "headers" else b"\r\n"))
+        for _ in range(60):  # never a pause as long as the SDK's timeout, so that one never ends it
+            time.sleep(0.05)
+            connection.sendall(b"X")
+
+    gw.init(agent=AGENT, api_url=raw_server(dribble).url, api_key=API_KEY, flush_interval=60, timeout=0.5)
+    with gw.execution() as run:
+        pass
+    started = time.monotonic()
+    assert gw.flush(timeout=0.3) is False
+    assert time.monotonic() - started < 1
+    assert run.id is None
+
+
+def ok(body: bytes) -> bytes:
+    return b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [ok(b"[1]"), ok(b"{}"), ok(b"<html>"), ok(b"\xff"), b"\x00\xff nonsense\r\n\r\n", ok(b"{}")[:-1]],
+    ids=["a list", "no id", "a web page", "not text", "not HTTP", "cut off"],
+)
+def test_a_wrong_answer_is_one_warning_and_not_a_traceback(
+    raw_server: Any, quick_retries: None, caplog: pytest.LogCaptureFixture, answer: bytes
+) -> None:
+    server = raw_server(lambda connection: connection.sendall(answer))
+    gw.init(agent=AGENT, api_url=server.url, api_key=API_KEY, flush_interval=0.01, timeout=0.5)
+    with caplog.at_level(logging.WARNING, logger="ghostwatch"):
+        with gw.execution() as run:
+            assert web_search("q", 1) == {"results": ["q-0"]}
+        assert wait_for(lambda: any("stopped recording it" in record.message for record in caplog.records))
+    assert len(caplog.records) == 2  # events will be retried; then the run is given up on
+    assert all(f"wrong answer from {server.url}/agents" in record.message for record in caplog.records)
+    assert all(record.exc_info is None for record in caplog.records)
+    assert run.id is None
+
+
+def test_an_endless_answer_is_not_read_to_its_end(
+    raw_server: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(client, "MAX_ANSWER_BYTES", 100_000)
+    sent = []
+
+    def endless(connection: socket.socket) -> None:
+        connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        while True:
+            sent.append(connection.send(b" " * 65536))
+
+    gw.init(agent=AGENT, api_url=raw_server(endless).url, api_key=API_KEY, flush_interval=60, timeout=2)
+    with caplog.at_level(logging.WARNING, logger="ghostwatch"):
+        with gw.execution():
+            pass
+        assert gw.flush(timeout=0.3) is False
+    assert any("larger than" in record.message for record in caplog.records)
+    assert sum(sent) < 50_000_000
+
+
 def test_fail_open_when_ghostwatch_rejects_the_key(api: StubApi, caplog: pytest.LogCaptureFixture) -> None:
     gw.init(agent=AGENT, api_url=api.url, api_key="wrong-key", flush_interval=60, batch_size=10_000)
     with caplog.at_level(logging.WARNING, logger="ghostwatch"):
@@ -511,6 +618,7 @@ def test_a_warning_says_which_address_did_not_take_the_events(
             with gw.execution():
                 pass
             gw.flush(timeout=0.3)
+            assert wait_for(lambda: caplog.records)  # the request may take longer than the flush waited
         return " ".join(record.message for record in caplog.records)
 
     nobody = "http://127.0.0.1:9/api/v1"

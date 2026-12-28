@@ -209,6 +209,34 @@ def test_the_threads_of_a_forked_child_belong_to_its_own_run(api: StubApi, tmp_p
     assert inputs(api) == ["in a thread of the child"]
 
 
+def test_the_first_lookup_of_an_address_is_done_before_anything_can_fork(
+    api: StubApi, tmp_path: Path
+) -> None:
+    """A fork in the middle of it left the child with half a codec, or a lock that is never released."""
+    printed = run_agent(
+        api,
+        tmp_path,
+        """
+        import socket, threading
+        look_up = socket.getaddrinfo
+        threads = []
+
+        def noted(*args, **options):
+            threads.append(threading.current_thread().name)
+            return look_up(*args, **options)
+
+        def main():
+            socket.getaddrinfo = noted
+            init()
+            with gw.execution():
+                pass
+            gw.flush()
+            print(threads[0], threads[1])
+        """,
+    )
+    assert printed == ["MainThread ghostwatch-flush"]
+
+
 @pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
 def test_the_sandbox_covers_processes_the_agent_starts(api: StubApi, tmp_path: Path, method: str) -> None:
     printed = run_agent(

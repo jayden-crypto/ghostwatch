@@ -136,6 +136,7 @@ Ghostwatch never stops your agent when something is wrong with the recording. It
 |---|---|
 | `unreachable at http://...` | Start the backend, or correct `GHOSTWATCH_API_URL` |
 | `HTTP 404 from http://...` | The address must end in `/api/v1` |
+| `wrong answer from http://...` | Something other than Ghostwatch listens at this address, for example another app on port 8000 |
 | `HTTP 401` or `no API key configured` | Set `GHOSTWATCH_API_KEY` to the value in the backend's `.env` |
 | `HTTP 500` | Is Postgres running (`docker compose up -d`), and is the database up to date (`cd backend && uv run alembic upgrade head`)? The backend's own output has the details |
 
