@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, TypeVar, overload
 
 from ghostwatch.control import SideEffectBlocked
@@ -21,12 +22,21 @@ from ghostwatch.replay import (
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+class _Call:
+    """One call of a decorated function. `result` is already there if it comes from a replay's recording."""
+
+    def __init__(self, source: str = EXECUTED) -> None:
+        self.source = source
+        self.result: Any = None
+
+
 def _recorded(function: F, *, step_type: str, name: str, model: str | None, info: dict[str, Any]) -> F:
     signature = inspect.signature(function)
     is_tool = step_type == "tool_call"
 
-    @functools.wraps(function)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
+    @contextlib.contextmanager
+    def recording_of(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Iterator[_Call]:
+        """Records the call that the `with` block makes, or raises instead if it must not be made."""
         run = run_of_this_call()
         source, recording, blocked_because = EXECUTED, None, None
         if (run is None or run.replay is None) and info["side_effects"] and in_sandbox():
@@ -38,7 +48,8 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
         if run is None:
             if source == BLOCKED:
                 raise SandboxRecordingMissing(blocked_because)
-            return function(*args, **kwargs)
+            yield _Call()
+            return
         try:
             bound = signature.bind(*args, **kwargs)
             bound.apply_defaults()
@@ -62,15 +73,18 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             attempt=run._next_attempt(name),
             metadata=metadata,
         )
+        call = _Call(source)
         try:
             with step:  # raises SideEffectBlocked itself when a paused run may not make this call
                 if source == BLOCKED:
                     raise SandboxRecordingMissing(blocked_because)
-                if source == RECORDED and recording["error"] is not None:
-                    raise recorded_exception(recording["error"], function)
-                result = recording["output"] if source == RECORDED else function(*args, **kwargs)
-                step.output = result
-                usage = result.get("usage") if isinstance(result, dict) else None
+                if source == RECORDED:
+                    if recording["error"] is not None:
+                        raise recorded_exception(recording["error"], function)
+                    call.result = recording["output"]
+                yield call
+                step.output = call.result
+                usage = call.result.get("usage") if isinstance(call.result, dict) else None
                 if not is_tool and isinstance(usage, dict) and source == EXECUTED:
                     # A served recording used no tokens in this run, so none are reported for it.
                     step.tokens_input = usage.get("input_tokens")
@@ -81,7 +95,23 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             run._record_tool_result(name, failed=True)
             raise
         run._record_tool_result(name, failed=False)
-        return result
+
+    if inspect.iscoroutinefunction(function):
+
+        @functools.wraps(function)
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            with recording_of(args, kwargs) as call:
+                if call.source != RECORDED:
+                    call.result = await function(*args, **kwargs)
+            return call.result
+    else:
+
+        @functools.wraps(function)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            with recording_of(args, kwargs) as call:
+                if call.source != RECORDED:
+                    call.result = function(*args, **kwargs)
+            return call.result
 
     wrapper.__ghostwatch_tool__ = info  # type: ignore[attr-defined]
     return wrapper  # type: ignore[return-value]
