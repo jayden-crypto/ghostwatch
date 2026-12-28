@@ -5,11 +5,11 @@ from __future__ import annotations
 import contextlib
 import functools
 import inspect
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, TypeVar, overload
 
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import run_of_this_call
+from ghostwatch.execution import is_a, run_of_this_call
 from ghostwatch.replay import (
     BLOCKED,
     EXECUTED,
@@ -83,14 +83,14 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
                         raise recorded_exception(recording["error"], function)
                     call.result = recording["output"]
                 yield call
-                if source == EXECUTED and inspect.isawaitable(call.result):
+                if source == EXECUTED and is_a(call.result, Awaitable):
                     run._sdk.warn_once(
                         f"{name} returned something to be awaited, so what comes of it is not recorded. Put the "
                         "Ghostwatch decorator directly on the `async def`, below any other decorator"
                     )
                 step.output = call.result
-                usage = call.result.get("usage") if isinstance(call.result, dict) else None
-                if not is_tool and isinstance(usage, dict) and source == EXECUTED:
+                usage = call.result.get("usage") if is_a(call.result, dict) else None
+                if not is_tool and is_a(usage, dict) and source == EXECUTED:
                     # A served recording used no tokens in this run, so none are reported for it.
                     step.tokens_input = usage.get("input_tokens")
                     step.tokens_output = usage.get("output_tokens")

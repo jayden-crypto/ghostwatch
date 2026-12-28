@@ -994,3 +994,91 @@ def test_a_tool_can_declare_that_it_may_repeat(sdk: StubApi) -> None:
     started = [event["payload"] for event in sdk.events() if event["type"] == "step.started"]
     assert started[0]["metadata"] == {"side_effects": False, "may_repeat": True}
     assert started[1]["metadata"] == {"side_effects": False}
+
+
+@pytest.mark.parametrize(
+    ("given", "sent"), [("prod", ["prod"]), (5, ["5"]), (("a", 7), ["a", "7"]), (None, []), ("", [])]
+)
+def test_tags_that_are_not_a_list_do_not_lose_the_run(sdk: StubApi, given: Any, sent: list[str]) -> None:
+    with gw.execution(tags=given):
+        pass
+    assert gw.flush()
+    (created,) = sdk.posts("/executions")
+    assert created["tags"] == sent
+
+
+def test_settings_that_are_not_a_dict_do_not_lose_the_run(sdk: StubApi) -> None:
+    with gw.execution(config="fast"):  # type: ignore[arg-type]
+        pass
+    assert gw.flush()
+    (created,) = sdk.posts("/executions")
+    assert created["config"] == {"value": "fast"}
+
+
+@pytest.mark.parametrize("step_type", ["custom", "tool_call"])
+def test_metadata_that_is_not_a_dict_does_not_reach_the_agent(sdk: StubApi, step_type: str) -> None:
+    with gw.execution() as run, run.step("plan", step_type, metadata=["draft", 2]):  # type: ignore[arg-type]
+        pass
+    assert gw.flush()
+    assert sdk.events()[0]["payload"]["metadata"] == {"value": ["draft", 2]}
+
+
+def test_an_object_that_fails_to_load_is_the_only_thing_missing(sdk: StubApi) -> None:
+    """Some objects load what they stand for when they are first looked at, also by `isinstance`."""
+
+    class Lazy:
+        @property
+        def __class__(self) -> Any:
+            raise RuntimeError("no connection to the database")
+
+        def __repr__(self) -> str:
+            raise RuntimeError("no connection to the database")
+
+    @gw.tool(side_effects=False)
+    def find_user() -> Any:
+        return user
+
+    user, shown = Lazy(), "<Lazy that cannot be shown>"
+    with gw.execution(input=Lazy(), config={"user": Lazy(), "a": 1}, tags=[Lazy()]) as run:
+        with run.step("plan", input=Lazy(), metadata={"user": Lazy(), "a": 1}):  # type: ignore[arg-type]
+            pass
+        run.log(Lazy())  # type: ignore[arg-type]
+        assert find_user() is user
+    assert gw.flush()
+    (created,) = sdk.posts("/executions")
+    assert (created["input"], created["config"], created["tags"]) == (shown, {"user": shown, "a": 1}, [shown])
+    started, _, log, _, found, _ = (event["payload"] for event in sdk.events())
+    assert (started["input"], started["metadata"]) == (shown, {"user": shown, "a": 1})
+    assert (log["message"], found["output"]) == (shown, shown)
+
+
+def test_the_warning_about_a_refused_run_names_the_field(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    problem = {"loc": ["body", "config", "timeout_ms"], "msg": "Input should be greater than 0"}
+    error = {"code": "validation_error", "message": "Request validation failed.", "details": [problem]}
+    monkeypatch.setattr(sdk, "_respond", lambda path, body, authorization: (422, {"error": error}))
+    with gw.execution(config={"timeout_ms": -1}):
+        pass
+    assert gw.flush()
+    assert "Request validation failed. config.timeout_ms: Input should be greater than 0" in caplog.text
+
+
+def test_a_run_that_cannot_be_described_does_not_hold_up_the_others(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    describe = gw.Execution.create_payload
+
+    def fail_for_the_first(run: gw.Execution) -> dict[str, Any]:
+        if run.input == "first":
+            raise RuntimeError("broken")
+        return describe(run)
+
+    monkeypatch.setattr(gw.Execution, "create_payload", fail_for_the_first)
+    for name in ("first", "second"):
+        with gw.execution(input=name):
+            pass
+    assert gw.flush()
+    assert [post["input"] for post in sdk.posts("/executions")] == ["second"]
+    (warning,) = caplog.records
+    assert "dropped 1 event(s) of a run and stopped recording it" in warning.message
