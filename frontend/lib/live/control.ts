@@ -63,7 +63,6 @@ export const unanswered = (error: unknown) =>
   isApiError(error) &&
   (error.code === "network_error" || error.code === "invalid_response" || (error.status !== null && error.status >= 500));
 
-/** Why a request was refused, for the person who sent it. */
 /**
  * Who has control, as a not_in_control refusal's `details.controller` says: null when nobody has it,
  * undefined when the details don't say.
@@ -77,6 +76,7 @@ export function controllerNamed(details: unknown): ParticipantRef | null | undef
   return typeof id === "string" && typeof display_name === "string" ? (controller as ParticipantRef) : undefined;
 }
 
+/** Why a request was refused, for the person who sent it. */
 export function refusal(error: unknown): string {
   if (!isApiError(error)) return "Something went wrong sending this.";
   switch (error.code) {

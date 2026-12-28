@@ -22,7 +22,7 @@ import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
 import type { ID, Intervention, InterventionCreateBody, ParticipantRef, RunControl, ShareSession } from "@/lib/api/types";
 import { allows, controllerNamed, newRequestId, refusal, stagesOf, standingOf, stateNote, unanswered } from "@/lib/live/control";
-import { offerOf, shownRequests, type Lease } from "@/lib/live/handover";
+import { offerOf, shownRequests, type Lease, type Present } from "@/lib/live/handover";
 import { cn } from "@/lib/utils";
 
 /** The longest instruction the contract accepts. */
@@ -106,7 +106,7 @@ export function ControlBar({
   onSent,
   onControl,
   lease,
-  presentIds,
+  present,
   onCheckAway,
 }: {
   session: ShareSession;
@@ -125,8 +125,8 @@ export function ControlBar({
   onControl: (control: RunControl) => void;
   /** The newest heartbeat answer's lease, while it is about the controller `control` names. */
   lease: Lease | null;
-  /** Who is here now, or null when that isn't known. */
-  presentIds: ReadonlySet<ID> | null;
+  /** Who is here, by the newest heartbeat answer, or null when that isn't known. */
+  present: Present | null;
   /** The lease of the answer that arrived at `receivedAt` ran out on this page's count: ask again. */
   onCheckAway: (receivedAt: number) => void;
 }) {
@@ -268,12 +268,13 @@ export function ControlBar({
 
       {!ended && standing === "in_control" && (
         <ControllerTools
-          requests={shownRequests(control, session.participant.id, dismissed)}
-          presentIds={presentIds}
+          {...shownRequests(control, session.participant.id, dismissed)}
+          present={present}
           busy={handing}
           warnOnRelease={allows("resume", state)}
           onHandOff={(to) => void changeHands({ op: "hand_off", to })}
           onNotNow={(request) => setDismissed((now) => new Map(now).set(request.participant.id, request.requested_at))}
+          onShowHidden={() => setDismissed(new Map())}
           onRelease={() => void changeHands({ op: "release" })}
         />
       )}
