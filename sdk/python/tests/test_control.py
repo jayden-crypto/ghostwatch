@@ -509,12 +509,13 @@ def test_a_recording_that_was_given_up_on_does_not_lift_the_pause(live: StubApi,
 # -- evidence during an outage ---------------------------------------------------------------------
 
 
-def test_a_controllable_run_is_retried_past_the_usual_limit(live: StubApi, tools: Tools) -> None:
+def test_a_controllable_run_is_retried_past_the_usual_limit(
+    live: StubApi, tools: Tools, quick_retries: None
+) -> None:
     live.outage = 503
     with gw.execution(controllable=True) as run:
         tools.refund()  # not paused, so an unreachable Ghostwatch changes nothing for the agent
-        for _ in range(client.MAX_ATTEMPTS * 2):
-            assert gw.flush(timeout=0.5) is False
+        assert wait_for(lambda: gw._sdk.transport._states[0].failed_sends > client.MAX_ATTEMPTS)
         with run.step("later"):
             pass
     live.outage = None
@@ -522,12 +523,11 @@ def test_a_controllable_run_is_retried_past_the_usual_limit(live: StubApi, tools
     assert [event["seq"] for event in live.events()] == [1, 2, 3, 4, 5]
 
 
-def test_an_ordinary_run_is_still_given_up_on(live: StubApi, tools: Tools) -> None:
+def test_an_ordinary_run_is_still_given_up_on(live: StubApi, tools: Tools, quick_retries: None) -> None:
     live.outage = 503
     with gw.execution():
         tools.refund()
-    for _ in range(client.MAX_ATTEMPTS):
-        gw.flush(timeout=0.5)
+    assert wait_for(lambda: gw._sdk.transport.pending_count() == 0)
     live.outage = None
     assert gw.flush() is True
     assert live.events() == []

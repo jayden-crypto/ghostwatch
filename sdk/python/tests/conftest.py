@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 import ghostwatch as gw
+from ghostwatch import client
 from ghostwatch.client import NullTransport
 
 API_KEY = "stub-key"
@@ -212,6 +213,13 @@ def api() -> Iterator[StubApi]:
     stub = StubApi()
     yield stub
     stub.stop()
+
+
+@pytest.fixture
+def quick_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The background sender tries again after 0.01 s, then every 0.02 s. In reality: 0.5 s, then up to 5 s."""
+    monkeypatch.setattr(client, "FIRST_RETRY_DELAY", 0.01)
+    monkeypatch.setattr(client, "MAX_RETRY_DELAY", 0.02)
 
 
 @pytest.fixture(autouse=True)
