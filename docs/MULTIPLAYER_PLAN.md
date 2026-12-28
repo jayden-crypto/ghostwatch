@@ -259,6 +259,8 @@ several people can join with each, so `controller_link_exists` and `controller_l
   - `joined`: they joined, or rejoined, with a controller link while nobody had control.
   - `taken`: they asked for it while nobody had it, or while the controller was away.
   - `handed_off`: the controller gave it to them.
+- **Names are not verified.** Control goes to a participant id, never to a name: "Sam" is whoever typed that name. So a
+  page compares ids to find out whether its own person has control.
 - **Being away does not end control.** The controller keeps it, and can go on using it when they come back, until somebody
   else takes it. `lease_remaining_ms` counts down the 30 s until others may.
 - **Losing it without a successor.** `controller` becomes null when the controller's link is revoked or expires, or when
@@ -275,7 +277,8 @@ several people can join with each, so `controller_link_exists` and `controller_l
 - **What is recorded.** Every time somebody gets control. Asking for it and losing it without a successor leave no row;
   `previous_controller` is then null in the next one.
 - **`control_revision`** also goes up when somebody gets, loses or asks for control. When the controller's or a requester's
-  link expires, `RunControl` changes without a write, and an open stream reports it with its next frame.
+  link expires, `RunControl` changes without a write, and an open stream reports it with its next frame, at most 15 s
+  later.
 - **After the run has ended,** `controller` stays whoever had control last, as long as their link is active, and
   `control_requests` is empty.
 - **A page without heartbeats** can lose control 30 s after its last POST once a second person holds a controller link. So
@@ -291,7 +294,8 @@ several people can join with each, so `controller_link_exists` and `controller_l
 `POST /share/interventions` then answers in this order: viewer, `403 forbidden`; run not controllable, `409
 run_not_controllable`; run over, `409 execution_already_terminal`; you don't have control, `409 not_in_control`; not
 allowed from the current state, `409 invalid_control_transition`. A repeated `client_request_id` gets its original row even
-if control has moved on since. A page refetches the list of changes when `control_revision` moves.
+if control has moved on since. `409 not_in_control` says who has control in `details.controller`, a `ParticipantRef` or
+null, so that the page can show it ("Sam has control"). A page refetches the list of changes when `control_revision` moves.
 
 **Interventions in investigations (J12, A11).** The report has one fact for each intervention, oldest first, after the
 other facts. With more than 10, only the last 10 get one, and `evidence_gaps` says how many were left out.

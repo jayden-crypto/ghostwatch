@@ -117,9 +117,10 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
 - **Terms**, read on 2026-12-25: Funnel is in every plan and still in beta. Its bandwidth is limited, without a published number. The free plan is for non-commercial use only.
 - **Since then:** Ghostwatch and the forwarder through the tunnel, with one phone and then with both developers (J8, above).
 
-- **The API contract is gone** (Jayden's decision with Adit, 2026-12-28, branch `feature/jayden-mp-no-contract`). No endpoint, response or page changed, only the texts that named it.
+- **The API contract is gone** (Jayden's decision with Adit, 2026-12-28, PR 81, 65c86f5; approved by Adit, who ran the frontend's checks on Windows). No endpoint, response or page changed, only the texts that named it.
   - **Deleted:** `contract/API_CONTRACT.md` and the backend's tests of the frontend's sample data (`fixture_map.py`). Last version: `git show 5ab2dcb:contract/API_CONTRACT.md`.
   - **Moved:** the 189 files of `contract/fixtures/` to `frontend/mocks/sample-data/`, because mock mode and the frontend's tests run on them. The rules for what M2 still lacks are in `docs/MULTIPLAYER_PLAN.md`, section 10.
+  - **Added after Adit's review** (`feature/jayden-mp-leftover-rules`): rules that only the old contract had. For what is built, in `docs/API.md` under Share API: the cookie, credentials before anything else, `control_revision`, and what a page does when the stream breaks. For J11 and A10, in the plan's section 10: `details.controller`, control goes to an id and not to a name, and the 15 s after which a stream reports an expired link.
   - **Now unchecked:** whether the frontend's types and sample data match what the backend sends. `CONTRIBUTING.md`, "Changing the API", says what to do instead.
   - **Still checked:** every response against its schema, and in `test_openapi.py` which endpoints exist, which need the key and what the share gateway serves. That list is written by hand now; it was compared with the contract's before the file went.
   - **Not cleaned up:** about 200 comments still say "contract" or give a § number, and the schemas' base class is still `ContractModel`.
