@@ -1,6 +1,7 @@
 """The live stream (contract §13) over real HTTP, with real Postgres notifications."""
 
 import contextlib
+import itertools
 import json
 import socket
 import threading
@@ -19,7 +20,7 @@ from sqlalchemy import text, update
 from app.api.share import COOKIE
 from app.config import get_settings
 from app.db import get_engine, new_session
-from app.models import Execution, Participant, RunControl, ShareLink
+from app.models import ControlChange, Execution, Participant, RunControl, ShareLink
 from app.schemas.run_control import StreamHint
 from app.services import live
 from app.share_gateway import create_share_app
@@ -242,6 +243,35 @@ def test_a_viewer_hears_at_once_who_took_control_and_what_was_delivered(shared: 
     assert len(stream.frames) == frames
 
 
+def test_a_viewer_hears_at_once_when_control_changes_hands(shared: Shared) -> None:
+    stream = shared.watch(shared.join()[1])
+    dana, sam = (shared.join("controller")[1] for _ in range(2))
+    revisions = itertools.count(1)
+
+    def heard() -> bool:
+        revision = next(revisions)
+        return wait_for(lambda: stream.last.data["control_revision"] == revision, SOON)
+
+    assert heard()  # Dana has joined
+    for who, path in ((sam, "request"), (dana, "release"), (sam, "request")):
+        httpx2.post(f"{shared.gateway}/share/control/{path}", headers={"Cookie": f"{COOKIE}={who}"})
+        assert heard(), path
+
+    # Sam's browser goes to another run, so nobody has control of this one any more.
+    with new_session() as session:
+        other = make_controllable_execution(session, last_event_at=utcnow()).id
+        session.commit()
+    link = httpx2.post(f"{shared.api}/executions/{other}/share-links", json={"role": "viewer"}).json()
+    httpx2.post(
+        f"{shared.gateway}/share/join",
+        json={"display_name": "Sam"},
+        headers={"Authorization": f"Bearer {link['token']}", "Cookie": f"{COOKIE}={sam}"},
+    )
+    assert heard()
+    control = httpx2.get(f"{shared.api}/executions/{shared.execution_id}/control").json()
+    assert control["controller"] is None
+
+
 def test_a_burst_of_changes_becomes_few_frames(shared: Shared) -> None:
     stream = shared.watch(shared.join()[1])
     started = time.monotonic()
@@ -322,50 +352,88 @@ def at_once(count: int, call: Callable[[int], httpx2.Response]) -> list[int]:
 
 
 def test_only_one_of_many_simultaneous_requests_wins(shared: Shared) -> None:
-    links = f"{shared.api}/executions/{shared.execution_id}/share-links"
-    minted: list[httpx2.Response] = []
-
-    def mint(_: int) -> httpx2.Response:
-        response = httpx2.post(links, json={"role": "controller"}, timeout=10)
-        minted.append(response)
-        return response
-
-    assert at_once(6, mint) == [201, 409, 409, 409, 409, 409]
-    (token,) = [response.json()["token"] for response in minted if response.status_code == 201]
-    seats: list[httpx2.Response] = []
+    created = httpx2.post(
+        f"{shared.api}/executions/{shared.execution_id}/share-links", json={"role": "controller"}
+    ).json()
+    cookies: dict[str, str] = {}  # participant id -> cookie
 
     def join(index: int) -> httpx2.Response:
         response = httpx2.post(
             f"{shared.gateway}/share/join",
             json={"display_name": f"Person {index}"},
-            headers={"Authorization": f"Bearer {token}"},
+            headers={"Authorization": f"Bearer {created['token']}"},
             timeout=10,
         )
-        seats.append(response)
+        cookies[response.json()["participant"]["id"]] = response.cookies[COOKIE]
         return response
 
-    assert at_once(6, join) == [200, 409, 409, 409, 409, 409]
-    (cookie,) = [response.cookies[COOKIE] for response in seats if response.status_code == 200]
+    def post(person: str, path: str, body: dict | None = None) -> httpx2.Response:
+        headers = {"Cookie": f"{COOKIE}={cookies[person]}"}
+        return httpx2.post(f"{shared.gateway}/share/{path}", json=body, headers=headers, timeout=10)
+
+    def control() -> tuple[str | None, set[str]]:
+        """Who has control, and who is waiting for it."""
+        answer = httpx2.get(f"{shared.api}/executions/{shared.execution_id}/control").json()
+        waiting = {request["participant"]["id"] for request in answer["control_requests"]}
+        return answer["controller"] and answer["controller"]["id"], waiting
+
+    assert at_once(6, join) == [200] * 6  # all of them while nobody has control
+    first, waiting = control()
+    people = list(cookies)
+    assert first in people and waiting == set()
 
     def pause(index: int) -> httpx2.Response:
-        return httpx2.post(
-            f"{shared.gateway}/share/interventions",
-            json={"action": "pause", "client_request_id": f"r-{index}"},
-            headers={"Cookie": f"{COOKIE}={cookie}"},
-            timeout=10,
-        )
+        return post(first, "interventions", {"action": "pause", "client_request_id": f"r-{index}"})
 
     assert at_once(6, pause) == [201, 409, 409, 409, 409, 409]
-    same = lambda _: pause(99)  # noqa: E731
-    httpx2.post(
-        f"{shared.gateway}/share/interventions",
-        json={"action": "resume", "client_request_id": "resume"},
-        headers={"Cookie": f"{COOKIE}={cookie}"},
-    )
-    assert at_once(3, same) == [409, 409, 409]  # still waiting for the agent to confirm the resume
+    post(first, "interventions", {"action": "resume", "client_request_id": "resume"})
+    assert at_once(3, lambda _: pause(99)) == [409] * 3  # the agent has not confirmed the resume yet
+
+    # The controller gives control to everybody at once: only the first of these still had it to give.
+    others = [person for person in people if person != first]
+    give = lambda index: post(first, "control/hand-off", {"participant_id": others[index]})  # noqa: E731
+    assert at_once(5, give) == [200, 409, 409, 409, 409]
+    second, waiting = control()
+    assert second in others and waiting == set()
+
+    # They give it up while everybody else asks for it, some before and some after.
+    others = [person for person in people if person != second]
+
+    def give_up_or_ask(index: int) -> httpx2.Response:
+        return post(second, "control/release") if index == 5 else post(others[index], "control/request")
+
+    assert at_once(6, give_up_or_ask) == [200] * 6
+    third, waiting = control()
+    assert waiting <= set(others) - {third}
+
     with new_session() as session:
-        assert session.query(Participant).count() == 1
+        changes = session.query(ControlChange).order_by(ControlChange.ordinal).all()
+        assert [change.ordinal for change in changes] == list(range(1, len(changes) + 1))
+        expected = ["joined", "handed_off", "released", *(["taken"] if third else [])]
+        assert [change.reason for change in changes] == expected
+        assert session.query(Participant).count() == 6
         assert session.get(Execution, shared.execution_id).status == "running"
+
+
+def test_one_of_many_who_take_control_from_somebody_who_is_away_gets_it(shared: Shared) -> None:
+    cookies = [shared.join("controller")[1] for _ in range(6)]
+    with new_session() as session:
+        session.query(Participant).update({"last_seen_at": utcnow() - timedelta(minutes=1)})
+        session.commit()
+
+    def take(index: int) -> httpx2.Response:
+        headers = {"Cookie": f"{COOKIE}={cookies[index + 1]}"}
+        return httpx2.post(f"{shared.gateway}/share/control/request", headers=headers, timeout=10)
+
+    assert at_once(5, take) == [200] * 5
+    control = httpx2.get(f"{shared.api}/executions/{shared.execution_id}/control").json()
+    assert len(control["control_requests"]) == 4
+    with new_session() as session:
+        joined, taken = session.query(ControlChange).order_by(ControlChange.ordinal)
+        assert (joined.reason, taken.reason, taken.previous_controller_id) == (
+            "joined", "taken", joined.controller_id,
+        )  # fmt: skip
+        assert taken.controller_id == control["controller"]["id"]
 
 
 def test_a_sign_of_life_is_kept_whatever_becomes_of_the_request(shared: Shared) -> None:

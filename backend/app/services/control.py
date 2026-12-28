@@ -4,7 +4,8 @@ A person's request is an intervention: one audit row and, for pause and resume, 
 state. The SDK fetches it with the command poll, acts on it at a checkpoint and says so with a
 `control.*` event. A request is only ever shown as done because of that event.
 
-Lock order, everywhere: the execution row, then its run_controls row, then its interventions. The
+Lock order, everywhere: a share link, the execution row, its run_controls row, then its participants and
+interventions. The
 command poll starts at run_controls, so it never waits for a batch that only touches the execution. It
 must therefore not touch the execution row either, not even through a foreign key check.
 """
@@ -12,7 +13,7 @@ must therefore not touch the execution row either, not even through a foreign ke
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, and_, func, select, update
 from sqlalchemy.orm import Session
 
 from app import ids, models
@@ -22,6 +23,7 @@ from app.schemas.common import Page
 from app.schemas.run_control import (
     Command,
     CommandBatch,
+    ControlRequest,
     Intervention,
     InterventionCreate,
     ParticipantRef,
@@ -49,6 +51,19 @@ EVENT_ACTION = {
 UNCONFIRMED = ("sent", "delivered")
 
 
+def lock_execution(session: Session, execution_id: str) -> models.Execution:
+    """The run itself, locked until the transaction ends.
+
+    Ingestion holds this lock while it ends a run, so nothing a person does can slip in behind the end.
+    """
+    return session.scalars(
+        select(models.Execution)
+        .where(models.Execution.id == execution_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+
+
 def lock_control(session: Session, execution_id: str) -> models.RunControl | None:
     """The run's control row, locked until the transaction ends. None when the run is not controllable."""
     return session.scalars(
@@ -72,17 +87,8 @@ def create_intervention(
     """
     if participant.role != "controller":
         raise ApiError(403, "forbidden", "Only the run's controller can pause, resume or instruct it.")
-    execution_id = session.scalar(
-        select(models.ShareLink.execution_id).where(models.ShareLink.id == participant.share_link_id)
-    )
     with session.begin_nested():
-        # Ingestion holds this lock while it ends a run, so a request can never slip in behind the end.
-        execution = session.scalars(
-            select(models.Execution)
-            .where(models.Execution.id == execution_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        ).one()
+        execution = lock_execution(session, run_of(session, participant))
         row = session.scalars(
             select(models.Intervention).where(
                 models.Intervention.participant_id == participant.id,
@@ -106,13 +112,8 @@ def _new_intervention(
     control = lock_control(session, execution.id)
     if control is None:
         raise _not_controllable(execution.id)
-    if execution.status != "running":
-        raise ApiError(
-            409,
-            "execution_already_terminal",
-            f"Execution {execution.id} is already {execution.status}.",
-            {"execution_status": execution.status},
-        )
+    require_running(execution)
+    require_control(session, execution.id, participant)
     before = control.state
     if before not in ALLOWED_FROM.get(body.action, (before,)):
         raise ApiError(
@@ -139,22 +140,77 @@ def _new_intervention(
     return row
 
 
+def run_of(session: Session, participant: models.Participant) -> str:
+    return session.scalar(
+        select(models.ShareLink.execution_id).where(models.ShareLink.id == participant.share_link_id)
+    )
+
+
+def require_running(execution: models.Execution) -> None:
+    if execution.status != "running":
+        raise ApiError(
+            409,
+            "execution_already_terminal",
+            f"Execution {execution.id} is already {execution.status}.",
+            {"execution_status": execution.status},
+        )
+
+
+def still_seated(now: datetime) -> ColumnElement[bool]:
+    """In a query of participants joined to their links: this person can still have control or wait for it.
+
+    Both end with the link, and when their browser takes a seat on another one. Nothing is written then:
+    it follows from here, and `live.get_hint` counts it.
+    """
+    return and_(
+        models.ShareLink.revoked_at.is_(None),
+        models.ShareLink.expires_at > now,
+        models.Participant.left_at.is_(None),
+    )
+
+
 def current_controller(session: Session, execution_id: str) -> models.Participant | None:
-    """Who has control of the run: whoever claimed its controller link, for as long as that link is active."""
+    """Who has control of the run. They may be away: that alone does not end it."""
     return session.scalars(
+        select(models.Participant)
+        .join(models.RunControl, models.RunControl.controller_id == models.Participant.id)
+        .join(models.ShareLink, models.ShareLink.id == models.Participant.share_link_id)
+        .where(models.RunControl.execution_id == execution_id, still_seated(utcnow()))
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+
+
+def require_control(session: Session, execution_id: str, participant: models.Participant) -> None:
+    controller = current_controller(session, execution_id)
+    if controller is None or controller.id != participant.id:
+        raise ApiError(
+            409,
+            "not_in_control",
+            f"You don't have control of this run. {'Somebody else' if controller else 'Nobody'} has.",
+            {"controller": participant_ref(controller).model_dump(mode="json") if controller else None},
+        )
+
+
+def _control_requests(session: Session, execution_id: str) -> list[ControlRequest]:
+    """Who is waiting for control, in the order they asked."""
+    waiting = session.scalars(
         select(models.Participant)
         .join(models.ShareLink, models.ShareLink.id == models.Participant.share_link_id)
         .where(
             models.ShareLink.execution_id == execution_id,
-            models.ShareLink.role == "controller",
-            models.ShareLink.revoked_at.is_(None),
-            models.ShareLink.expires_at > utcnow(),
+            models.Participant.control_requested_at.is_not(None),
+            still_seated(utcnow()),
         )
-    ).one_or_none()
+        .order_by(models.Participant.control_requested_at, models.Participant.id)
+    )
+    return [
+        ControlRequest(participant=participant_ref(person), requested_at=person.control_requested_at)
+        for person in waiting
+    ]
 
 
 def get_control(session: Session, execution_id: str) -> RunControl:
-    get_execution(session, execution_id)
+    execution = get_execution(session, execution_id)
     control = session.get(models.RunControl, execution_id)
     controller = current_controller(session, execution_id)
     held = control is not None and control.state == "paused"
@@ -167,7 +223,7 @@ def get_control(session: Session, execution_id: str) -> RunControl:
         held_before=control.held_before if held else None,
         sdk_last_poll_at=control.sdk_last_poll_at if control else None,
         controller=participant_ref(controller) if controller else None,
-        control_requests=[],  # nobody can ask for control yet: POST /share/control/request is not built
+        control_requests=_control_requests(session, execution_id) if execution.status == "running" else [],
         last_intervention_ordinal=_last_ordinal(session, execution_id),
     )
 

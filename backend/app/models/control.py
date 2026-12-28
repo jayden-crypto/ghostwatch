@@ -34,6 +34,9 @@ class RunControl(Base):
     # Raised by every write to this row or to the run's interventions, except a poll that delivers nothing.
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     held_before: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # Who got control last. They only have it for as long as their seat counts: see
+    # app.services.control.current_controller.
+    controller_id: Mapped[str | None] = mapped_column(Text, ForeignKey("participants.id"))
 
 
 class ShareLink(Base):
@@ -41,12 +44,6 @@ class ShareLink(Base):
     __table_args__ = (
         CheckConstraint("role IN ('viewer', 'controller')", name="ck_share_links_role"),
         Index("ix_share_links_execution_id", "execution_id"),
-        Index(
-            "uq_share_links_one_controller",
-            "execution_id",
-            unique=True,
-            postgresql_where=text("role = 'controller' AND revoked_at IS NULL"),
-        ),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -66,24 +63,40 @@ class Participant(Base):
     __table_args__ = (
         CheckConstraint("role IN ('viewer', 'controller')", name="ck_participants_role"),
         Index("ix_participants_share_link_id", "share_link_id"),
-        # A controller link is claimed by the first person who joins with it.
-        Index(
-            "uq_participants_one_controller",
-            "share_link_id",
-            unique=True,
-            postgresql_where=text("role = 'controller'"),
-        ),
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     share_link_id: Mapped[str] = mapped_column(Text, ForeignKey("share_links.id"))
-    role: Mapped[str] = mapped_column(Text)  # copied from the link, so the index above can see it
+    role: Mapped[str] = mapped_column(Text)  # copied from the link
     display_name: Mapped[str] = mapped_column(Text)
     secret_hash: Mapped[str] = mapped_column(Text, unique=True)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # their last sign of life
     # Set when their browser took a seat on another link: a browser has one seat at a time.
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set while they are waiting for control. Like control itself, it only counts while their seat does.
+    control_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ControlChange(Base):
+    """One row for every time somebody got control of a run or gave it up. Written once, never changed."""
+
+    __tablename__ = "control_changes"
+    __table_args__ = (
+        CheckConstraint(
+            "reason IN ('joined', 'taken', 'handed_off', 'released')", name="ck_control_changes_reason"
+        ),
+        CheckConstraint(
+            "(reason = 'released') = (controller_id IS NULL)", name="ck_control_changes_controller"
+        ),
+    )
+
+    execution_id: Mapped[str] = mapped_column(Text, ForeignKey("run_controls.execution_id"), primary_key=True)
+    ordinal: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    controller_id: Mapped[str | None] = mapped_column(Text, ForeignKey("participants.id"))
+    previous_controller_id: Mapped[str | None] = mapped_column(Text, ForeignKey("participants.id"))
 
 
 class Intervention(Base):

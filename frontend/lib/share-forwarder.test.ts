@@ -35,12 +35,13 @@ describe("the share forwarder", () => {
     await forward(new Request("http://localhost:3001/api/v1/share/events?after_seq=4&limit=50"), ["events"], fetcher);
     await forward(new Request("http://localhost:3001/api/v1/share/control/changes?limit=10"), ["control", "changes"], fetcher);
     const post = (path: string[]) => new Request(`http://localhost:3001/api/v1/share/${path.join("/")}`, { method: "POST" });
-    for (const path of [["control", "request"], ["control", "hand-off"], ["heartbeat"]]) await forward(post(path), path, fetcher);
+    for (const path of [["control", "request"], ["control", "hand-off"], ["control", "release"], ["heartbeat"]]) await forward(post(path), path, fetcher);
     expect(calls.map((call) => call.url)).toEqual([
       `${GATEWAY}/api/v1/share/events?after_seq=4&limit=50`,
       `${GATEWAY}/api/v1/share/control/changes?limit=10`,
       `${GATEWAY}/api/v1/share/control/request`,
       `${GATEWAY}/api/v1/share/control/hand-off`,
+      `${GATEWAY}/api/v1/share/control/release`,
       `${GATEWAY}/api/v1/share/heartbeat`,
     ]);
   });
