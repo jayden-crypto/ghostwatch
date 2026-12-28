@@ -22,7 +22,7 @@ from app.config import get_settings
 from app.db import get_engine, new_session
 from app.models import ControlChange, Execution, Participant, RunControl, ShareLink
 from app.schemas.run_control import StreamHint
-from app.services import live
+from app.services import control, live
 from app.share_gateway import create_share_app
 from app.timeutil import utcnow
 from tests import events as ev
@@ -462,6 +462,44 @@ def test_one_of_many_who_take_control_from_somebody_who_is_away_gets_it(shared: 
             "joined", "taken", joined.controller_id,
         )  # fmt: skip
         assert taken.controller_id == control["controller"]["id"]
+
+
+def test_whoever_waits_to_join_gets_control_when_they_have_joined(shared: Shared) -> None:
+    """Not when they started to wait: until then somebody else may have used the control they had."""
+    created = httpx2.post(
+        f"{shared.api}/executions/{shared.execution_id}/share-links", json={"role": "controller"}
+    ).json()
+
+    def join() -> httpx2.Response:
+        headers = {"Authorization": f"Bearer {created['token']}"}
+        return httpx2.post(
+            f"{shared.gateway}/share/join", json={"display_name": "Kim"}, headers=headers, timeout=PATIENT
+        )
+
+    waiting = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+    with ThreadPoolExecutor(1) as pool, new_session() as somebody, new_session() as looking:
+        somebody.get(Execution, shared.execution_id, with_for_update=True)
+        joining = pool.submit(join)
+        wait_for(lambda: looking.scalar(waiting) > 0)
+        released_at = utcnow()
+        somebody.rollback()
+        assert joining.result().status_code == 200
+    with new_session() as session:
+        (change,) = session.query(ControlChange)
+        assert change.reason == "joined" and change.changed_at >= released_at
+
+
+def test_somebody_who_asks_again_at_once_is_waiting(shared: Shared) -> None:
+    """Whoever answers a hand-off still has the person in memory as they were: no longer waiting."""
+    shared.join("controller")
+    shared.join("controller")
+    with new_session() as answering, new_session() as asking:
+        _, person = answering.query(Participant).order_by(Participant.joined_at)
+        assert person.control_requested_at is None
+        asking.get(Participant, person.id).control_requested_at = utcnow()
+        asking.commit()
+        (request,) = control.get_control(answering, shared.execution_id).control_requests
+        assert request.participant.id == person.id
 
 
 def test_a_sign_of_life_is_kept_whatever_becomes_of_the_request(shared: Shared) -> None:
