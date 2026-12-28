@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session, defer, load_only
 
 from app import ids
 from app.models import Agent, Anomaly, Event, Execution, RunControl, Step
@@ -20,6 +20,7 @@ from app.services.anomaly.baseline import (
 )
 from app.services.anomaly.repeats import load_repeat
 from app.services.anomaly.rules import (
+    ABOUT_THE_RUN,
     BASELINE_RULES,
     LIVE_RULES,
     RULES,
@@ -41,11 +42,29 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
     An anomaly that was raised while the execution was running is brought up to date (`_store`). Running this
     again for the same execution creates nothing.
     """
+    rule_input = _load_rule_input(session, execution, stale)
+    baseline = rule_input.baseline
+    if not baseline.is_sufficient:
+        logger.info(
+            "Anomaly rules %s skipped for %s: %d baseline run(s), %d needed",
+            sorted(BASELINE_RULES),
+            execution.id,
+            baseline.runs,
+            thresholds.MIN_BASELINE_RUNS,
+        )
+    return _store(session, execution, (rule(rule_input) for rule in RULES))
+
+
+def _load_rule_input(session: Session, execution: Execution, stale: StaleInfo | None = None) -> RuleInput:
+    """Everything the rules need for an execution that has ended. The history is the one before that execution."""
     steps = session.scalars(
-        select(Step).where(Step.execution_id == execution.id).order_by(Step.ordinal)
+        select(Step)
+        .where(Step.execution_id == execution.id)
+        .order_by(Step.ordinal)
+        .options(defer(Step.input), defer(Step.output))  # they can be large, and no rule looks at them
     ).all()
     baseline = load_baseline(session, execution)
-    rule_input = RuleInput(
+    return RuleInput(
         execution=execution,
         steps=steps,
         baseline=baseline,
@@ -56,15 +75,53 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
         repeat=load_repeat(session, execution.id),
         older_tools=_load_older_tools(session, execution, steps, baseline),
     )
-    if not baseline.is_sufficient:
-        logger.info(
-            "Anomaly rules %s skipped for %s: %d baseline run(s), %d needed",
-            sorted(BASELINE_RULES),
-            execution.id,
-            baseline.runs,
-            thresholds.MIN_BASELINE_RUNS,
-        )
-    return _store(session, execution, (rule(rule_input) for rule in RULES))
+
+
+def has_new_problem(session: Session, execution: Execution, earlier: Execution) -> bool:
+    """Whether an execution has a problem of high severity or above that an earlier one of the agent didn't have.
+
+    Both have ended. The same type is not enough for the same problem: it has to be about the same tools, steps
+    or limits, too. The names come from the rules, which look at both executions again, because an anomaly
+    doesn't store all of them. If the rules don't find it any more, nobody can tell, and it counts as new.
+
+    A problem that was `resolved` in the earlier execution is new if it is back. One that is `expected` there is
+    not, except a spike: it is only raised again if it goes beyond what was accepted.
+    """
+    new, old = _severe_statuses(session, execution), _severe_statuses(session, earlier)
+    known = {
+        type_
+        for type_, status in old.items()
+        if status in ("open", "acknowledged") or (status == "expected" and type_ not in ABOUT_THE_RUN)
+    }
+    if not new.keys() <= known:
+        return True
+    named = new.keys() - ABOUT_THE_RUN
+    if not named:
+        return False
+    about, about_earlier = _severe_subjects(session, execution), _severe_subjects(session, earlier)
+    return any(
+        type_ not in about or type_ not in about_earlier or not about[type_] <= about_earlier[type_]
+        for type_ in named
+    )
+
+
+def _is_severe(severity: str) -> bool:
+    return thresholds.SEVERITY_RANK[severity] >= thresholds.SEVERITY_RANK["high"]
+
+
+def _severe_statuses(session: Session, execution: Execution) -> dict[str, str]:
+    """The status of each of the execution's anomalies of high severity or above, by type."""
+    rows = session.execute(
+        select(Anomaly.type, Anomaly.severity, Anomaly.status).where(Anomaly.execution_id == execution.id)
+    )
+    return {type_: status for type_, severity, status in rows if _is_severe(severity)}
+
+
+def _severe_subjects(session: Session, execution: Execution) -> dict[str, frozenset[str]]:
+    """What the rules find in the execution now, if it is of high severity or above: what each is about, by type."""
+    rule_input = _load_rule_input(session, execution)
+    drafts = (rule(rule_input) for rule in RULES)
+    return {draft.type: draft.about for draft in drafts if draft is not None and _is_severe(draft.severity)}
 
 
 def _load_older_tools(

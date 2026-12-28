@@ -17,6 +17,7 @@ from sqlalchemy import Text, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Step
+from app.services.anomaly import thresholds
 from app.services.anomaly.blocked import was_blocked
 from app.services.evidence import json_excerpt
 
@@ -43,6 +44,7 @@ class Repeat:
     last_id: str
     last_ordinal: int
     input_excerpt: str | None = None
+    looping: frozenset[str] = frozenset()  # every step that is repeated often enough for the rule
 
 
 def longest_repeat(calls: Iterable[StepCall]) -> Repeat | None:
@@ -54,6 +56,7 @@ def longest_repeat(calls: Iterable[StepCall]) -> Repeat | None:
     known_tool_calls: set[tuple] = set()
     stretch: dict[tuple, tuple[StepCall, int]] = {}  # since the last new tool call: (first step, count)
     longest: Repeat | None = None
+    looping: set[str] = set()
     for call in calls:
         if call.left_out:
             continue  # says nothing about the agent: neither a repeat nor new work
@@ -66,9 +69,11 @@ def longest_repeat(calls: Iterable[StepCall]) -> Repeat | None:
             continue
         first, count = stretch.get(key, (call, 0))
         stretch[key] = (first, count + 1)
+        if count + 1 >= thresholds.REPEATED_STEP_LIMIT:
+            looping.add(call.name)
         if longest is None or count + 1 > longest.count:
             longest = Repeat(call.name, count + 1, first.id, first.ordinal, call.id, call.ordinal)
-    return longest
+    return longest and replace(longest, looping=frozenset(looping))
 
 
 def load_repeat(session: Session, execution_id: str) -> Repeat | None:

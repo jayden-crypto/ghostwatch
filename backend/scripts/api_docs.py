@@ -551,8 +551,10 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
 - A terminal event sets `ended_at`, `duration_ms` (from the client's timestamps, never negative), token
   totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or has an
   anomaly of `high` severity or above, including one raised while it was running. A completed run is not
-  investigated for problems that the agent's last investigated run had too, if they are still `open` or `acknowledged`
-  there. Steps still running at that point are left running: that is evidence.
+  investigated if the agent's last investigated run had all of its problems too: anomalies of the same types, about the
+  same tools, steps or limits. One that is `resolved` there counts as new when it comes back. So does a spike that is
+  `expected` there, because it is only raised again if it goes beyond what was accepted.
+  Steps still running at that point are left running: that is evidence.
 
 {{ingest}}
 

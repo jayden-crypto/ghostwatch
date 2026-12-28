@@ -156,7 +156,8 @@ Now every run uses it. A hang before the first step shows up as `running`, and t
   the next run would be flagged again. For `duration_spike` and `token_spike`, the threshold is therefore at least 1.5 times
   the accepted value, for as long as that run is among the 20. By then, runs like it fill the baseline. For a duration, the
   accepted value is the time that `duration_spike.v3` compares. A tool that was accepted stays accepted. For every other
-  type, `expected` only closes the anomaly: a polling tool needs `may_repeat`.
+  type, `expected` closes the anomaly and saves the next investigation of the same problem, but the next run is flagged
+  again: a polling tool needs `may_repeat`.
 - A tool that is not in the baseline is `high` if it has side effects, and stays flagged until it is marked `expected`. A tool
   that doesn't declare `side_effects` counts as having them, as everywhere else. A read-only tool stays `low`. So does a tool
   that an earlier normal run used, but none of the last 20: some tools are rarely needed, and the first plan would have
@@ -164,9 +165,11 @@ Now every run uses it. A hang before the first step shows up as `running`, and t
 - A flag below `high` can rise while the run goes on. Otherwise a harmless new tool would hide a dangerous one until the end.
   When it rises, it is `open` again. For the same reason, an anomaly can only be marked `expected` once its run has ended.
 - An agent with a lasting change would now be flagged in every run, and every high flag queues an investigation. With a paid
-  model that costs money. So a run doesn't queue one if the agent's previous investigated run has an open anomaly of the same
-  type. Failed and timed-out runs are still always investigated. An `acknowledged` anomaly counts like an open one here:
-  somebody knows about it already.
+  model that costs money. So a run doesn't queue one if the agent's last investigated run had the same problems: the same
+  types, about the same tools, steps or limits. Another tool that fails, another new tool with side effects, another step
+  that loops or is missing is a new problem and is investigated. Failed and timed-out runs are still always investigated.
+  An `acknowledged` or `expected` anomaly counts like an open one here: somebody knows about it already. A `resolved` one
+  doesn't: it is back.
 - **The price.** An agent that is flagged in every run never gets a baseline, so its spikes and new tools aren't noticed until
   its polling tools say `may_repeat`. And a low flag keeps no run out: a usual step that is missing is flagged once.
 
@@ -264,7 +267,7 @@ but since #79 either side may take any of them.
 
 | # | Backend, SDK, demo | Size | # | Frontend | Size |
 |---|---|---|---|---|---|
-| RJ1 | Detection bench | M | RA3 | "This is normal now" on an anomaly, with what it changes. RJ7 brought a plain button, "Mark as expected"; explaining what it changes is still open | S |
+| RJ1 | Detection bench | M | RA3 | "This is normal now" on an anomaly, with what it changes. RJ7 brought a plain button, "Mark as expected"; explaining what it changes is still open (notes below) | S |
 | RJ2c | Honest timeouts: keep late events. RJ2a and RJ2b are done (#84) | M | RA4 | Trace page: anomalies on a running run, and what arrived after a timeout (needs RJ2c and RJ4) | M |
 | RJ3 | Recovered failures don't count in the streak | S | | | |
 | RJ4 | Adapt the live-loop trial | M | | | |
@@ -273,6 +276,14 @@ but since #79 either side may take any of them.
 | RJ7 | Baseline without bad runs, `expected`, new tools, fewer repeat investigations | M | | | |
 | RJ8 | Missing usual step | S | | | |
 | RJ9 | `stuck_in_loop` signature | S | | | |
+
+**Notes for RA3,** the first three from the review of #90:
+- "Mark as expected" is offered on a running run and only refused after the click. The card could leave it out until the run
+  has ended.
+- Its explanation is only a `title` tooltip, which touch screens and keyboard users never see.
+- "counts for its baseline again": "again" doesn't fit a run that was never in the baseline.
+- The Investigation tab of a run without a report says that investigations start automatically for every high or critical
+  anomaly. Since RJ7, a problem that the agent's last investigated run had too doesn't start one.
 
 **Done when,** in the bench:
 - no report says "confirmed" about something untrue, including the slow agent of row 10
