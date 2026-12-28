@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import type { ID, Step } from "@/lib/api/types";
 import { DASH, formatDuration } from "@/lib/format";
 import { replaySourceOf } from "@/lib/json";
+import { LATE_STEP_HINT, type LateStep } from "@/lib/trace/late";
 import { cn } from "@/lib/utils";
 
 export const INSPECTOR_TABS = ["overview", "input", "output", "error", "metadata"] as const;
@@ -147,6 +148,7 @@ function useResizableWidth() {
 export function StepInspector({
   step,
   attempts,
+  late,
   tab,
   onTabChange,
   onClose,
@@ -155,6 +157,8 @@ export function StepInspector({
   step: Step;
   /** The highest attempt among the steps of this name under the same parent (see `TraceNode.attempts`). */
   attempts: number;
+  /** Set when the step reached Ghostwatch only after it had timed the run out. */
+  late?: LateStep;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   onClose: () => void;
@@ -203,6 +207,7 @@ export function StepInspector({
             <StepTypeBadge type={step.type} />
             <Duration ms={step.duration_ms} />
           </div>
+          {late && <p className="mt-1 text-xs text-timed-out">{LATE_STEP_HINT[late]}</p>}
         </div>
         <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close step inspector" title="Close (Esc)">
           <X aria-hidden="true" />

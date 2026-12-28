@@ -114,7 +114,10 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
   // The fixtures are a snapshot, but an execution that is still running is "now" by definition.
   // Its timestamps are moved so its latest event happened two seconds ago; nothing else changes.
   const shifts = new Map<ID, number>();
-  for (const execution of db.executions.filter((e) => e.status === "running")) {
+  // Some recorded runs are from after the snapshot: they are in no list, but their trace opens by its id.
+  const listed = new Set(db.executions.map((execution) => execution.id));
+  const unlisted = [...db.traces.values()].map((trace) => trace.execution).filter((execution) => !listed.has(execution.id));
+  for (const execution of [...db.executions, ...unlisted].filter((e) => e.status === "running")) {
     const trace = db.traces.get(execution.id);
     const events = db.events.get(execution.id)?.items ?? [];
     const latest = Math.max(Date.parse(execution.started_at), ...events.map((event) => Date.parse(event.timestamp)));
@@ -128,6 +131,7 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
         step.started_at = move(step.started_at);
         if (step.ended_at) step.ended_at = move(step.ended_at);
       }
+      for (const anomaly of trace.anomalies) anomaly.detected_at = move(anomaly.detected_at);
     }
     for (const event of events) {
       event.timestamp = move(event.timestamp);
@@ -175,6 +179,7 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
 
   const executionOrFail = (executionId: ID): ExecutionSummary =>
     rows("executions").find((execution) => execution.id === executionId) ??
+    (empty() ? undefined : unlisted.find((execution) => execution.id === executionId)) ??
     fail("not_found", `Execution ${executionId} does not exist.`);
 
   const traceOrFail = (executionId: ID): Trace => {
@@ -258,7 +263,8 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
     listEvents: (executionId, params) =>
       respond(() => {
         executionOrFail(executionId);
-        return paginate(db.events.get(executionId)?.items ?? [], params);
+        const events = db.events.get(executionId) ?? fail("not_found", `Mock mode has no recorded events for execution ${executionId}.`);
+        return paginate(events.items, params);
       }),
 
     statsOverview: (window = "7d") =>

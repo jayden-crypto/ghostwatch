@@ -18,10 +18,13 @@ export const evidenceStepIds = (anomaly: Anomaly | undefined): ReadonlySet<ID> =
 
 export function AnomalyStrip({
   anomalies,
+  running = false,
   activeId,
   onActiveChange,
 }: {
   anomalies: Anomaly[];
+  /** The run is still going: what is listed was raised early, and more may follow. */
+  running?: boolean;
   activeId: ID | null;
   onActiveChange: (id: ID | null) => void;
 }) {
@@ -31,6 +34,11 @@ export function AnomalyStrip({
   );
   return (
     <section aria-label="Anomalies on this execution" className="shrink-0 px-6 pb-4">
+      {running && (
+        <p className="mb-1.5 text-xs text-fg-muted">
+          Raised while the run is still going. The rules check the run again when it ends, so more can follow.
+        </p>
+      )}
       <ul className="flex flex-col gap-1.5">
         {ordered.map((anomaly) => {
           const open = anomaly.id === activeId;

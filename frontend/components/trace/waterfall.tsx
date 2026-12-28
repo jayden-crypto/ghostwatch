@@ -16,6 +16,7 @@ import type { ID } from "@/lib/api/types";
 import { isBlockedByPause, metaOf, REPLAY_SOURCE, stepStatusMeta, STEP_TYPE, TONE_TEXT } from "@/lib/enums";
 import { formatDuration } from "@/lib/format";
 import { replaySourceOf } from "@/lib/json";
+import { LATE_STEP_HINT, type LateStep } from "@/lib/trace/late";
 import { axisTicks, barFor, tickLabel } from "@/lib/trace/layout";
 import type { TraceRow } from "@/lib/trace/tree";
 import { cn } from "@/lib/utils";
@@ -42,13 +43,15 @@ interface WaterfallProps {
   cursorId: ID | null;
   /** Steps referenced by the active anomaly's evidence. */
   highlighted: ReadonlySet<ID>;
+  /** Steps that reached Ghostwatch only after it had timed the run out. Passed in: /live uses this component too. */
+  late?: ReadonlyMap<ID, LateStep>;
   onSelect: (stepId: ID) => void;
   onToggle: (stepId: ID) => void;
   /** Changes when a deep link should be scrolled to and flashed. */
   focusRequest: { stepId: ID; at: number } | null;
 }
 
-export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlighted, onSelect, onToggle, focusRequest }: WaterfallProps) {
+export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlighted, late, onSelect, onToggle, focusRequest }: WaterfallProps) {
   const scroller = useRef<HTMLDivElement>(null);
   // TanStack Virtual returns functions the React Compiler cannot memoize, so it leaves this component
   // uncompiled. That is the intended behaviour: the virtualizer does its own bookkeeping.
@@ -121,6 +124,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
             const SourceIcon = source?.icon;
             const bar = barFor(step, span, nowOffset);
             const selected = step.id === selectedId;
+            const lateStep = late?.get(step.id);
             const flash = focusRequest?.stepId === step.id;
             // The duration sits after the bar; before it when the bar ends near the right edge; and
             // inside it when the bar is so wide that neither side has room.
@@ -176,6 +180,11 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
                       className="num shrink-0 rounded-sm border border-line px-1 font-mono text-[10px] leading-4 text-fg-muted"
                     >
                       {step.attempt}/{row.node.attempts}
+                    </span>
+                  )}
+                  {lateStep && (
+                    <span title={LATE_STEP_HINT[lateStep]} className="shrink-0 rounded-sm border border-timed-out/50 px-1 text-[10px] leading-4 text-timed-out">
+                      late
                     </span>
                   )}
                   {row.collapsed && (

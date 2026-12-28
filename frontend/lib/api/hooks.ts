@@ -4,11 +4,16 @@
  * TanStack Query hooks, one per endpoint. Components use these and never call `api` directly, so
  * cache keys and polling rules live in one place.
  *
- * Polling (kickoff decisions): a trace refetches every 3 s while its execution is running; an
+ * Polling (kickoff decisions): a trace refetches every 3 s while its execution is running, and every 5 s for
+ * up to an hour after Ghostwatch timed it out, until the agent reports its own end; an
  * investigation every 2 s while queued or running; a replay every 2 s until completed or failed.
  * Polling stops by itself when the status is terminal.
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+
+import { awaitsLateEvents, isGhostwatchTimeout, lateEventsOf, type LateEvents } from "@/lib/trace/late";
+import { useNow } from "@/lib/use-now";
 
 import { api } from "./client";
 import { ApiError, isNotFound } from "./errors";
@@ -27,7 +32,9 @@ import type {
   ReplayCreateBody,
   ReplayListParams,
   StatsWindow,
+  StoredEvent,
   TimeseriesParams,
+  Trace,
 } from "./types";
 
 /** Lists that show what agents are doing right now refresh at this interval. */
@@ -44,6 +51,7 @@ export const keys = {
   execution: (id: ID) => ["executions", "detail", id] as const,
   trace: (id: ID) => ["executions", "trace", id] as const,
   events: (id: ID, params: EventListParams = {}) => ["executions", "events", id, params] as const,
+  lateEvents: (id: ID, eventCount: number) => ["executions", "late-events", id, eventCount] as const,
   control: (id: ID) => ["executions", "control", id] as const,
   interventions: (id: ID, params: PageParams = {}) => ["executions", "interventions", id, params] as const,
   presence: (id: ID) => ["executions", "presence", id] as const,
@@ -100,12 +108,74 @@ export const useExecutions = (params: ExecutionListParams = {}, options: { enabl
 
 export const useExecution = (id: ID) => useQuery({ queryKey: keys.execution(id), queryFn: () => api.getExecution(id) });
 
-export const useTrace = (executionId: ID) =>
-  useQuery({
+export function useTrace(executionId: ID) {
+  const client = useQueryClient();
+  return useQuery({
     queryKey: keys.trace(executionId),
     queryFn: () => api.getTrace(executionId),
-    refetchInterval: (query) => (query.state.data?.execution.status === "running" ? TRACE_POLL_MS : false),
+    refetchInterval: (query) => {
+      const trace = query.state.data;
+      if (!trace) return false;
+      if (trace.execution.status === "running") return TRACE_POLL_MS;
+      const late = client.getQueryData<LateEvents | null>(keys.lateEvents(executionId, trace.event_count));
+      return awaitsLateEvents(trace.execution, late, Date.now()) ? LIST_POLL_MS : false;
+    },
   });
+}
+
+/** The API's maximum page size for events. */
+const EVENTS_PAGE = 200;
+
+/** Reads the log from its end back to Ghostwatch's timeout: there is no filter to ask for that event directly. */
+async function readLateEvents(executionId: ID, eventCount: number): Promise<LateEvents | null> {
+  let events: StoredEvent[] = [];
+  let end = eventCount;
+  while (end > 0) {
+    const offset = Math.max(0, end - EVENTS_PAGE);
+    const page = await api.listEvents(executionId, { limit: end - offset, offset });
+    events = [...page.items, ...events];
+    if (page.items.some(isGhostwatchTimeout)) break;
+    end = offset;
+  }
+  return lateEventsOf(events);
+}
+
+/**
+ * What arrived after Ghostwatch timed a run out. Read again whenever the trace counts more events, and then the
+ * investigation and the raw events are fetched again too: the agent's own end starts a second investigation.
+ */
+export function useLateEvents(executionId: ID, trace: Trace | undefined) {
+  const client = useQueryClient();
+  const now = useNow();
+  const status = trace?.execution.status;
+  const eventCount = trace?.event_count ?? 0;
+
+  // A change of this, not its first value, means that the run ended or that something arrived after its end.
+  const revision = status === undefined ? null : status === "running" ? "running" : `${status} ${eventCount}`;
+  const seen = useRef({ executionId, revision });
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { executionId, revision };
+    if (before.executionId !== executionId || before.revision === null || revision === null || before.revision === revision) return;
+    void client.invalidateQueries({ queryKey: keys.investigation(executionId) });
+    void client.invalidateQueries({ queryKey: ["executions", "events", executionId] });
+  }, [client, executionId, revision]);
+
+  const query = useQuery({
+    queryKey: keys.lateEvents(executionId, eventCount),
+    queryFn: () => readLateEvents(executionId, eventCount),
+    enabled: status === "timed_out",
+    // What was known of this run stays until the new page is read; never another run's.
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === executionId ? previous : undefined),
+  });
+  return {
+    late: query.data,
+    error: query.error,
+    loading: query.isLoading,
+    refetch: query.refetch,
+    watching: trace !== undefined && now !== null && awaitsLateEvents(trace.execution, query.data, now),
+  };
+}
 
 /** `staleTime: 0` when following a link to one event, which may have been written since the page was cached. */
 export const useEvents = (executionId: ID, params: EventListParams = {}, options: { enabled?: boolean; staleTime?: number } = {}) =>
