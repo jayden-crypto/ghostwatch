@@ -17,6 +17,7 @@ from app.schemas.run_control import CommandBatch, Intervention, InterventionCrea
 from app.schemas.run_control import RunControl as RunControlSchema
 from app.services import control as service
 from app.services import ingest
+from app.services.anomaly.baseline import load_uncounted_time
 from app.sweeper import sweep_stale_executions
 from app.timeutil import utcnow
 from tests import events as ev
@@ -216,6 +217,23 @@ def test_transitions(run: Run, action: str, allowed_from: set[str], after: str |
     else:
         assert refused(run.ask, action, text) == (409, "invalid_control_transition")
         assert (run.control.state, run.trail) == (state, [])
+
+
+def test_a_hold_longer_than_an_integer_column_counts(run: Run) -> None:
+    """25 days, which is above 2^31 ms. It ended before the first step, so it is not a wait for people too."""
+    days = 25 * 24 * 3_600_000
+    run.execution.started_at = T0 - timedelta(milliseconds=days + 500)
+    pause, resume = run.ask("pause"), run.ask("resume")
+    run.send(
+        ev.control_paused(1, pause.id, -days),
+        ev.control(2, "resumed", 0, intervention_id=resume.id, paused_ms=days),
+        ev.step_started(3, step := ev.new_step_id(), 100),
+        ev.step_completed(4, step, 200),
+        ev.execution_completed(5, 300),
+    )
+    assert run.control.paused_ms == days
+    uncounted = load_uncounted_time(run.session, run.execution)
+    assert (uncounted.paused_ms, uncounted.wait_ms) == (days, 600)
 
 
 def test_who_may_ask_and_when(run: Run, db_session: Session) -> None:

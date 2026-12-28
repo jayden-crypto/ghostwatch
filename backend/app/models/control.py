@@ -3,7 +3,17 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, UniqueConstraint, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -27,7 +37,7 @@ class RunControl(Base):
 
     execution_id: Mapped[str] = mapped_column(Text, ForeignKey("executions.id"), primary_key=True)
     state: Mapped[str] = mapped_column(Text, default="running", server_default=text("'running'"))
-    paused_ms: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    paused_ms: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     # Set while the agent is really being held at a checkpoint, whatever has been requested since.
     held_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sdk_last_poll_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

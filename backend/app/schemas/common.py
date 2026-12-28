@@ -22,6 +22,7 @@ from app.schemas.enums import EvidenceKind
 from app.timeutil import format_timestamp
 
 MAX_INTEGER = 2**31 - 1  # the largest that an integer column holds, such as `seq`
+MAX_EXACT_INTEGER = 2**53 - 1  # the largest that JavaScript reads exactly; a bigint column holds more
 _LOST_CHARACTER = re.compile("[\x00\ud800-\udfff]")
 _CONTRACT_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
