@@ -965,6 +965,9 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 - **Threads:** a tool that is called in another thread belongs to the run that is open. If several runs are open in the
   process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
   context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
+- **Async agents:** decorated `async def` functions work like the others: they are recorded, held and blocked when they
+  are awaited. A held run holds its event loop, so nothing else on that loop goes on either. A function that returns a
+  generator is recorded as soon as it has returned it, not while the agent reads from it.
 - **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
   Open an execution in the child to see what it does. A process started in another way knows nothing of the run.
 
