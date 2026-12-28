@@ -934,10 +934,11 @@ A controller link gives the right to have control of the run. One person at a ti
 
 ### `POST /share/join`
 
-`Authorization: Bearer <link token>`, and a body with `display_name` (1 to 40 characters). Names are typed by the
-people themselves and never checked, so `name_verified` is always `false`. A browser that joins again through the
-same link gets its old seat back, with the name it had. A browser has one seat, so joining through another link
-gives up the one it had.
+`Authorization: Bearer <link token>`, and a body with `display_name` (1 to 40 characters). Line breaks, control
+characters and characters that change the text direction get `422 validation_error`, because a name is shown inside
+sentences. Nobody checks who is behind a name, so `name_verified` is always `false`. A browser that joins again
+through the same link gets its old seat back, with the name it had. A browser has one seat, so joining through
+another link gives up the one it had.
 
 {{share_join}}
 
