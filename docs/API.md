@@ -1079,7 +1079,7 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_e1b1e1332570430ebf7923e
   "failing_step_id": "stp_1fd6ed07d084459fab4363dbdc7421ee",
   "root_cause": {
    "status": "confirmed",
-   "statement": "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) does not contain. That output's keys are: data, meta.",
+   "statement": "Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta.",
    "hypothesis_id": "H1",
    "signature": "missing_key_in_upstream_output"
   },
@@ -1119,9 +1119,9 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_e1b1e1332570430ebf7923e
   "hypotheses": [
    {
     "id": "H1",
-    "statement": "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) does not contain. That output's keys are: data, meta.",
+    "statement": "Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta.",
     "confidence": "high",
-    "reasoning": "Signature missing_key_in_upstream_output: the failing step raised KeyError for 'results' and the nearest preceding tool output has no key 'results'. Both conditions are read directly from the recorded step error and the recorded tool output.",
+    "reasoning": "Signature missing_key_in_upstream_output: the failing step raised KeyError for 'results' and the output of the last completed tool call before it has no key 'results'. Both conditions are read directly from the recorded step error and the recorded tool output. They do not show that the step read this output, or whether the output ever had the key.",
     "supporting_fact_ids": [
      "F3",
      "F5"
@@ -1132,8 +1132,8 @@ curl -s "http://localhost:8000/api/v1/investigations/exe_e1b1e1332570430ebf7923e
   "recommendations": [
    {
     "id": "R1",
-    "action": "Make parse_results handle the response shape web_search now returns (keys: data, meta), or pin the response format of web_search.",
-    "rationale": "parse_results indexes the key 'results' directly, and the tool's output no longer has it.",
+    "action": "Check where parse_results reads the key 'results'. If it is in the output of web_search (keys: data, meta), make parse_results handle that shape, or pin the response format of web_search.",
+    "rationale": "parse_results needed the key 'results', and the recorded output of web_search does not have it.",
     "hypothesis_id": "H1"
    }
   ],
