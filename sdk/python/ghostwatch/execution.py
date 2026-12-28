@@ -20,6 +20,8 @@ _current_execution: contextvars.ContextVar[Execution | None] = contextvars.Conte
     "ghostwatch_execution", default=None
 )
 _current_step: contextvars.ContextVar[Step | None] = contextvars.ContextVar("ghostwatch_step", default=None)
+_open_runs: list[Execution] = []  # those inside their `with` block, of every thread
+_open_runs_lock = threading.Lock()
 
 LOG_LEVELS = ("debug", "info", "warning", "error")
 OTHER_LOG_LEVELS = {"warn": "warning", "critical": "error", "fatal": "error"}  # as other libraries call them
@@ -28,6 +30,28 @@ STEP_TYPES = ("input", "llm_call", "tool_call", "retrieval", "reasoning", "outpu
 
 def current_execution() -> Execution | None:
     return _current_execution.get()
+
+
+def run_of_this_call() -> Execution | None:
+    """The run a decorated call belongs to.
+
+    A new thread doesn't know the run it works for, unless it was given the context. If just one run is open,
+    the call is taken to be that run's: otherwise it would not be recorded, and neither a pause nor a sandbox
+    replay would cover it. In the thread that opened the run, a call without a run really is outside it.
+    """
+    run = _current_execution.get()
+    if run is not None:
+        return run
+    with _open_runs_lock:
+        runs = list(_open_runs)
+    if any(run.thread_id == threading.get_ident() for run in runs):
+        return None
+    if len(runs) > 1:
+        runs[0]._sdk.warn_once(
+            "a tool was called in a thread while several runs are open, so it is not known whose it is: it is "
+            "neither recorded nor held by a pause. Start the thread with contextvars.copy_context().run"
+        )
+    return runs[0] if len(runs) == 1 else None
 
 
 def format_timestamp(value: datetime) -> str:
@@ -256,6 +280,7 @@ class Execution:
         self._lock = threading.Lock()
         self._consecutive_failures: dict[str, int] = {}
         self._started_at: datetime | None = None
+        self.thread_id: int | None = None  # the thread that opened it
         self._token: contextvars.Token[Execution | None] | None = None
 
     def step(
@@ -317,6 +342,9 @@ class Execution:
     def __enter__(self) -> Execution:
         self._started_at = self._sdk.now()
         self._token = _current_execution.set(self)
+        self.thread_id = threading.get_ident()
+        with _open_runs_lock:
+            _open_runs.append(self)
         self._sdk.last_execution = self
         session = take_pending()
         if session is not None:
@@ -333,6 +361,9 @@ class Execution:
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> bool:
+        with _open_runs_lock:
+            if self in _open_runs:
+                _open_runs.remove(self)
         if self._token is not None:
             _current_execution.reset(self._token)
         if self._control is not None:

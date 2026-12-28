@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -261,6 +262,22 @@ def test_threads_of_one_run_share_one_hold(live: StubApi, tools: Tools) -> None:
     assert gw.flush() is True
     assert tools.calls == ["work"] * 5
     assert control_events(live.events()) == ["paused", "resumed"]
+
+
+def test_a_pause_that_is_lost_blocks_tools_called_from_a_pool(live: StubApi, tools: Tools) -> None:
+    with (
+        gw.execution(controllable=True, max_pause_s=0.2, unreachable_s=FOREVER) as run,
+        ThreadPoolExecutor(2) as pool,  # its threads are not told which run they work for
+    ):
+        live.command("pause")
+        polled(live)
+        lookup, refund = pool.submit(tools.lookup), pool.submit(tools.refund)
+        assert isinstance(refund.exception(5), gw.SideEffectBlocked)
+        assert lookup.result(5) == "found"
+        assert refund.exception().execution_id == run.id
+    assert tools.calls == ["lookup"]
+    assert gw.flush() is True
+    assert control_events(live.events()) == ["paused", "pause_expired"]
 
 
 def test_a_run_that_ends_during_a_hold_releases_its_other_threads(live: StubApi, tools: Tools) -> None:

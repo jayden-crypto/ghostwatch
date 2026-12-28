@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 import threading
@@ -591,6 +592,42 @@ def test_seq_is_unique_and_gapless_across_threads(sdk: StubApi) -> None:
             thread.join()
     assert gw.flush() is True
     assert [event["seq"] for event in sdk.events()] == list(range(1, 202))
+
+
+def in_a_thread(function: Any, *args: Any) -> None:
+    thread = threading.Thread(target=function, args=args)
+    thread.start()
+    thread.join()
+
+
+def test_a_call_from_another_thread_belongs_to_the_only_open_run(sdk: StubApi) -> None:
+    with gw.execution():
+        in_a_thread(web_search, "q", 1)
+    in_a_thread(web_search, "after the run", 1)
+    assert gw.flush() is True
+    assert [event["payload"].get("input") for event in sdk.events() if event["type"] == "step.started"] == [
+        {"query": "q", "limit": 1}
+    ]
+
+
+def test_a_call_from_another_thread_is_not_guessed_between_two_runs(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="ghostwatch"), gw.execution(), gw.execution():
+        in_a_thread(web_search, "q", 1)
+        in_a_thread(web_search, "q", 1)
+    assert gw.flush() is True
+    assert "step.started" not in types(sdk.events())
+    (warning,) = [record.message for record in caplog.records]
+    assert "copy_context" in warning
+
+
+def test_a_call_outside_any_run_of_its_own_thread_is_not_recorded(sdk: StubApi) -> None:
+    outside = contextvars.copy_context()  # e.g. another asyncio task of the same thread
+    with gw.execution():
+        outside.run(web_search, "q", 1)
+    assert gw.flush() is True
+    assert "step.started" not in types(sdk.events())
 
 
 def test_two_runs_share_one_agent_registration(sdk: StubApi) -> None:

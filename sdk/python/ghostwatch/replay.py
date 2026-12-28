@@ -9,6 +9,9 @@ Sandbox rule (API contract §10):
 
 Every step of a replay carries `metadata.replay_source`: "recorded", "executed" or "blocked".
 
+The first execution the agent opens is the replay. A tool that may have side effects is also blocked when it is
+called outside that execution, and in whichever thread, until the agent's handler has returned.
+
 The sandbox controls calls made through `@ghostwatch.tool` and `@ghostwatch.llm_call`. Anything an
 agent does outside those decorators runs as ordinary code in every mode, so side effects belong
 inside a decorated tool.
@@ -128,21 +131,30 @@ def recorded_exception(error: dict[str, Any], function: Callable[..., Any]) -> B
 _pending: contextvars.ContextVar[ReplaySession | None] = contextvars.ContextVar(
     "ghostwatch_replay", default=None
 )
+_running: ReplaySession | None = None  # the same for every thread: a new one starts without the context
 
 
 @contextlib.contextmanager
 def replaying(session: ReplaySession) -> Iterator[ReplaySession]:
     """The first execution opened inside this block is the run of `session`'s replay."""
-    token = _pending.set(session)
+    global _running
+    token, before = _pending.set(session), _running
+    _running = session
     try:
         yield session
     finally:
+        _running = before
         _pending.reset(token)
+
+
+def in_sandbox() -> bool:
+    session = _pending.get() or _running
+    return session is not None and session.mode != "live"
 
 
 def take_pending() -> ReplaySession | None:
     """The replay session waiting for an execution, if any. Each session is handed out once."""
-    session = _pending.get()
+    session = _pending.get() or _running
     if session is None or session.started:
         return None
     session.started = True
