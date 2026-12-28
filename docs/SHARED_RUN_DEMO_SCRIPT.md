@@ -27,7 +27,8 @@ has to come before January 4.
 | **Guests** | The share page with the **viewer** link, on their phones | Watch |
 
 The agent, "Refund Desk", works through 8 refund requests of a made-up shop. It is a script, not a real model: it can't
-understand an instruction. Once it has one, it pays nothing more and leaves every request for approval. **Say so if anybody asks.**
+understand an instruction. Once it has one, it pays nothing more and leaves every request for approval. **The audience hears that
+in step 1 without asking,** because nothing here may look like more than it is.
 
 ## Before anyone is watching
 
@@ -63,7 +64,8 @@ cd demo && uv run python share_demo.py
 It prints two links and waits, for an hour at most. Send the **controller** link to Remote first. When Remote has joined, open it
 yourself too, and give the guests the **viewer** link.
 
-**Say:** "This is an AI agent that pays refunds. It hasn't started yet. Everybody with this link can watch it."
+**Say:** "This agent pays refunds for a made-up shop. To keep the demo the same length each time, a script stands in for the AI
+model. The run, the pause and everything on this page are real. It hasn't started yet, and everybody with this link can watch."
 
 **On screen:** Remote's page says "You have control." The host's says "Remote (name not verified) has control" and has the button
 "Ask for control". The guests' says "You're watching with a viewer link." All three list who is here.
@@ -113,7 +115,8 @@ says "You have control."
 
 **Host** presses **Resume**.
 
-**Say:** "Now it reads the instruction before it pays anything else."
+**Say:** "Now it gets the instruction before it pays anything else. The script doesn't understand the text. Its rule is: once a
+person has written something, pay nothing more and leave it to people. A real model could decide case by case."
 
 **On screen:** "Read" turns green at once, or after about 7 seconds if the agent still has to finish its check of this request
 first. From then on each request ends with `ask_for_approval` instead of
