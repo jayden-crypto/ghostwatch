@@ -398,6 +398,52 @@ def test_retry_exhaustion() -> None:
     assert signatures.retry_exhaustion(ctx, build_facts(ctx)) is None  # never retried
 
 
+def test_retry_exhaustion_of_a_tool_that_had_worked_before() -> None:
+    """An agent that works through a list calls the same tool for every item."""
+    steps = [
+        tool(1, "issue_refund", "failed", error=HTTP_429),
+        tool(2, "issue_refund", attempt=2, output={"paid": 40}),
+        tool(3, "issue_refund", "failed", error=HTTP_429),
+        tool(4, "issue_refund", "failed", attempt=2, error=HTTP_429),
+    ]
+    ctx = context("failed", steps, error=HTTP_429)
+    match = signatures.retry_exhaustion(ctx, build_facts(ctx))
+    assert match is not None
+    assert match.statement == (
+        "issue_refund failed on all 2 attempts since it last completed; the last one (Step 4 issue_refund "
+        "(attempt 2)) failed with RateLimited: HTTP 429 Too Many Requests, and the execution failed."
+    )
+    assert match.step_ids == [s.id for s in steps[2:]]
+
+    once = context("failed", steps[:3], error=HTTP_429)
+    assert signatures.retry_exhaustion(once, build_facts(once)) is None  # that call was not retried
+
+
+def test_a_report_stays_short_however_often_a_tool_failed() -> None:
+    paid = [tool(n, "pay", output={"ok": True}) for n in range(1, 31)]
+    failed = [tool(30 + n, "pay", "failed", attempt=n, error=HTTP_429) for n in range(1, 201)]
+    after = [tool(231 + n, "fetch", output={"status": 503}) for n in range(20)]
+    ctx = context("failed", [*paid, *failed, *after], error=HTTP_429)
+    facts = build_facts(ctx)
+    by_id = {fact["id"]: fact for fact in facts.facts}
+
+    retries = by_id[facts.ids["retry:pay"]]
+    assert retries["statement"].startswith(
+        "pay was attempted 230 times. The last 10: attempt 191 failed (RateLimited)"
+    )
+    assert [item["ref_id"] for item in retries["evidence"]] == [s.id for s in failed[-10:]]
+
+    http = [key for key in facts.ids if key.startswith("http:")]
+    assert http == [f"http:{s.id}" for s in failed[-10:]]  # those that led to the failure
+    assert (
+        "220 tool calls reported an HTTP error. Only 10 of them are listed as facts (210 left out)."
+        in facts.gaps
+    )
+    match = signatures.tool_http_error(ctx, facts)
+    assert facts.ids[f"http:{failed[-1].id}"] in match.supporting_fact_ids
+    assert signatures.retry_exhaustion(ctx, facts).step_ids == [s.id for s in failed[-10:]]
+
+
 def test_tool_http_error() -> None:
     type_error = {"type": "TypeError", "message": "NoneType", "stacktrace": None}
     steps = [
