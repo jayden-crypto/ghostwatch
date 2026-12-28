@@ -852,7 +852,7 @@ Makes a link that lets others join this run.
 | Body field | Type | Notes |
 |---|---|---|
 | `role` | `viewer` or `controller` | Required. With a viewer link people can watch, on any run. A controller link gives the right to have control (see "Who has control"); its run must be controllable and must still be running. A run can have any number of links, and any number of people can join through each |
-| `label` | string or null | Optional, shown in the list of links |
+| `label` | string or null | Optional, shown in the list of links. The same characters are refused as in a name (`POST /share/join`) |
 | `expires_in_ms` | integer | Optional, default 24 hours, at most 7 days |
 
 `token` is in this response only; Ghostwatch stores a hash of it. `join_path` carries it in the fragment, so a

@@ -36,27 +36,31 @@ def _storable(value: str) -> str:
 Typed = Annotated[str, AfterValidator(_storable)]  # typed in by a person, anywhere on the internet
 
 
-_NOT_IN_NAMES = {"Cc", "Zl", "Zp"}  # Unicode categories: control characters and line breaks
+_BREAKS_TEXT = {"Cc", "Zl", "Zp"}  # Unicode categories: control characters and line breaks
 _TURNS_TEXT = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}  # Unicode bidi classes
 
 
-def _readable_name(value: str) -> str:
-    """A name is shown inside sentences, so it must not break them up or turn the text around them.
+def _readable(what: str) -> AfterValidator:
+    """For short texts that are shown next to others: they must not break those up or turn them around.
 
     Other invisible characters stay allowed: some emoji and names in some languages need them.
     """
-    for char in value:
-        if unicodedata.category(char) in _NOT_IN_NAMES or unicodedata.bidirectional(char) in _TURNS_TEXT:
-            raise PydanticCustomError(
-                "name_characters",
-                "A name can't contain line breaks, control characters or characters that change the text direction.",
-            )
-    return value
+
+    def check(value: str) -> str:
+        for char in value:
+            if unicodedata.category(char) in _BREAKS_TEXT or unicodedata.bidirectional(char) in _TURNS_TEXT:
+                raise PydanticCustomError(
+                    "unreadable_characters",
+                    f"{what} can't contain line breaks, control characters or characters that change the text direction.",
+                )
+        return value
+
+    return AfterValidator(check)
 
 
 class ShareLinkCreate(ContractModel):
     role: ShareRole
-    label: Typed | None = None
+    label: Annotated[str, _readable("A label")] | None = None
     expires_in_ms: int = Field(default=24 * HOUR_MS, ge=1, le=7 * 24 * HOUR_MS)
 
 
@@ -64,7 +68,7 @@ class JoinRequest(ContractModel):
     display_name: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=40),
-        AfterValidator(_readable_name),
+        _readable("A name"),
     ]
 
 
