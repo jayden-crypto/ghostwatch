@@ -3,7 +3,7 @@
  * what a state means for the agent, and how a request is retried without counting twice.
  */
 import { isApiError } from "@/lib/api/errors";
-import type { ControlState, Intervention, InterventionAction, RunControl, ShareSession } from "@/lib/api/types";
+import type { ControlState, Intervention, InterventionAction, ParticipantRef, RunControl, ShareSession } from "@/lib/api/types";
 
 /** Contract §13, "Allowed transitions". */
 export function allows(action: InterventionAction, state: ControlState): boolean {
@@ -63,6 +63,19 @@ export const unanswered = (error: unknown) =>
   isApiError(error) &&
   (error.code === "network_error" || error.code === "invalid_response" || (error.status !== null && error.status >= 500));
 
+/**
+ * Who has control, as a not_in_control refusal's `details.controller` says: null when nobody has it,
+ * undefined when the details don't say.
+ */
+export function controllerNamed(details: unknown): ParticipantRef | null | undefined {
+  if (typeof details !== "object" || details === null || Array.isArray(details) || !("controller" in details)) return undefined;
+  const controller = (details as { controller: unknown }).controller;
+  if (controller === null) return null;
+  if (typeof controller !== "object" || Array.isArray(controller)) return undefined;
+  const { id, display_name } = controller as Partial<ParticipantRef>;
+  return typeof id === "string" && typeof display_name === "string" ? (controller as ParticipantRef) : undefined;
+}
+
 /** Why a request was refused, for the person who sent it. */
 export function refusal(error: unknown): string {
   if (!isApiError(error)) return "Something went wrong sending this.";
@@ -72,7 +85,9 @@ export function refusal(error: unknown): string {
     case "forbidden":
       return "A viewer link can't pause, resume or instruct the run.";
     case "not_in_control":
-      return "Someone else has control of this run now, so this was not sent.";
+      return controllerNamed(error.details) === null
+        ? "Nobody has control of this run now, so this was not sent."
+        : "Someone else has control of this run now, so this was not sent.";
     case "invalid_control_transition":
       return "The run's state changed before this arrived, so nothing was done. The buttons now show what is possible.";
     case "execution_already_terminal":

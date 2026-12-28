@@ -247,28 +247,6 @@ Jayden and Adit agreed on these on 2026-12-26 (#66). They were in the API contra
 The types already exist in `backend/app/schemas/run_control.py` and `frontend/lib/api/types.ts`. Once a part is built, the
 code and `docs/API.md` describe it: take it out here.
 
-**Who has control (A10).** The backend part (J11) is built: `docs/API.md`, "Who has control" and the endpoints after it.
-What is left is the page:
-
-- **Taking, asking, handing over.** After `POST /share/control/request` the answer shows whether you are the `controller`
-  or one of the `control_requests`. There is no "decline": the controller hands control over, or ignores the request.
-- **Names are not verified.** "Sam" is whoever typed that name, so compare ids to find out whether your own person has
-  control.
-- **When the controller goes away,** `control_revision` doesn't move. A page sees it in the answer to its heartbeat, as
-  `lease_remaining_ms: 0`, and can offer to take control again, also to somebody who had asked before.
-- **`409 not_in_control`** says who has control in `details.controller`, a `ParticipantRef` or null, so that the page can
-  show it ("Sam has control").
-- **The list of changes** (`GET /share/control/changes`) is worth fetching again whenever `control_revision` moves.
-- **A page without heartbeats** can lose control 30 s after its last POST once a second person holds a controller link. So
-  the page needs A9 and A10 before anybody adds one.
-- **"Give up control".** A button for the controller only. If the run is paused, say before they confirm
-  that nobody can resume it until somebody takes control. If the answer is lost and the page sends it again, the second
-  try gets `409 not_in_control`: refetch `/share/control` and show no error. Afterwards everybody with a controller link
-  sees that nobody has control, and a "Take control" button. Build it last, so that it can't hold up taking control,
-  handing it over or asking for it.
-- **Two old error codes.** The backend no longer answers `controller_link_exists` or `controller_link_claimed`, but the
-  dashboard's mock still does. Take them out of `types.ts`, the mock, the share dialog and the join page together.
-
 **Interventions in investigations (J12, A11).** J12 is built. The rules are in `docs/API.md`, "Investigations", under
 "Runs that people stepped into". The dashboard's part (A11) is not: `investigations.get.intervened.json` in the
 frontend's sample data shows such a report.

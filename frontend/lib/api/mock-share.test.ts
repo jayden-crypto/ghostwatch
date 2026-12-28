@@ -16,12 +16,12 @@ const DANA = fixtures["share.session"].participant;
 
 /** A mock world with no latency. Time is vitest's fake clock. */
 function setup(options: { state?: MockState; stream?: StreamMode } = {}) {
-  const { api, share } = createMockWorld({
+  const { api, share, browser } = createMockWorld({
     latency: () => 0,
     state: () => options.state ?? null,
     streamMode: () => options.stream ?? "normal",
   });
-  return { api, share };
+  return { api, share, browser };
 }
 
 /** Lets the request's zero-latency timer fire, then gives its outcome. */
@@ -196,8 +196,10 @@ describe("share requests", () => {
     const viewer = await ok(share.join(VIEWER_TOKEN, { display_name: "  Sam  " }));
     expect(viewer.participant).toMatchObject({ display_name: "Sam", role: "viewer", name_verified: false });
     expect((await failure(share.createIntervention({ action: "pause", client_request_id: ticket() }))).code).toBe("forbidden");
-    // This browser left Dana's seat behind, and that seat still holds the controller link.
-    expect((await failure(share.join(CONTROLLER_TOKEN, { display_name: "Sam" }))).code).toBe("controller_link_claimed");
+    // This browser left Dana's seat behind, so the controller link gives it a new one, under the new name.
+    const again = await ok(share.join(CONTROLLER_TOKEN, { display_name: "Sam" }));
+    expect(again.participant).toMatchObject({ display_name: "Sam", role: "controller" });
+    expect(again.participant.id).not.toBe(DANA.id);
   });
 
   it("refuses a transition the state does not allow, and repeats a request instead of doubling it", async () => {
@@ -251,8 +253,9 @@ describe("presence", () => {
     const { api, share } = setup();
     await ok(share.heartbeat());
     const sam = (await ok(share.join(VIEWER_TOKEN, { display_name: "Sam" }))).participant;
-    // This browser is Sam now. Dana's seat has left, so the controller is away.
-    expect(await ok(share.heartbeat())).toEqual({ execution_id: RUNNING, people: [sam], lease_remaining_ms: 0 });
+    // This browser is Sam now. Dana's seat has left, and with it control: nobody has it.
+    expect(await ok(share.heartbeat())).toEqual({ execution_id: RUNNING, people: [sam], lease_remaining_ms: null });
+    expect((await ok(api.getControl(RUNNING))).controller).toBeNull();
     await ok(api.revokeShareLink(RUNNING, fixtures["share_links.create.viewer"].link.id));
     expect((await ok(api.getPresence(RUNNING))).people).toEqual([]);
     expect((await failure(share.heartbeat())).code).toBe("unauthorized");
@@ -267,44 +270,36 @@ describe("presence", () => {
 });
 
 describe("share links", () => {
-  it("allows one active controller link, and a new one after a revoke", async () => {
+  it("makes another controller link while the run has one, and cuts off whoever joined through a revoked one", async () => {
     const { api, share } = setup();
-    const exists = await failure(api.createShareLink(RUNNING, { role: "controller" }));
-    expect(exists).toMatchObject({ code: "controller_link_exists", details: { link_id: fixtures["share_links.create.controller"].link.id } });
-
-    const revoked = await ok(api.revokeShareLink(RUNNING, fixtures["share_links.create.controller"].link.id));
-    expect(revoked.revoked_at).not.toBeNull();
-    expect((await failure(share.session())).code).toBe("unauthorized"); // Dana is cut off
-    expect((await ok(api.getControl(RUNNING))).controller).toBeNull();
-
     const created = await ok(api.createShareLink(RUNNING, { role: "controller", label: "Pager" }));
     expect(created).toMatchObject({ join_path: `/live#t=${created.token}`, join_url: null, link: { role: "controller", label: "Pager" } });
-    const joined = await ok(share.join(created.token, { display_name: "Lee" }));
-    expect((await ok(api.getControl(RUNNING))).controller).toEqual(joined.participant);
+    expect((await ok(api.listShareLinks(RUNNING))).items.filter((link) => link.role === "controller")).toHaveLength(2);
+
+    await ok(api.revokeShareLink(RUNNING, fixtures["share_links.create.controller"].link.id));
+    expect((await failure(share.session())).code).toBe("unauthorized"); // Dana is cut off, and loses control
+    expect((await ok(api.getControl(RUNNING))).controller).toBeNull();
+    const lee = await ok(share.join(created.token, { display_name: "Lee" }));
+    expect((await ok(api.getControl(RUNNING))).controller).toEqual(lee.participant);
   });
 
-  it("starts with the fixture hint, and moves it when a claimed controller link expires", async () => {
-    const { api, share } = setup();
+  it("starts with the fixture hint, and moves it when the controller's link expires", async () => {
+    const { api, share, browser } = setup();
     expect((await ok(share.hint())).control_revision).toBe(fixtures["share.hint"].control_revision);
 
     await ok(api.revokeShareLink(RUNNING, fixtures["share_links.create.controller"].link.id));
     const created = await ok(api.createShareLink(RUNNING, { role: "controller", expires_in_ms: 5_500 }));
     await ok(share.join(created.token, { display_name: "Lee" }));
-    await ok(share.join(VIEWER_TOKEN, { display_name: "Sam" })); // this browser watches from here on
-    expect((await ok(api.getControl(RUNNING))).controller?.display_name).toBe("Lee");
+    const sam = browser();
+    await ok(sam.join(VIEWER_TOKEN, { display_name: "Sam" }));
+    expect((await ok(sam.control())).controller?.display_name).toBe("Lee");
 
     // The simulated SDK polls on whole seconds, so nothing else changes between these two reads.
     await wait(5_400);
-    const before = (await ok(share.hint())).control_revision;
+    const before = (await ok(sam.hint())).control_revision;
     await wait(200);
-    expect((await ok(api.getControl(RUNNING))).controller).toBeNull();
-    const after = (await ok(share.hint())).control_revision;
-    expect(after).toBe(before + 1);
-
-    // A new controller link marks the expired one revoked; the count must not go down.
-    await wait(200);
-    await ok(api.createShareLink(RUNNING, { role: "controller" }));
-    expect((await ok(share.hint())).control_revision).toBe(after);
+    expect((await ok(sam.control())).controller).toBeNull();
+    expect((await ok(sam.hint())).control_revision).toBe(before + 1);
   });
 
   it("refuses controller links on runs that cannot be controlled, but shares them for viewing", async () => {
@@ -312,6 +307,111 @@ describe("share links", () => {
     expect((await failure(api.createShareLink(ORDINARY, { role: "controller" }))).code).toBe("run_not_controllable");
     expect((await failure(api.createShareLink(FINISHED, { role: "controller" }))).code).toBe("execution_already_terminal");
     expect((await ok(api.createShareLink(FINISHED, { role: "viewer" }))).link.role).toBe("viewer");
+  });
+});
+
+describe("who has control", () => {
+  /** Dana (this browser, here now) has control; Kim joins through a second controller link in another browser. */
+  async function twoControllers() {
+    const world = setup();
+    await ok(world.share.heartbeat());
+    const link = await ok(world.api.createShareLink(RUNNING, { role: "controller", label: "Second" }));
+    const kim = world.browser();
+    const kimRef = (await ok(kim.join(link.token, { display_name: "Kim" }))).participant;
+    return { ...world, kim, kimRef, link };
+  }
+  const pause = () => ({ action: "pause" as const, text: null, client_request_id: ticket() });
+  const instruct = (text: string) => ({ action: "instruct" as const, text, client_request_id: ticket() });
+
+  it("lets only the person with control act, and says who has it", async () => {
+    const { kim, kimRef } = await twoControllers();
+    expect(kimRef.role).toBe("controller");
+    expect((await ok(kim.control())).controller).toEqual(DANA); // joining while somebody has control gives none
+    expect(await failure(kim.createIntervention(instruct("Stop.")))).toMatchObject({ code: "not_in_control", status: 409, details: { controller: DANA } });
+  });
+
+  it("asks for control while the controller is here, once, and lists the request", async () => {
+    const { share, kim, kimRef } = await twoControllers();
+    const before = (await ok(kim.hint())).control_revision;
+    const asked = await ok(kim.requestControl());
+    expect(asked.controller).toEqual(DANA);
+    expect(asked.control_requests).toEqual([{ participant: kimRef, requested_at: new Date().toISOString() }]);
+    expect((await ok(kim.hint())).control_revision).toBe(before + 1);
+    await wait(1_000);
+    expect((await ok(kim.requestControl())).control_requests).toHaveLength(1); // asking again changes nothing
+    expect((await ok(share.requestControl())).controller).toEqual(DANA); // nor does asking for what you have
+  });
+
+  it("hands control over, clears the request, and records who gave it to whom", async () => {
+    const { api, share, kim, kimRef } = await twoControllers();
+    await ok(kim.requestControl());
+    const handed = await ok(share.handOff(kimRef.id));
+    expect(handed).toMatchObject({ controller: kimRef, control_requests: [] });
+    expect((await failure(share.handOff(kimRef.id))).code).toBe("not_in_control"); // Dana has none left to give
+    expect((await failure(share.createIntervention(pause()))).code).toBe("not_in_control");
+    // A new controller can act on what somebody else asked: the run itself doesn't notice the change.
+    expect((await ok(kim.createIntervention(instruct("Hold refunds.")))).actor).toEqual(kimRef);
+    const changes = await ok(api.listControlChanges(RUNNING));
+    expect(changes.items.at(-1)).toMatchObject({ ordinal: changes.total, reason: "handed_off", controller: kimRef, previous_controller: DANA });
+    expect(await ok(kim.controlChanges())).toEqual(changes);
+  });
+
+  it("refuses a hand-off to a viewer, to nobody, from a viewer, or from somebody without control", async () => {
+    const { share, kim, browser } = await twoControllers();
+    const sam = browser();
+    const samRef = (await ok(sam.join(VIEWER_TOKEN, { display_name: "Sam" }))).participant;
+    expect((await failure(share.handOff(samRef.id))).code).toBe("conflict");
+    expect((await failure(share.handOff("ptc_nobody"))).code).toBe("not_found");
+    expect((await failure(sam.handOff(DANA.id))).code).toBe("forbidden");
+    expect(await failure(kim.handOff(DANA.id))).toMatchObject({ code: "not_in_control", details: { controller: DANA } });
+    expect((await ok(share.handOff(DANA.id))).controller).toEqual(DANA); // to yourself: nothing changes
+  });
+
+  it("lets somebody take control once the controller has been away for HERE_FOR_MS", async () => {
+    const { share, kim, kimRef } = await twoControllers();
+    await wait(HERE_FOR_MS - 1_000);
+    expect((await ok(kim.requestControl())).controller).toEqual(DANA); // still here: only a request
+    await wait(1_000);
+    const taken = await ok(kim.requestControl());
+    expect(taken).toMatchObject({ controller: kimRef, control_requests: [] });
+    expect((await ok(kim.controlChanges())).items.at(-1)).toMatchObject({ reason: "taken", controller: kimRef, previous_controller: DANA });
+    // Being away didn't end Dana's control by itself; Kim's taking it did.
+    expect((await failure(share.createIntervention(pause()))).code).toBe("not_in_control");
+  });
+
+  it("gives control up, keeps requests waiting, and doesn't give it back on rejoining", async () => {
+    const { share, kim, kimRef } = await twoControllers();
+    await ok(kim.requestControl());
+    const released = await ok(share.releaseControl());
+    expect(released.controller).toBeNull();
+    expect(released.control_requests.map((request) => request.participant)).toEqual([kimRef]);
+    expect((await ok(share.controlChanges())).items.at(-1)).toMatchObject({ reason: "released", controller: null, previous_controller: DANA });
+    // A repeat whose first answer was lost: not in control any more.
+    expect(await failure(share.releaseControl())).toMatchObject({ code: "not_in_control", details: { controller: null } });
+    expect((await ok(share.join(CONTROLLER_TOKEN, { display_name: "Dana" }))).participant).toEqual(DANA);
+    expect((await ok(share.control())).controller).toBeNull();
+    // The next one who asks gets it, with nobody before them.
+    const taken = await ok(share.requestControl());
+    expect(taken.controller).toEqual(DANA);
+    expect((await ok(share.controlChanges())).items.at(-1)).toMatchObject({ reason: "taken", previous_controller: null });
+  });
+
+  it("loses control when the controller's browser joins another link, and the next new seat gets it", async () => {
+    const { api, share, browser } = await twoControllers();
+    await ok(share.join(VIEWER_TOKEN, { display_name: "Dana" }));
+    expect((await ok(api.getControl(RUNNING))).controller).toBeNull();
+    const lee = browser();
+    const leeRef = (await ok(lee.join(CONTROLLER_TOKEN, { display_name: "Lee" }))).participant;
+    expect((await ok(lee.control())).controller).toEqual(leeRef);
+    expect((await ok(lee.controlChanges())).items.at(-1)).toMatchObject({ reason: "joined", controller: leeRef, previous_controller: null });
+  });
+
+  it("keeps the last controller once the run has ended, with no requests", async () => {
+    const { api } = setup();
+    const finished = await ok(api.getControl(FINISHED));
+    expect(finished.control_requests).toEqual([]);
+    expect((await ok(api.listControlChanges(FINISHED))).items.map((row) => row.reason)).toEqual(["joined"]);
+    expect((await ok(api.listControlChanges(ORDINARY))).total).toBe(0);
   });
 });
 

@@ -157,6 +157,12 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **For A11:** nothing in the API's types changes; the evidence has the kind, the id and the status.
   - With J11 (#88) merged in, 685 backend and 68 SDK tests pass (macOS). The new tests fail when the name isn't escaped, when `<` isn't, or when the first ten are taken instead of the last ten.
 
+- **Names can't scramble the text around them** (`feature/jayden-mp-safe-names`, 2026-12-28; from Adit's review of #89). `POST /share/join` answers `422` for a name with a line break, a control character or a character that changes the text direction. One such character could make "(name not verified)" show backwards.
+  - **Still allowed:** other invisible characters, because some emoji and names in some languages need them. Adit had suggested refusing them all.
+  - **Not covered:** names that are already stored, and a name in a right-to-left script, which can still move the punctuation next to it. The page solves both by wrapping each name in `<bdi>`: Adit does that in A11.
+  - **The dashboard's mock** still accepts such names. The join page already shows the backend's message at the name field.
+  - 703 backend and 68 SDK tests pass (macOS).
+
 ## In progress: reliability (`docs/RELIABILITY_PLAN.md`, the RJ tasks)
 - **RJ1, the bench:** `demo/detection_bench.py` runs 40 test agents (`demo/bench_agents.py`) through the real SDK against a real backend and prints what was caught. How to run it stands at its top. It takes about a minute, needs a backend with a database of its own, and refuses one with a paid model.
 - **First result**, on `multiplayer` at 971f674, macOS, sweep every second. "First run" is the first time an agent does something wrong:

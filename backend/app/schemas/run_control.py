@@ -1,8 +1,10 @@
 """Contract §13 and §14: sharing a run and controlling it."""
 
+import unicodedata
 from typing import Annotated, Self
 
 from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic_core import PydanticCustomError
 
 from app.schemas.common import (
     ContractModel,
@@ -34,6 +36,24 @@ def _storable(value: str) -> str:
 Typed = Annotated[str, AfterValidator(_storable)]  # typed in by a person, anywhere on the internet
 
 
+_NOT_IN_NAMES = {"Cc", "Zl", "Zp"}  # Unicode categories: control characters and line breaks
+_TURNS_TEXT = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}  # Unicode bidi classes
+
+
+def _readable_name(value: str) -> str:
+    """A name is shown inside sentences, so it must not break them up or turn the text around them.
+
+    Other invisible characters stay allowed: some emoji and names in some languages need them.
+    """
+    for char in value:
+        if unicodedata.category(char) in _NOT_IN_NAMES or unicodedata.bidirectional(char) in _TURNS_TEXT:
+            raise PydanticCustomError(
+                "name_characters",
+                "A name can't contain line breaks, control characters or characters that change the text direction.",
+            )
+    return value
+
+
 class ShareLinkCreate(ContractModel):
     role: ShareRole
     label: Typed | None = None
@@ -44,7 +64,7 @@ class JoinRequest(ContractModel):
     display_name: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=40),
-        AfterValidator(_storable),
+        AfterValidator(_readable_name),
     ]
 
 

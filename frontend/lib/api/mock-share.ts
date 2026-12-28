@@ -4,8 +4,9 @@
  *
  * One world serves both sides, so revoking a link in the dashboard cuts off its participants, and a
  * pause sent from the share page shows in the dashboard's audit. It follows the backend's rules
- * (`backend/app/services/share.py`, `control.py` and `presence.py`): the order of the checks, which
- * states each action is allowed from, which requests are cancelled or not applied, and who is here.
+ * (`backend/app/services/share.py`, `control.py`, `handover.py` and `presence.py`): the order of the
+ * checks, which states each action is allowed from, which requests are cancelled or not applied, who is
+ * here, and who has control of the run and how it passes from one person to another.
  *
  * What is simulated:
  * - A simulated SDK runs every controllable run that is still running. Once a second it marks new
@@ -23,6 +24,9 @@
  * rejoins as that participant. The fixture tokens always work. A link made here, and any seat taken
  * here, lasts until the page reloads: the world is rebuilt on every load.
  *
+ * `share` is one browser, with one participant cookie. `browser()` opens another one on the same world,
+ * so that tests can have two people on a run; the app itself only ever uses `share`.
+ *
  * Debug override: `?__stream=silent` sends `hello` and then nothing, not even pings;
  * `?__stream=fail` never opens the stream. Both exercise the page's reconnect and polling.
  */
@@ -34,6 +38,9 @@ import {
   INTERVENTION_ACTIONS,
   SHARE_ROLES,
   type Checkpoint,
+  type ControlChange,
+  type ControlChangeReason,
+  type ControlRequest,
   type ControlState,
   type ErrorCode,
   type EventType,
@@ -82,12 +89,16 @@ export interface ShareWorldDashboard {
   revokeLink(executionId: ID, linkId: ID): ShareLink;
   control(executionId: ID): RunControl;
   interventions(executionId: ID, params?: PageParams): Page<Intervention>;
+  controlChanges(executionId: ID, params?: PageParams): Page<ControlChange>;
   presence(executionId: ID): Presence;
 }
 
 export interface ShareWorld {
   dashboard: ShareWorldDashboard;
+  /** This browser. */
   share: ShareApi;
+  /** Another browser on the same world, with no seat yet. */
+  browser(): ShareApi;
 }
 
 export const SDK_POLL_MS = 1_000;
@@ -152,6 +163,13 @@ interface Seat {
   lastSeenAt: number | null;
   /** When this browser joined through another link. */
   leftAt: number | null;
+  /** When they asked for control and have not got it yet. */
+  requestedAt: number | null;
+}
+
+/** One browser's participant cookie: the id of its seat. */
+interface Jar {
+  cookie: ID | null;
 }
 
 interface ControlRow {
@@ -162,7 +180,9 @@ interface ControlRow {
   heldBefore: Checkpoint | null;
   /** The pause the current hold belongs to. */
   heldPause: ID | null;
-  /** Writes to the run's control and interventions. The hint adds the controller changes to it. */
+  /** Who has control, if their seat still holds (`controllerOf`). */
+  controllerId: ID | null;
+  /** Writes to the run's control, interventions and control changes. The hint adds the seats that ended. */
   revision: number;
   lastPollAt: number | null;
 }
@@ -195,6 +215,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       heldSince: seed.paused_since === null ? null : Date.parse(move(id, seed.paused_since)!),
       heldBefore: seed.held_before,
       heldPause: null,
+      controllerId: seed.controller?.id ?? null,
       revision: revisions.get(id) ?? 0,
       lastPollAt: seed.sdk_last_poll_at === null ? null : Date.parse(move(id, seed.sdk_last_poll_at)!),
     });
@@ -212,6 +233,14 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     };
     interventions.set(id, [...(interventions.get(id) ?? []), moved].sort((a, b) => a.ordinal - b.ordinal));
   }
+  const changes = new Map<ID, ControlChange[]>();
+  for (const [id, seed] of [
+    [fixtures["control.get"].execution_id, fixtures["control.changes"]],
+    [fixtures["control.get.finished"].execution_id, fixtures["control.changes.finished"]],
+  ] as const) {
+    changes.set(id, seed.items.map((row) => ({ ...structuredClone(row), changed_at: move(id, row.changed_at)! })));
+  }
+
   // The pause a seeded hold belongs to: the latest confirmed pause.
   for (const [id, control] of controls) {
     if (control.heldSince === null) continue;
@@ -240,11 +269,11 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     });
     if (link.claimed_by) {
       const ref = structuredClone(link.claimed_by);
-      seats.set(ref.id, { ref, linkId: link.id, requests: new Map(), lastSeenAt: null, leftAt: null });
+      seats.set(ref.id, { ref, linkId: link.id, requests: new Map(), lastSeenAt: null, leftAt: null, requestedAt: null });
     }
   }
-  /** This browser's participant cookie: the id of its seat. */
-  let cookie: ID | null = seats.has(fixtures["share.session"].participant.id) ? fixtures["share.session"].participant.id : null;
+  /** This browser starts with the fixture session's seat. */
+  const first: Jar = { cookie: seats.has(fixtures["share.session"].participant.id) ? fixtures["share.session"].participant.id : null };
 
   // ── Derived views ──────────────────────────────────────────────────────────
   const execution = (id: ID) => executions.find((e) => e.id === id);
@@ -261,10 +290,26 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     participant_count: row.unnamed + seatsOf(row.link.id).length,
   });
 
-  function controllerOf(id: ID): ParticipantRef | null {
-    const active = [...links.values()].find((row) => row.link.execution_id === id && row.link.role === "controller" && isActive(row));
-    return active ? (seatsOf(active.link.id)[0]?.ref ?? null) : null;
+  /** Can still have control or wait for it (backend control.py `still_seated`): the link holds and the browser has not moved on. */
+  const stillSeated = (seat: Seat) => isActive(links.get(seat.linkId)!) && seat.leftAt === null;
+
+  /** Who has control. They may be away: that alone does not end it. After the run has ended: whoever had it last. */
+  function controllerSeat(id: ID): Seat | null {
+    const controllerId = controls.get(id)?.controllerId;
+    const seat = controllerId ? seats.get(controllerId) : undefined;
+    return seat && stillSeated(seat) ? seat : null;
   }
+  const controllerOf = (id: ID): ParticipantRef | null => controllerSeat(id)?.ref ?? null;
+
+  /** Who is waiting for control, in the order they asked; nobody once the run has ended. */
+  function requestsOf(id: ID): ControlRequest[] {
+    if (isTerminal(id)) return [];
+    return [...seats.values()]
+      .filter((seat) => seat.requestedAt !== null && links.get(seat.linkId)!.link.execution_id === id && stillSeated(seat))
+      .sort((a, b) => a.requestedAt! - b.requestedAt! || a.ref.id.localeCompare(b.ref.id))
+      .map((seat) => ({ participant: seat.ref, requested_at: iso(seat.requestedAt!) }));
+  }
+  const changesOf = (id: ID) => changes.get(id) ?? [];
 
   function controlOf(id: ID): RunControl {
     const control = controls.get(id);
@@ -283,8 +328,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       held_before: held ? control.heldBefore : null,
       sdk_last_poll_at: control.lastPollAt === null ? null : iso(control.lastPollAt),
       controller: controllerOf(id),
-      // v1.4: one person per controller link here until M2, so nobody is ever waiting for control.
-      control_requests: [],
+      control_requests: requestsOf(id),
       last_intervention_ordinal: lastOrdinal(id),
     };
   }
@@ -314,14 +358,15 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
   }
 
   /**
-   * Who the controller is changes without a write when a link expires, so, as the backend does
-   * (live.py `controller_changes`), the hint counts the seats taken on controller links and the
-   * controller links that ended. Neither count ever goes down.
+   * Somebody loses control, or stops waiting for it, when their link ends or their browser takes a seat on
+   * another one, without a write. So, as the backend does (live.py `get_hint`), the hint counts the seats
+   * on controller links that ended. That count never goes down.
    */
   const controllerChanges = (id: ID) =>
-    [...links.values()]
-      .filter((row) => row.link.execution_id === id && row.link.role === "controller")
-      .reduce((sum, row) => sum + seatsOf(row.link.id).length + (isActive(row) ? 0 : 1), 0);
+    [...seats.values()].filter((seat) => {
+      const row = links.get(seat.linkId)!;
+      return row.link.execution_id === id && row.link.role === "controller" && !stillSeated(seat);
+    }).length;
 
   const hintOf = (id: ID): StreamHint => ({
     execution_id: id,
@@ -332,7 +377,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     control_state: controls.get(id)?.state ?? null,
   });
 
-  // The fixtures' revisions already include the controller changes of the seeded links.
+  // The fixtures' revisions already include the seeded seats that ended.
   for (const [id, control] of controls) control.revision -= controllerChanges(id);
 
   // ── Change notification ───────────────────────────────────────────────────
@@ -344,6 +389,22 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     const control = controls.get(id);
     if (control) control.revision += 1;
   };
+
+  /** Somebody got control, or gave it up (`controller` null). Written as a row, as handover.py `_change`. */
+  function changeControl(id: ID, reason: ControlChangeReason, controller: Seat | null, previous: ParticipantRef | null) {
+    const rows = changesOf(id);
+    changes.set(id, [
+      ...rows,
+      { ordinal: rows.length + 1, changed_at: iso(now()), reason, controller: controller?.ref ?? null, previous_controller: previous },
+    ]);
+    controls.get(id)!.controllerId = controller?.ref.id ?? null;
+    bump(id);
+    notify();
+  }
+  function giveControl(id: ID, to: Seat, reason: ControlChangeReason, previous: ParticipantRef | null) {
+    to.requestedAt = null;
+    changeControl(id, reason, to, previous);
+  }
 
   // ── The simulated SDK ─────────────────────────────────────────────────────
   function append(id: ID, type: EventType, payload: StoredEvent["payload"]): StoredEvent {
@@ -477,17 +538,6 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
         if (!controls.has(id)) fail("run_not_controllable", `Execution ${id} was not started with controllable: true.`);
         const status = execution(id)!.status;
         if (status !== "running") fail("execution_already_terminal", `Execution ${id} is already ${status}.`, { execution_status: status });
-        // An expired link gives no rights any more, so it must not stand in the way of a new one.
-        const controllerLinks = linksOf(id).filter((row) => row.link.role === "controller" && row.link.revoked_at === null);
-        for (const row of controllerLinks) {
-          if (Date.parse(row.link.expires_at) <= now()) row.link.revoked_at = row.link.expires_at;
-        }
-        const current = controllerLinks.find((row) => row.link.revoked_at === null);
-        if (current) {
-          fail("controller_link_exists", `Execution ${id} already has a controller link. Revoke it to make a new one.`, {
-            link_id: current.link.id,
-          });
-        }
       }
       const token = newToken();
       const row: LinkRow = {
@@ -531,6 +581,11 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       return paginate(rowsOf(id), params);
     },
 
+    controlChanges: (id, params) => {
+      activate();
+      return paginate(changesOf(id), params);
+    },
+
     presence: (id) => {
       activate();
       return presenceOf(id);
@@ -546,18 +601,18 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
   }
 
   /** The browser's seat, if its cookie names one whose link is still active. */
-  function currentSeat(): Seat | null {
-    const seat = cookie === null ? undefined : seats.get(cookie);
+  function currentSeat(jar: Jar): Seat | null {
+    const seat = jar.cookie === null ? undefined : seats.get(jar.cookie);
     const row = seat && links.get(seat.linkId);
     return seat && row && isActive(row) ? seat : null;
   }
 
-  const seatOrFail = (): Seat =>
-    currentSeat() ?? fail("unauthorized", "Join with a share link first, or ask for a new one if yours has ended.");
+  const seatOrFail = (jar: Jar): Seat =>
+    currentSeat(jar) ?? fail("unauthorized", "Join with a share link first, or ask for a new one if yours has ended.");
 
   /** Every POST says that this person is here, also one that is then refused (backend `_present_seat`). */
-  function presentSeatOrFail(): Seat {
-    const seat = seatOrFail();
+  function presentSeatOrFail(jar: Jar): Seat {
+    const seat = seatOrFail(jar);
     seat.lastSeenAt = now();
     return seat;
   }
@@ -574,8 +629,71 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     };
   };
 
-  function createIntervention(body: InterventionCreateBody): Intervention {
-    const seat = presentSeatOrFail();
+  /** Only the person with control may act (backend control.py `require_control`). */
+  function requireControl(id: ID, seat: Seat) {
+    const controller = controllerOf(id);
+    if (controller?.id !== seat.ref.id) {
+      fail("not_in_control", `You don't have control of this run. ${controller ? "Somebody else" : "Nobody"} has.`, { controller: controller as Json | null });
+    }
+  }
+
+  /** The run of somebody who may control it, once it is clear that it still runs (handover.py `_lock`). */
+  function controllableRunOf(seat: Seat): ID {
+    if (seat.ref.role !== "controller") fail("forbidden", "A viewer link does not give the right to control the run.");
+    const id = executionOf(seat);
+    const status = execution(id)!.status;
+    if (status !== "running") fail("execution_already_terminal", `Execution ${id} is already ${status}.`, { execution_status: status });
+    if (!controls.has(id)) fail("run_not_controllable", `Execution ${id} was not started with controllable: true.`);
+    return id;
+  }
+
+  /** Takes control if nobody has it or whoever has it is away. Otherwise asks for it (handover.py `request_control`). */
+  function requestControl(jar: Jar): RunControl {
+    const seat = presentSeatOrFail(jar);
+    const id = controllableRunOf(seat);
+    if (!stillSeated(seat)) fail("conflict", "Your link has ended, or this browser has joined through another link since.");
+    const current = controllerSeat(id);
+    if (current === null || (current !== seat && hereForAnotherMs(current, now()) === 0)) {
+      giveControl(id, seat, "taken", current?.ref ?? null);
+    } else if (current !== seat && seat.requestedAt === null) {
+      seat.requestedAt = now();
+      bump(id);
+      notify();
+    }
+    return controlOf(id);
+  }
+
+  /** Gives control to somebody who may have it, whether they asked or not (handover.py `hand_off`). */
+  function handOff(jar: Jar, participantId: unknown): RunControl {
+    const seat = presentSeatOrFail(jar);
+    if (typeof participantId !== "string") invalid("participant_id", "Input should be a valid string.");
+    const id = controllableRunOf(seat);
+    requireControl(id, seat);
+    const to = seats.get(participantId as ID);
+    if (!to || links.get(to.linkId)!.link.execution_id !== id) fail("not_found", `Participant ${String(participantId)} does not exist.`);
+    if (to !== seat) {
+      if (!stillSeated(to!) || to!.ref.role !== "controller") {
+        fail(
+          "conflict",
+          "They can't have control: they joined with a viewer link, their link has ended, or their browser has joined through another link since.",
+        );
+      }
+      giveControl(id, to!, "handed_off", seat.ref);
+    }
+    return controlOf(id);
+  }
+
+  /** Gives control up without naming anybody; whoever is waiting has to ask again (handover.py `release`). */
+  function releaseControl(jar: Jar): RunControl {
+    const seat = presentSeatOrFail(jar);
+    const id = controllableRunOf(seat);
+    requireControl(id, seat);
+    changeControl(id, "released", null, seat.ref);
+    return controlOf(id);
+  }
+
+  function createIntervention(jar: Jar, body: InterventionCreateBody): Intervention {
+    const seat = presentSeatOrFail(jar);
     if (!INTERVENTION_ACTIONS.includes(body.action)) invalid("action", `Input should be one of ${INTERVENTION_ACTIONS.join(", ")}.`);
     if (typeof body.client_request_id !== "string" || body.client_request_id.length < 1 || body.client_request_id.length > 100) {
       invalid("client_request_id", "String should have 1–100 characters.");
@@ -594,6 +712,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     const control = controls.get(id) ?? fail("run_not_controllable", `Execution ${id} was not started with controllable: true.`);
     const status = execution(id)!.status;
     if (status !== "running") fail("execution_already_terminal", `Execution ${id} is already ${status}.`, { execution_status: status });
+    requireControl(id, seat);
     const before = control.state;
     const allowed = ALLOWED_FROM[body.action];
     if (allowed && !allowed.includes(before)) {
@@ -624,19 +743,16 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     return row;
   }
 
-  function join(token: string, displayName: unknown): ShareSession {
+  function join(jar: Jar, token: string, displayName: unknown): ShareSession {
     const row = [...links.values()].find((candidate) => candidate.token !== null && candidate.token === token);
     if (!row || !isActive(row)) return fail("unauthorized", "This share link is missing, invalid, expired or revoked.");
     const name = typeof displayName === "string" ? displayName.trim() : "";
     if (name.length < 1 || name.length > 40) invalid("display_name", "String should have 1–40 characters after trimming.");
 
-    const mine = cookie === null ? undefined : seats.get(cookie);
-    if (mine && mine.linkId === row.link.id) {
+    const mine = jar.cookie === null ? undefined : seats.get(jar.cookie);
+    if (mine && mine.leftAt === null && mine.linkId === row.link.id) {
       mine.lastSeenAt = now();
-      return sessionOf(mine); // a rejoin keeps the first name
-    }
-    if (row.link.role === "controller" && seatsOf(row.link.id).length) {
-      fail("controller_link_claimed", fixtures["error.controller_link_claimed"].error.message);
+      return sessionOf(mine); // a rejoin keeps the first name, and changes nothing else: not even control
     }
     const seat: Seat = {
       ref: { id: newId("ptc"), display_name: name, name_verified: false, role: row.link.role },
@@ -644,15 +760,23 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       requests: new Map(),
       lastSeenAt: now(),
       leftAt: null,
+      requestedAt: null,
     };
-    if (mine) mine.leftAt = now(); // the seat it had is gone at once
+    if (mine && mine.leftAt === null) {
+      mine.leftAt = now(); // the seat it had is gone at once, with any control or request on it
+      if (mine.ref.role === "controller") notify(); // the hint counts the seat that ended
+    }
     seats.set(seat.ref.id, seat);
-    cookie = seat.ref.id; // one seat per browser: the previous one is left behind
-    if (row.link.role === "controller") notify(); // the hint counts the new seat
+    jar.cookie = seat.ref.id; // one seat per browser: the previous one is left behind
+    // Whoever takes a new seat on a controller link while nobody has control gets it (handover.py `take_if_free`).
+    const id = row.link.execution_id;
+    if (row.link.role === "controller" && !isTerminal(id) && controls.has(id) && controllerSeat(id) === null) {
+      giveControl(id, seat, "joined", null);
+    }
     return sessionOf(seat);
   }
 
-  function openStream(handlers: ShareStreamHandlers): ShareStream {
+  function openStream(jar: Jar, handlers: ShareStreamHandlers): ShareStream {
     activate();
     let closed = false;
     const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -688,7 +812,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     };
 
     // The stream belongs to the seat it was opened with, even if this browser joins another link later.
-    const seat = currentSeat();
+    const seat = currentSeat(jar);
 
     /** Sends what the current state calls for: `revoked`, `end`, or the given event with the hint. */
     function emit(event: "hello" | "changed" | "ping") {
@@ -727,32 +851,36 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     };
   }
 
-  const share: ShareApi = {
-    join: (token, body) => respond(() => join(token, body?.display_name)),
-    session: () => respond(() => sessionOf(seatOrFail())),
+  const browserApi = (jar: Jar): ShareApi => ({
+    join: (token, body) => respond(() => join(jar, token, body?.display_name)),
+    session: () => respond(() => sessionOf(seatOrFail(jar))),
     trace: () =>
       respond(() => {
-        const id = executionOf(seatOrFail());
+        const id = executionOf(seatOrFail(jar));
         return traces.get(id) ?? fail("not_found", `Execution ${id} does not exist.`);
       }),
     events: (params = {}) =>
       respond(() => {
-        const items = events.get(executionOf(seatOrFail()))?.items ?? [];
+        const items = events.get(executionOf(seatOrFail(jar)))?.items ?? [];
         const after = params.after_seq;
         return paginate(after === undefined ? items : items.filter((event) => event.seq > after), params);
       }),
-    control: () => respond(() => controlOf(executionOf(seatOrFail()))),
-    interventions: (params) => respond(() => paginate(rowsOf(executionOf(seatOrFail())), params)),
-    createIntervention: (body) => respond(() => createIntervention(body)),
+    control: () => respond(() => controlOf(executionOf(seatOrFail(jar)))),
+    interventions: (params) => respond(() => paginate(rowsOf(executionOf(seatOrFail(jar))), params)),
+    createIntervention: (body) => respond(() => createIntervention(jar, body)),
+    controlChanges: (params) => respond(() => paginate(changesOf(executionOf(seatOrFail(jar))), params)),
+    requestControl: () => respond(() => requestControl(jar)),
+    handOff: (participantId) => respond(() => handOff(jar, participantId)),
+    releaseControl: () => respond(() => releaseControl(jar)),
     heartbeat: () =>
       respond(() => {
-        const seat = presentSeatOrFail();
+        const seat = presentSeatOrFail(jar);
         // As of the heartbeat itself, so that the controller's own one shows a full lease.
         return presenceOf(executionOf(seat), seat.lastSeenAt!);
       }),
-    hint: () => respond(() => hintOf(executionOf(seatOrFail()))),
-    openStream,
-  };
+    hint: () => respond(() => hintOf(executionOf(seatOrFail(jar)))),
+    openStream: (handlers) => openStream(jar, handlers),
+  });
 
-  return { dashboard, share };
+  return { dashboard, share: browserApi(first), browser: () => browserApi({ cookie: null }) };
 }

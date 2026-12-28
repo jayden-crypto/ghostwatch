@@ -50,8 +50,6 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   internal_error: 500,
   llm_unavailable: 503,
   forbidden: 403,
-  controller_link_exists: 409,
-  controller_link_claimed: 409,
   run_not_controllable: 409,
   invalid_control_transition: 409,
   not_in_control: 409,

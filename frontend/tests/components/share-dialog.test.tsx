@@ -93,17 +93,14 @@ describe("ShareButton", () => {
     expect(created).not.toHaveTextContent("No public address");
   });
 
-  it("shows a controller_link_exists refusal and marks the link in the way", async () => {
+  it("makes another controller link for a run that already has one", async () => {
     const user = open(RUNNING);
     await user.click(screen.getByRole("button", { name: "Share" }));
     await dialog().findAllByTestId("share-link");
     await user.click(dialog().getByRole("radio", { name: /Controller/ }));
     await user.click(dialog().getByRole("button", { name: "Create controller link" }));
-    expect(await dialog().findByRole("alert")).toHaveTextContent("This run already has a controller link");
-    expect(dialog().getByRole("alert")).toHaveTextContent("controller_link_exists · HTTP 409");
-    const blocking = dialog().getAllByTestId("share-link").filter((row) => row.hasAttribute("data-blocking"));
-    expect(blocking).toHaveLength(1);
-    expect(blocking[0]).toHaveTextContent(/^Controller/);
+    expect(await dialog().findByTestId("created-link")).toBeVisible();
+    expect(dialog().queryByRole("alert")).not.toBeInTheDocument();
   });
 
   for (const [code, text] of [

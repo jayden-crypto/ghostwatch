@@ -80,6 +80,10 @@ export function createLiveShareApi(
     control: () => request("GET", "/control"),
     interventions: (params) => request("GET", `/interventions${toQuery(params)}`),
     createIntervention: (body) => request("POST", "/interventions", body),
+    controlChanges: (params) => request("GET", `/control/changes${toQuery(params)}`),
+    requestControl: () => request("POST", "/control/request"),
+    handOff: (participantId) => request("POST", "/control/hand-off", { participant_id: participantId }),
+    releaseControl: () => request("POST", "/control/release"),
     heartbeat: () => request("POST", "/heartbeat"),
     hint: () => request("GET", "/hint"),
     openStream({ onMessage, onError }) {
