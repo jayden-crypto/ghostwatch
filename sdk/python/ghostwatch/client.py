@@ -10,6 +10,7 @@ are sent from then on, and the rest is dropped with a warning. Nothing here rais
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import threading
@@ -26,6 +27,7 @@ MAX_PENDING_PER_RUN = 10_000
 MAX_ATTEMPTS = 5  # to send a run's events in the background; then the run is given up on, unless controllable
 FIRST_RETRY_DELAY = 0.5  # seconds; it doubles from one try to the next
 MAX_RETRY_DELAY = 5.0
+MAX_ANSWER_BYTES = 16 * 1024 * 1024  # far more than Ghostwatch ever answers the SDK
 
 
 class _Rejected(Exception):
@@ -57,6 +59,15 @@ class _RunState:
         self.create_now = False  # create the execution even if no event is waiting
 
 
+class _Flush:
+    """Somebody waits until `deadline` for everything to be sent."""
+
+    def __init__(self, deadline: float) -> None:
+        self.deadline = deadline
+        self.sent = False
+        self.done = threading.Event()
+
+
 class Transport:
     def __init__(
         self,
@@ -81,12 +92,13 @@ class Transport:
         self._drain_lock = threading.Lock()  # one sender at a time keeps events in order
         self._wake = threading.Event()
         self._stop = threading.Event()
+        self._flushes: list[_Flush] = []
         self._thread: threading.Thread | None = None
         self._urlopen = urllib.request.urlopen
 
     def start_over_in_child(self) -> None:
         """This process is a fork. The parent sends what was waiting, and its sender may have held the locks."""
-        self._states, self._by_run = [], {}
+        self._states, self._by_run, self._flushes = [], {}, []
         self._buffer_lock, self._drain_lock = threading.Lock(), threading.Lock()
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread = None
@@ -133,11 +145,21 @@ class Transport:
         """Send everything that is waiting, trying again while Ghostwatch is unreachable and `timeout` allows.
 
         Returns True if nothing is left. An agent often ends right after this, so there may be no later try.
+
+        The background thread does the sending. Not every step of a request can be given a time limit (looking up
+        the server's name can't, nor can an answer that comes in small pieces), but waiting for the thread can.
         """
-        deadline = time.monotonic() + timeout
-        if not self._drain_lock.acquire(timeout=timeout):
-            return False
-        try:  # and keeps it between two tries, so that the background thread doesn't give a run up meanwhile
+        with self._buffer_lock:
+            if not self._states:
+                return True
+            request = _Flush(time.monotonic() + timeout)
+            self._flushes.append(request)
+        self._ensure_thread()
+        self._wake.set()
+        return request.done.wait(timeout) and request.sent
+
+    def _flush(self, deadline: float) -> bool:
+        with self._drain_lock:
             delay = FIRST_RETRY_DELAY
             while True:
                 self._drain(force=True, deadline=deadline)
@@ -147,8 +169,6 @@ class Transport:
                     return self.pending_count() == 0
                 time.sleep(delay)
                 delay = min(delay * 2, MAX_RETRY_DELAY)
-        finally:
-            self._drain_lock.release()
 
     def pending_count(self) -> int:
         with self._buffer_lock:
@@ -174,6 +194,15 @@ class Transport:
             self._wake.wait(self.flush_interval)
             self._wake.clear()
             try:
+                with self._buffer_lock:
+                    flushes, self._flushes = self._flushes, []
+                for flush in flushes:
+                    try:
+                        flush.sent = self._flush(flush.deadline)
+                    finally:
+                        flush.done.set()
+                if flushes:
+                    continue  # that was a try already: another one would count against the run
                 with self._drain_lock:
                     self._drain(force=False, deadline=None)
             except Exception:  # the sender must survive anything
@@ -256,8 +285,14 @@ class Transport:
 
     def _create_execution(self, run: Any, deadline: float | None) -> str:
         if self._agent_id is None:
-            self._agent_id = self._post("/agents", self.agent.to_payload(), deadline)["id"]
-        return self._post("/executions", {"agent_id": self._agent_id, **run.create_payload()}, deadline)["id"]
+            self._agent_id = self._create("/agents", self.agent.to_payload(), deadline)
+        return self._create("/executions", {"agent_id": self._agent_id, **run.create_payload()}, deadline)
+
+    def _create(self, path: str, body: dict[str, Any], deadline: float | None) -> str:
+        created = self._post(path, body, deadline).get("id")
+        if not isinstance(created, str):
+            raise _Unavailable(f"the answer from {path} has no id")
+        return created
 
     def get(self, path: str) -> dict[str, Any]:
         """One GET on the calling thread. Raises when Ghostwatch is unreachable or refuses."""
@@ -284,7 +319,13 @@ class Transport:
         )
         try:
             with self._urlopen(request, timeout=timeout) as response:
-                return json.loads(response.read())
+                body = response.read(MAX_ANSWER_BYTES + 1)
+            if len(body) > MAX_ANSWER_BYTES:
+                raise ValueError(f"the answer is larger than {MAX_ANSWER_BYTES} bytes")
+            answer = json.loads(body)
+            if not isinstance(answer, dict):
+                raise ValueError("the answer is not a JSON object")
+            return answer
         except urllib.error.HTTPError as exc:
             error = _error_body(exc)
             message = f"HTTP {exc.code} from {path}: {error.get('message') or 'no error body'}"
@@ -293,14 +334,18 @@ class Transport:
             if error.get("code") == "execution_already_terminal":
                 raise _AlreadyEnded(message, (error.get("details") or {}).get("rejected_seq")) from None
             raise _Rejected(message) from None
-        except (OSError, ValueError) as exc:  # connection refused, DNS, timeout, bad JSON
+        except (
+            OSError,
+            ValueError,
+            http.client.HTTPException,
+        ) as exc:  # refused, DNS, timeout, bad JSON or HTTP
             raise _Unavailable(f"{type(exc).__name__}: {exc}") from None
 
 
 def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
     """`error` of the response: `code`, `message` and `details`. Something else may have answered instead."""
     try:
-        return dict(json.loads(exc.read())["error"])
+        return dict(json.loads(exc.read(MAX_ANSWER_BYTES))["error"])
     except Exception:
         return {"message": exc.reason if isinstance(exc.reason, str) else None}
 
