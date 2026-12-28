@@ -1,4 +1,4 @@
-"""A fake shop: looks up orders and pays refunds."""
+"""A fake shop: looks up orders, pays refunds and knows which ones it booked."""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ ORDERS = {
 class OrdersApi:
     def __init__(self, latency: float = 1.0) -> None:
         self.latency = latency
-        self.refunded: list[str] = []  # orders actually refunded: the real side effect
+        self.bookings: list[dict] = []  # the refunds actually booked: the real side effect
+        self.loses: set[str] = set()  # orders whose refund is answered as usual, but never booked
 
     def get(self, order_id: str) -> dict:
         timing.wait(self.latency)
@@ -27,5 +28,16 @@ class OrdersApi:
 
     def refund(self, order_id: str, amount: float) -> dict:
         timing.wait(self.latency)
-        self.refunded.append(order_id)
+        if order_id not in self.loses:
+            self.bookings.append({"order_id": order_id, "amount": amount})
         return {"refund_id": f"REF-{order_id}", "amount": amount}
+
+    @property
+    def refunded(self) -> list[str]:
+        """The orders of the booked refunds, in the order they were booked."""
+        return [booking["order_id"] for booking in self.bookings]
+
+    def total_refunded(self, order_id: str) -> float:
+        """Everything booked for this order. An order that was refunded twice shows twice the amount."""
+        timing.wait(self.latency)
+        return sum(booking["amount"] for booking in self.bookings if booking["order_id"] == order_id)

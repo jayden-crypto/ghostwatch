@@ -37,7 +37,7 @@ def demo(live_api: str, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     modules = SimpleNamespace(**{name: importlib.import_module(name) for name in names})
     modules.timing = importlib.import_module("fake_services.timing").timing
     modules.invoices = importlib.import_module("agents.invoice_processor").invoices
-    modules.invoices.submitted.clear()
+    modules.invoices.bookings.clear()
     modules.research = importlib.import_module("agents.research_assistant")
     modules.http = httpx2.Client(base_url=live_api)
     yield modules

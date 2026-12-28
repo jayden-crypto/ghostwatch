@@ -56,6 +56,7 @@ def reset_services() -> None:
     """Put every fake service back to its normal behaviour."""
     research_assistant.search.schema_version = 1
     invoice_processor.invoices.validation_outage = False
+    invoice_processor.invoices.loses.clear()
     support_triage.kb.rate_limited_calls = 0
     support_triage.kb.latency = 0.25
 
