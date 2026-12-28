@@ -1,6 +1,7 @@
 """Contract §9 end to end: auto-triggered and manual investigations through the API, on Postgres."""
 
 import contextlib
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
@@ -9,13 +10,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.db import new_session, session_scope
 from app.models import Execution, Investigation
 from app.providers.llm.base import Proposal, ProviderError, ProviderResult
+from app.providers.llm.rule_based import RuleBasedProvider
 from app.schemas.common import Page
 from app.schemas.investigations import Investigation as InvestigationSchema
 from app.services import ingest
 from app.services.investigation import engine
 from tests import events as ev
+from tests.conftest import empty_tables
 from tests.events import new_step_id, post_events
 from tests.factories import T0, make_agent, make_execution, make_investigation
 from tests.test_conformance import validate
@@ -367,6 +371,55 @@ def test_running_an_investigation_twice_does_nothing_the_second_time(
         completed_at,
         report,
     )
+
+
+@pytest.fixture
+def committed_execution(migrated_database: None) -> Iterator[Execution]:
+    """One that other connections see too."""
+    empty_tables()
+    with new_session() as session:
+        execution = make_execution(
+            session, make_agent(session), status="completed", ended_at=T0, duration_ms=5
+        )
+        session.commit()
+        yield execution
+    empty_tables()
+
+
+def test_an_investigation_cut_off_by_the_end_of_the_backend_is_run_again(
+    committed_execution: Execution,
+) -> None:
+    with new_session() as session:
+        cut_off = make_investigation(session, committed_execution, status="running")
+        session.commit()
+    assert engine.run_queued(session_scope) == 1
+    with new_session() as session:
+        assert session.get(Investigation, cut_off.id).status == "completed"
+    assert engine.run_queued(session_scope) == 0
+
+
+def test_an_investigation_that_is_being_worked_on_is_left_alone(
+    committed_execution: Execution, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with new_session() as session:
+        investigation = make_investigation(session, committed_execution)
+        session.commit()
+    found: list[int] = []
+
+    class SweepsMeanwhile(RuleBasedProvider):
+        name = "stub"
+
+        def investigate(self, *args: Any) -> ProviderResult:
+            found.append(
+                engine.run_queued(session_scope)
+            )  # what the sweeper does, on a connection of its own
+            return super().investigate(*args)
+
+    monkeypatch.setattr(engine, "make_provider", lambda settings: (SweepsMeanwhile(), None))
+    engine.run(investigation.id, session_scope)
+    assert found == [0]
+    with new_session() as session:
+        assert session.get(Investigation, investigation.id).status == "completed"
 
 
 def test_a_crash_inside_the_pipeline_is_recorded_as_a_failed_investigation(
