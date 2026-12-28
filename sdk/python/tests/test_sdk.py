@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+import contextvars
+import inspect
 import logging
 import re
 import threading
@@ -591,6 +594,106 @@ def test_seq_is_unique_and_gapless_across_threads(sdk: StubApi) -> None:
             thread.join()
     assert gw.flush() is True
     assert [event["seq"] for event in sdk.events()] == list(range(1, 202))
+
+
+@gw.tool
+async def pay(amount: int) -> dict:
+    """An async tool that takes a moment and refuses large amounts."""
+    await asyncio.sleep(0.02)
+    if amount > 100:
+        raise ValueError("card refused")
+    return {"paid": amount}
+
+
+@gw.llm_call(model="fake-llm")
+async def think(text: str) -> dict:
+    await asyncio.sleep(0)
+    return {"text": text, "usage": {"input_tokens": 7, "output_tokens": 3}}
+
+
+def test_an_async_tool_is_recorded_when_it_has_run(sdk: StubApi) -> None:
+    async def agent() -> list[Any]:
+        with gw.execution():
+            assert (await think("hm"))["text"] == "hm"
+            with pytest.raises(ValueError, match="card refused"):
+                await pay(500)
+            return await asyncio.gather(pay(1), pay(2))
+
+    assert asyncio.run(agent()) == [{"paid": 1}, {"paid": 2}]
+    assert gw.flush() is True
+    events = sdk.events()
+    started = {event["payload"]["step_id"]: event for event in events if event["type"] == "step.started"}
+    assert [(event["payload"]["name"], event["payload"]["attempt"]) for event in started.values()] == [
+        ("think", 1),
+        ("pay", 1),
+        ("pay", 2),
+        ("pay", 2),
+    ]
+    assert all(event["payload"]["parent_step_id"] is None for event in started.values())
+    completed = [event["payload"] for event in events if event["type"] == "step.completed"]
+    assert completed[0]["output"]["text"] == "hm"
+    assert (completed[0]["tokens_input"], completed[0]["tokens_output"]) == (7, 3)
+    assert sorted(step["output"]["paid"] for step in completed[1:]) == [1, 2]
+    (failed,) = [event for event in events if event["type"] == "step.failed"]
+    assert failed["payload"]["error"]["message"] == "card refused"
+    began = started[failed["payload"]["step_id"]]["timestamp"]
+    assert datetime.fromisoformat(failed["timestamp"][:-1]) - datetime.fromisoformat(began[:-1]) >= timedelta(
+        milliseconds=19
+    )
+
+
+def test_a_cancelled_async_tool_is_not_recorded_as_completed(sdk: StubApi) -> None:
+    async def agent() -> None:
+        with gw.execution(), pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(pay(1), timeout=0.001)
+
+    asyncio.run(agent())
+    assert gw.flush() is True
+    assert "step.completed" not in types(sdk.events())
+    (failed,) = [event for event in sdk.events() if event["type"] == "step.failed"]
+    assert failed["payload"]["error"]["type"] == "CancelledError"
+
+
+def test_a_decorated_async_function_is_still_one_and_works_outside_a_run() -> None:
+    assert inspect.iscoroutinefunction(pay)
+    assert not inspect.iscoroutinefunction(web_search)
+    assert asyncio.run(pay(5)) == {"paid": 5}
+
+
+def in_a_thread(function: Any, *args: Any) -> None:
+    thread = threading.Thread(target=function, args=args)
+    thread.start()
+    thread.join()
+
+
+def test_a_call_from_another_thread_belongs_to_the_only_open_run(sdk: StubApi) -> None:
+    with gw.execution():
+        in_a_thread(web_search, "q", 1)
+    in_a_thread(web_search, "after the run", 1)
+    assert gw.flush() is True
+    assert [event["payload"].get("input") for event in sdk.events() if event["type"] == "step.started"] == [
+        {"query": "q", "limit": 1}
+    ]
+
+
+def test_a_call_from_another_thread_is_not_guessed_between_two_runs(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="ghostwatch"), gw.execution(), gw.execution():
+        in_a_thread(web_search, "q", 1)
+        in_a_thread(web_search, "q", 1)
+    assert gw.flush() is True
+    assert "step.started" not in types(sdk.events())
+    (warning,) = [record.message for record in caplog.records]
+    assert "copy_context" in warning
+
+
+def test_a_call_outside_any_run_of_its_own_thread_is_not_recorded(sdk: StubApi) -> None:
+    outside = contextvars.copy_context()  # e.g. another asyncio task of the same thread
+    with gw.execution():
+        outside.run(web_search, "q", 1)
+    assert gw.flush() is True
+    assert "step.started" not in types(sdk.events())
 
 
 def test_two_runs_share_one_agent_registration(sdk: StubApi) -> None:

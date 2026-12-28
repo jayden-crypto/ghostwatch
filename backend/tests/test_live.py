@@ -328,6 +328,31 @@ def test_open_streams_do_not_use_up_the_database_connections(shared: Shared) -> 
     assert wait_for(lambda: all(stream.last.event == "changed" for stream in streams), SOON)
 
 
+@pytest.mark.parametrize("path", ["join", "interventions"])
+def test_slow_uploads_do_not_use_up_the_database_connections(shared: Shared, path: str) -> None:
+    """Whoever has a link can start to send a body and then stop. That must not lock everybody else out."""
+    with httpx2.Client() as owner:
+        link = f"{shared.api}/executions/{shared.execution_id}/share-links"
+        token = owner.post(link, json={"role": "viewer"}).json()["token"]
+    _, cookie = shared.join()
+    address = httpx2.URL(shared.gateway)
+    head = (
+        f"POST /api/v1/share/{path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n"
+        f"Cookie: {COOKIE}={cookie}\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{{"
+    )
+    uploads = [socket.create_connection((address.host, address.port)) for _ in range(20)]
+    try:
+        for upload in uploads:
+            upload.sendall(head.encode())
+        time.sleep(0.5)  # until the gateway has checked who they are and waits for the rest
+        headers = {"Cookie": f"{COOKIE}={cookie}"}
+        response = httpx2.get(f"{shared.gateway}/share/trace", headers=headers, timeout=SOON)
+        assert response.status_code == 200
+    finally:
+        for upload in uploads:
+            upload.close()
+
+
 def test_a_stream_is_let_go_when_its_reader_leaves(shared: Shared) -> None:
     """A tab that is closed must not keep running queries here for as long as the run lasts."""
     waiting = shared.app.state.changes._waiting

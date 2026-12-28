@@ -57,21 +57,25 @@ def missing_key_in_upstream_output(context: InvestigationContext, facts: FactSet
     return SignatureMatch(
         signature="missing_key_in_upstream_output",
         statement=(
-            f"{step_label(step)} read the key {key!r}, which the output of {step_label(upstream)} "
-            f"(tool {upstream.tool_name}) does not contain. That output's keys are: {keys}."
+            f"{step_label(step)} failed because the key {key!r} was missing. The output of the last completed "
+            f"tool call before it, {step_label(upstream)} (tool {upstream.tool_name}), has no such key. Its keys are: {keys}."
         ),
         reasoning=(
             f"Signature missing_key_in_upstream_output: the failing step raised KeyError for {key!r} and the "
-            f"nearest preceding tool output has no key {key!r}. Both conditions are read directly from the "
-            "recorded step error and the recorded tool output."
+            f"output of the last completed tool call before it has no key {key!r}. Both conditions are read directly from the "
+            "recorded step error and the recorded tool output. They do not show that the step read this output, "
+            "or whether the output ever had the key."
         ),
         supporting_fact_ids=facts.cite("failing_step", f"output:{upstream.id}"),
         step_ids=[upstream.id, step.id],
         action=(
-            f"Make {step.name} handle the response shape {upstream.tool_name} now returns (keys: {keys}), "
-            f"or pin the response format of {upstream.tool_name}."
+            f"Check where {step.name} reads the key {key!r}. If it is in the output of {upstream.tool_name} "
+            f"(keys: {keys}), make {step.name} handle that shape, or pin the response format of "
+            f"{upstream.tool_name}."
         ),
-        rationale=f"{step.name} indexes the key {key!r} directly, and the tool's output no longer has it.",
+        rationale=(
+            f"{step.name} needed the key {key!r}, and the recorded output of {upstream.tool_name} does not have it."
+        ),
     )
 
 

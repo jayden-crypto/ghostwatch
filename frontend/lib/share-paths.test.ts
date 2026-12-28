@@ -33,6 +33,9 @@ describe("what the share-only server serves", () => {
       "//_next/static/x",
       "/_next/static//x",
       "/%6Cive",
+      // Not valid percent-encoding: Next would answer it with a 500 and a stack trace in the log.
+      "/api/v1/share/%",
+      "/_next/static/%ff",
     ]) {
       expect(isServedWhenShareOnly(target), target).toBe(false);
     }
