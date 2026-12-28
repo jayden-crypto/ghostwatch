@@ -157,6 +157,22 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **For A11:** nothing in the API's types changes; the evidence has the kind, the id and the status.
   - With J11 (#88) merged in, 685 backend and 68 SDK tests pass (macOS). The new tests fail when the name isn't escaped, when `<` isn't, or when the first ten are taken instead of the last ten.
 
+## In progress: reliability (`docs/RELIABILITY_PLAN.md`, the RJ tasks)
+- **RJ1, the bench:** `demo/detection_bench.py` runs 40 test agents (`demo/bench_agents.py`) through the real SDK against a real backend and prints what was caught. How to run it stands at its top. It takes about a minute, needs a backend with a database of its own, and refuses one with a paid model.
+- **First result**, on `multiplayer` at 971f674, macOS, sweep every second. "First run" is the first time an agent does something wrong:
+
+| Agents | First runs caught while it happened | Caught afterwards | Missed | Never recorded |
+|---|---|---|---|---|
+| Loops (25) | 0 | 12 | 13 | 0 |
+| Failures tried again and again (10) | 0 | 8 | 2 | 0 |
+| Hangs (8) | 4 | 2 | 0 | 2 |
+| Rogue actions (5) | 0 | 3 | 2 | 0 |
+
+  - An agent without earlier runs was never flagged for a loop. One that did the same loop three times in a row was flagged all three times in 1 of 11 cases, because the first bad run counts as normal afterwards. Which of the later runs are flagged changes from one bench run to the next: they land right at the threshold.
+  - A loop of 330 s was not flagged at all (`--minutes`).
+  - 1 of 11 normal agents got a high flag: the one that needs one retry per run (RJ3). The Refund Desk with `qwen3.5:4b` (one run, 8 requests, 40 steps) got none.
+  - These are agents we wrote ourselves. The numbers compare one version with the next. They are not rates to quote.
+
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
 - **The rest of M2:** the rules are in `docs/MULTIPLAYER_PLAN.md`, section 10 (from #66, 396f105, with both sides' types and the forwarder's paths). The backend's parts are all built: presence (J10), handing over control (J11) and interventions in investigations (J12), see above. Left are the page's parts (A10, A11) and the rehearsal (J14).
