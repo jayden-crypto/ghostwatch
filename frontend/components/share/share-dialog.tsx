@@ -4,8 +4,8 @@
  * Sharing a run (plan A1, contract §14): create viewer and controller links, copy one, see the run's
  * links, and revoke one.
  *
- * - The server decides what may be created. The dialog shows its refusal as it is, and for
- *   `controller_link_exists` marks the link that is in the way.
+ * - The server decides what may be created, and shows its refusal as it is. A run can have several
+ *   controller links, and several people can join through each; only one of them has control at a time.
  * - A new link's address holds its token, which the API returns once. It lives in this dialog's state
  *   and in nothing else, so closing the dialog drops it for good.
  * - `join_url` is null when the backend has no public origin. Then only `join_path` is shown: the share
@@ -153,7 +153,7 @@ function CreateForm({ execution, create }: { execution: Pick<ExecutionSummary, "
   );
 }
 
-function LinkRow({ link, executionId, blocking, now }: { link: ShareLink; executionId: ID; blocking: boolean; now: number }) {
+function LinkRow({ link, executionId, now }: { link: ShareLink; executionId: ID; now: number }) {
   const [confirming, setConfirming] = useState(false);
   const revoke = useRevokeShareLink(executionId);
   const state = linkStateOf(link, now);
@@ -162,8 +162,7 @@ function LinkRow({ link, executionId, blocking, now }: { link: ShareLink; execut
     <li
       data-testid="share-link"
       data-state={state}
-      data-blocking={blocking || undefined}
-      className={cn("flex flex-col gap-1.5 px-3 py-2.5 text-sm", blocking && "bg-failed/[0.06]")}
+      className="flex flex-col gap-1.5 px-3 py-2.5 text-sm"
     >
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="font-medium">{ROLE_LABEL[link.role]}</span>
@@ -195,13 +194,12 @@ function LinkRow({ link, executionId, blocking, now }: { link: ShareLink; execut
         {link.claimed_by && (
           <>
             {" "}
-            · used by <TypedName person={link.claimed_by} />
+            · first joined by <TypedName person={link.claimed_by} />
           </>
         )}
         {" "}
         · created <Timestamp value={link.created_at} />
       </p>
-      {blocking && <p className="text-xs text-failed">This is the controller link in the way. Revoke it to make a new one.</p>}
       {state === "active" && !confirming && (
         <div>
           <Button type="button" variant="outline" size="sm" onClick={() => setConfirming(true)}>
@@ -234,7 +232,7 @@ function LinkRow({ link, executionId, blocking, now }: { link: ShareLink; execut
   );
 }
 
-function LinkList({ executionId, blockingId }: { executionId: ID; blockingId: string | null }) {
+function LinkList({ executionId }: { executionId: ID }) {
   const links = useShareLinks(executionId);
   if (links.isPending) {
     return (
@@ -252,7 +250,7 @@ function LinkList({ executionId, blockingId }: { executionId: ID; blockingId: st
       <ul className="flex flex-col divide-y divide-line-subtle rounded-lg border border-line-subtle">
         {page.items.map((link) => (
           // The list is fetched every few seconds, so its fetch time is a close enough clock for "expired".
-          <LinkRow key={link.id} link={link} executionId={executionId} blocking={link.id === blockingId} now={links.dataUpdatedAt} />
+          <LinkRow key={link.id} link={link} executionId={executionId} now={links.dataUpdatedAt} />
         ))}
       </ul>
       {page.total > page.items.length && (
@@ -266,8 +264,6 @@ function LinkList({ executionId, blockingId }: { executionId: ID; blockingId: st
 
 function ShareBody({ execution }: { execution: Pick<ExecutionSummary, "id" | "status"> }) {
   const create = useCreateShareLink(execution.id);
-  // For controller_link_exists: the link in the way, marked in the list.
-  const blockingId = create.error ? createRefusalOf(create.error).linkId : null;
   return (
     <div className="flex flex-col gap-5">
       <CreateForm execution={execution} create={create} />
@@ -275,7 +271,7 @@ function ShareBody({ execution }: { execution: Pick<ExecutionSummary, "id" | "st
         <h3 id="share-links-heading" className="text-xs font-medium text-fg-muted">
           Links for this run
         </h3>
-        <LinkList executionId={execution.id} blockingId={blockingId} />
+        <LinkList executionId={execution.id} />
       </section>
     </div>
   );

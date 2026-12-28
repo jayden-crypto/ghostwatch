@@ -4,7 +4,7 @@ import { ApiError } from "@/lib/api/errors";
 import { CONTROL_STATES, type ControlState, type RunControl, type ShareSession } from "@/lib/api/types";
 import { fixtures } from "@/mocks/fixtures";
 
-import { allows, newRequestId, refusal, stagesOf, standingOf, stateNote, unanswered } from "./control";
+import { allows, controllerNamed, newRequestId, refusal, stagesOf, standingOf, stateNote, unanswered } from "./control";
 
 const SESSION: ShareSession = fixtures["share.session"];
 const CONTROL: RunControl = fixtures["control.get"];
@@ -77,6 +77,7 @@ describe("requests", () => {
 
   it("explains refusals", () => {
     expect(refusal(new ApiError("not_in_control", "x", 409))).toMatch(/Someone else has control/);
+    expect(refusal(new ApiError("not_in_control", "x", 409, { controller: null }))).toMatch(/Nobody has control/);
     expect(refusal(new ApiError("invalid_control_transition", "x", 409))).toMatch(/state changed before this arrived/);
     expect(refusal(new ApiError("network_error", "x"))).toMatch(/can't count twice/);
   });
@@ -91,5 +92,14 @@ describe("stagesOf", () => {
       ["Confirmed", row.confirmed_at],
       ["Read", null],
     ]);
+  });
+});
+
+describe("controllerNamed", () => {
+  it("reads who has control from a refusal, and nothing else", () => {
+    const dana = { id: "ptc_1", display_name: "Dana", role: "controller" };
+    expect(controllerNamed({ controller: dana })).toEqual(dana);
+    expect(controllerNamed({ controller: null })).toBeNull();
+    for (const details of [null, undefined, [], {}, { controller: "Dana" }, { controller: { id: 1 } }]) expect(controllerNamed(details)).toBeUndefined();
   });
 });

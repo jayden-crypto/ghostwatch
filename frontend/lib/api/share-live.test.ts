@@ -86,9 +86,9 @@ describe("live share adapter", () => {
   });
 
   it("turns the error envelope into an ApiError", async () => {
-    const envelope = { error: { code: "controller_link_claimed", message: "Claimed.", details: null } };
-    const error = await failure(createLiveShareApi(BASE, async () => json(409, envelope)).join("gws_x", { display_name: "Sam" }));
-    expect(error).toMatchObject({ code: "controller_link_claimed", message: "Claimed.", status: 409 });
+    const envelope = { error: { code: "not_in_control", message: "Somebody else has.", details: { controller: null } } };
+    const error = await failure(createLiveShareApi(BASE, async () => json(409, envelope)).releaseControl());
+    expect(error).toMatchObject({ code: "not_in_control", message: "Somebody else has.", status: 409, details: { controller: null } });
     const html = await failure(createLiveShareApi(BASE, async () => new Response("<html>", { status: 500 })).session());
     expect(html).toMatchObject({ code: "invalid_response", status: 500 });
   });

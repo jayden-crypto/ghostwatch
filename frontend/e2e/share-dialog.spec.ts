@@ -32,15 +32,15 @@ test("creates a viewer link, shows it once, and revokes it after a confirm", asy
   await expect(dialog.getByTestId("created-link")).toHaveCount(0);
 });
 
-test("a controller link the run already has is refused, and the one in the way is marked", async ({ page }) => {
+test("a run that has a controller link gets another one", async ({ page }) => {
   await page.goto("/executions/exe_0000000000000000000000000000004a");
   await page.getByRole("button", { name: "Share" }).click();
   const dialog = page.getByRole("dialog", { name: "Share this run" });
   await expect(dialog.getByTestId("share-link")).toHaveCount(2);
   await dialog.getByText("Also pause, resume and instruct the run.").click();
   await dialog.getByRole("button", { name: "Create controller link" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("This run already has a controller link");
-  await expect(dialog.locator("[data-blocking]")).toHaveCount(1);
+  await expect(dialog.getByTestId("created-link")).toBeVisible();
+  await expect(dialog.getByTestId("share-link")).toHaveCount(3);
 });
 
 for (const width of [375, 1280]) {

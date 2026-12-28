@@ -9,6 +9,7 @@ import type {
   Agent,
   AgentListParams,
   Anomaly,
+  ControlChange,
   AnomalyListParams,
   AnomalyUpdateBody,
   EventListParams,
@@ -85,6 +86,8 @@ export interface GhostwatchApi {
   revokeShareLink(executionId: ID, linkId: ID): Promise<ShareLink>;
   /** GET /executions/{execution_id}/control */
   getControl(executionId: ID): Promise<RunControl>;
+  /** GET /executions/{execution_id}/control/changes */
+  listControlChanges(executionId: ID, params?: PageParams): Promise<Page<ControlChange>>;
   /** GET /executions/{execution_id}/interventions */
   listInterventions(executionId: ID, params?: PageParams): Promise<Page<Intervention>>;
   /** GET /executions/{execution_id}/presence */

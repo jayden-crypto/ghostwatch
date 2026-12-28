@@ -2,12 +2,13 @@
 
 /**
  * The control tab of a controllable run: every pause, resume and instruction, who sent it and when,
- * linked to the raw event that confirmed it (contract §14). Shown only when the run is controllable.
+ * linked to the raw event that confirmed it (contract §14), and who got control or gave it up (A10).
+ * Shown only when the run is controllable.
  */
 import { AuditTimeline } from "@/components/control/audit-timeline";
 import { ErrorState, Panel } from "@/components/data/states";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useInterventions } from "@/lib/api/hooks";
+import { useControlChanges, useInterventions } from "@/lib/api/hooks";
 import type { ID } from "@/lib/api/types";
 
 /** The contract's maximum page size. */
@@ -15,12 +16,15 @@ const PAGE_SIZE = 200;
 
 export function ControlTab({ executionId, running }: { executionId: ID; running: boolean }) {
   const { data, error, refetch } = useInterventions(executionId, { limit: PAGE_SIZE }, { enabled: true, running });
+  const changes = useControlChanges(executionId, { enabled: true, running });
   return (
     <Panel title="Who did what">
       {data ? (
         <AuditTimeline
           rows={data.items}
           total={data.total}
+          changes={changes.data?.items}
+          changesError={changes.data ? null : changes.error}
           ended={!running}
           eventHref={(seq) => `/executions/${executionId}?tab=events&seq=${seq}`}
         />

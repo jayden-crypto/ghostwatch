@@ -6,20 +6,23 @@
  *
  * Only what is confirmed is shown: the state comes from `/share/control`, and nothing changes on screen
  * until it says so. `pause_requested` is not paused yet; the agent stops at its next checkpoint.
- * Who is here is shown above it (components/control/people-here). Taking control and handing it over
- * are M2 (A10) and not built yet.
+ * Who is here is shown above it (components/control/people-here). Taking control, asking for it, handing
+ * it over and giving it up (A10) are components/control/handover, sent from here.
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
+import { ControlOffer, ControllerTools } from "@/components/control/handover";
 import { PersonName } from "@/components/control/person-name";
 import { ControlStateBadge, InterventionStatusBadge } from "@/components/data/badges";
 import { ErrorState } from "@/components/data/states";
 import { Duration, Timestamp } from "@/components/data/values";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
-import type { Intervention, InterventionCreateBody, RunControl, ShareSession } from "@/lib/api/types";
-import { allows, newRequestId, refusal, stagesOf, standingOf, stateNote, unanswered } from "@/lib/live/control";
+import type { ID, Intervention, InterventionCreateBody, ParticipantRef, RunControl, ShareSession } from "@/lib/api/types";
+import { allows, controllerNamed, newRequestId, refusal, stagesOf, standingOf, stateNote, unanswered } from "@/lib/live/control";
+import { offerOf, shownRequests, type Lease } from "@/lib/live/handover";
 import { cn } from "@/lib/utils";
 
 /** The longest instruction the contract accepts. */
@@ -29,6 +32,54 @@ interface Attempt {
   body: InterventionCreateBody;
   sending: boolean;
   error: unknown;
+}
+
+type HandoverOp = { op: "request" } | { op: "hand_off"; to: ParticipantRef } | { op: "release" };
+
+interface HandoverAttempt {
+  op: HandoverOp;
+  sending: boolean;
+  error: unknown;
+}
+
+const sendHandover = (op: HandoverOp): Promise<RunControl> =>
+  op.op === "request" ? shareApi.requestControl() : op.op === "hand_off" ? shareApi.handOff(op.to.id) : shareApi.releaseControl();
+
+/** Why taking, asking for, handing over or giving up control was refused. */
+function handoverRefusal(error: unknown, op: HandoverOp): ReactNode {
+  if (!isApiError(error)) return refusal(error);
+  if (unanswered(error)) return "No answer from the server, so it may or may not have arrived. Trying again is safe.";
+  const controller = controllerNamed(error.details);
+  switch (error.code) {
+    case "not_in_control":
+      return controller ? (
+        <>
+          You don&apos;t have control any more: <PersonName person={controller} /> has it.
+        </>
+      ) : (
+        "You don't have control any more: nobody has it."
+      );
+    case "conflict":
+      return op.op === "hand_off" ? (
+        <>
+          <PersonName person={op.to} /> can&apos;t have control any more: their link has ended, or they joined through another link.
+        </>
+      ) : (
+        "Your link has ended, or this browser has joined through another link since."
+      );
+    case "not_found":
+      return op.op === "hand_off" ? (
+        <>
+          <PersonName person={op.to} /> is no longer on this run.
+        </>
+      ) : (
+        refusal(error)
+      );
+    case "forbidden":
+      return "A viewer link can't have control of the run.";
+    default:
+      return refusal(error);
+  }
 }
 
 function useNowWhile(active: boolean): number {
@@ -53,6 +104,10 @@ export function ControlBar({
   onRetryInstructions,
   ended,
   onSent,
+  onControl,
+  lease,
+  presentIds,
+  onCheckAway,
 }: {
   session: ShareSession;
   control: RunControl | undefined;
@@ -66,11 +121,31 @@ export function ControlBar({
   ended: boolean;
   /** A request was answered (accepted or refused): control and interventions should be refetched. */
   onSent: () => void;
+  /** `/share/control` as a request about control answered it: show it now, then refetch. */
+  onControl: (control: RunControl) => void;
+  /** The newest heartbeat answer's lease, while it is about the controller `control` names. */
+  lease: Lease | null;
+  /** Who is here now, or null when that isn't known. */
+  presentIds: ReadonlySet<ID> | null;
+  /** The lease of the answer that arrived at `receivedAt` ran out on this page's count: ask again. */
+  onCheckAway: (receivedAt: number) => void;
 }) {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
+  const [handover, setHandover] = useState<HandoverAttempt | null>(null);
+  /** Requests answered "Not now", by who asked and when: hidden until they ask again. */
+  const [dismissed, setDismissed] = useState<ReadonlyMap<ID, string>>(new Map());
   const [text, setText] = useState("");
   const pausedSince = !ended && control?.state === "paused" ? control.paused_since : null;
-  const now = useNowWhile(pausedSince !== null);
+  const counting = !ended && lease !== null && lease.ms !== null && lease.ms > 0;
+  const now = useNowWhile(pausedSince !== null || counting);
+  const offer =
+    control && !ended && control.state !== null
+      ? offerOf({ youId: session.participant.id, role: session.participant.role, control, lease, now })
+      : ({ kind: "none" } as const);
+  const checkingSince = offer.kind === "checking" ? lease?.receivedAt : undefined;
+  useEffect(() => {
+    if (checkingSince !== undefined) onCheckAway(checkingSince);
+  }, [checkingSince, onCheckAway]);
 
   if (!control) {
     return controlError ? (
@@ -98,6 +173,27 @@ export function ControlBar({
       if (!unanswered(error)) onSent();
     }
   }
+
+  async function changeHands(op: HandoverOp) {
+    const retry = handover !== null && !handover.sending && unanswered(handover.error) && handover.op.op === op.op;
+    setHandover({ op, sending: true, error: null });
+    try {
+      const answer = await sendHandover(op);
+      setHandover(null);
+      onControl(answer);
+    } catch (error) {
+      // A retry of a hand-off or a release whose first answer was lost: it went through, so there is nothing to say.
+      if (retry && op.op !== "request" && isApiError(error) && error.code === "not_in_control") {
+        setHandover(null);
+        onSent();
+        return;
+      }
+      setHandover({ op, sending: false, error });
+      if (!unanswered(error)) onSent();
+    }
+  }
+  const handing = handover?.sending ?? false;
+  const handoverFailed = handover && !handover.sending ? handover : null;
 
   /** A request that got no answer is sent again with its id, so it can't count twice. */
   const retryOf = (matches: (body: InterventionCreateBody) => boolean) =>
@@ -167,7 +263,33 @@ export function ControlBar({
         </p>
       )}
       {!ended && standing === "not_in_control" && (
-        <p className="text-sm text-fg-muted">Only the person with control can pause, resume or instruct the run. Taking over control isn&apos;t implemented yet.</p>
+        <ControlOffer offer={offer} busy={handing} onRequest={() => void changeHands({ op: "request" })} />
+      )}
+
+      {!ended && standing === "in_control" && (
+        <ControllerTools
+          requests={shownRequests(control, session.participant.id, dismissed)}
+          presentIds={presentIds}
+          busy={handing}
+          warnOnRelease={allows("resume", state)}
+          onHandOff={(to) => void changeHands({ op: "hand_off", to })}
+          onNotNow={(request) => setDismissed((now) => new Map(now).set(request.participant.id, request.requested_at))}
+          onRelease={() => void changeHands({ op: "release" })}
+        />
+      )}
+
+      {handoverFailed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm">
+          <p className="min-w-0 flex-1">{handoverRefusal(handoverFailed.error, handoverFailed.op)}</p>
+          {unanswered(handoverFailed.error) && !ended && (
+            <Button size="xs" variant="outline" onClick={() => void changeHands(handoverFailed.op)}>
+              Try again
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" onClick={() => setHandover(null)}>
+            Dismiss
+          </Button>
+        </div>
       )}
 
       {!ended && standing === "in_control" && (

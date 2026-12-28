@@ -89,7 +89,7 @@ function sortBy<T>(items: T[], key: (item: T) => number | string | null, descend
 }
 
 /** The dashboard mock and the share mock, on one set of tables. */
-export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi; share: ShareApi } {
+export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi; share: ShareApi; browser: () => ShareApi } {
   const latency = options.latency ?? (() => 150 + Math.random() * 250);
   const state = options.state ?? stateFromUrl;
   const clock = options.clock ?? (() => performance.now());
@@ -439,6 +439,12 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
         return shareWorld.dashboard.control(executionId);
       }),
 
+    listControlChanges: (executionId, params) =>
+      respond(() => {
+        executionOrFail(executionId);
+        return shareWorld.dashboard.controlChanges(executionId, params);
+      }),
+
     listInterventions: (executionId, params) =>
       respond(() => {
         executionOrFail(executionId);
@@ -452,7 +458,7 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
       }),
   };
 
-  return { api, share: shareWorld.share };
+  return { api, share: shareWorld.share, browser: shareWorld.browser };
 }
 
 export const createMockApi = (options: MockOptions = {}): GhostwatchApi => createMockWorld(options).api;
