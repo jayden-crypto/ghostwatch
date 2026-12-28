@@ -1,7 +1,9 @@
 """Every non-2xx response uses the contract's envelope: {"error": {code, message, details}}."""
 
+import asyncio
+
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
@@ -89,6 +91,30 @@ def test_unhandled_exception_is_a_500_without_leaking(app: FastAPI, client: Test
     assert "RuntimeError" not in response.text
     # The browser can only read this body if the 500 carries CORS headers.
     assert response.headers["access-control-allow-origin"] == ORIGIN
+
+
+def test_somebody_who_hangs_up_in_the_middle_of_a_request_is_not_an_error(
+    app: FastAPI, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A phone that loses its connection, for example."""
+
+    @app.post("/api/v1/_read")
+    async def read(request: Request) -> None:
+        async for _ in request.stream():
+            pass
+
+    received = iter([{"type": "http.request", "body": b"{", "more_body": True}, {"type": "http.disconnect"}])
+    sent = []
+
+    async def receive() -> dict:
+        return next(received)
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/api/v1/_read", "query_string": b"", "headers": []}
+    asyncio.run(app(scope, receive, send))
+    assert (sent, caplog.records) == ([], [])
 
 
 def test_api_key_guard(app: FastAPI, client: TestClient) -> None:
