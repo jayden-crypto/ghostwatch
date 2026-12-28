@@ -83,7 +83,7 @@ def demo(live_api: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNames
     monkeypatch.setattr(importlib.import_module("ghostwatch.control"), "POLL_INTERVAL", 0.05)
     monkeypatch.setattr(desk.orders, "latency", 0.0)
     monkeypatch.setattr(desk.llm, "latency", 0.0)
-    desk.orders.refunded.clear()
+    desk.orders.bookings.clear()
     gw.init(
         agent=desk.AGENT, api_url=live_api, api_key=get_settings().ghostwatch_api_key, flush_interval=0.05
     )
