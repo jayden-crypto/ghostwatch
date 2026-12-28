@@ -131,7 +131,7 @@ describe("Mark as expected", () => {
     expect(text("token_spike")).toContain("1.5 times the tokens this run used");
     expect(text("repeated_step")).toContain("may_repeat=True");
     for (const type of ["ghost_completion", "repeated_tool_failure", "excessive_retries", "run_limit_exceeded"] as const) {
-      expect(text(type)).toContain("A later run with the same problem is flagged again.");
+      expect(text(type)).toContain("A later run with the same problem is still flagged.");
     }
     // Only medium and above keep a run out of the baseline; and nothing says that it counts "again".
     expect(text("unexpected_pattern", "low")).toContain("doesn't keep a run out of the agent's baseline");
