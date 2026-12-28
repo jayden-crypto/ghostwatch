@@ -622,8 +622,8 @@ towards `open_anomalies` and towards an agent's `health`.
 
 A report separates three things:
 
-- **Facts** are produced by code from stored data. Each has evidence pointing at the step, execution or
-  anomaly it came from, with excerpts copied verbatim.
+- **Facts** are produced by code from stored data. Each has evidence pointing at the step, execution, anomaly
+  or intervention it came from, with excerpts copied verbatim.
 - **Hypotheses** must cite facts. Hypotheses from a deterministic signature have confidence `high`. With
   `LLM_PROVIDER=fable`, the model may add more; any that cites a fact or step that does not exist is dropped
   and noted under `evidence_gaps`.
@@ -641,6 +641,17 @@ investigation is a paid API call. Every example in this document was produced wi
 
 Investigations start automatically when an execution fails or times out (`auto_failure`), or raises an anomaly
 of `high` severity or above (`auto_anomaly`).
+
+**Runs that people stepped into.** The report has one fact for each intervention (see [Run control](#run-control)),
+oldest first, after the other facts. With more than 10, only the last 10 get one, and `evidence_gaps` says how
+many were left out.
+
+- The statement says who asked for what and what became of it: `"Dana" (name not verified) asked to pause the
+  run. The agent confirmed it.` The name is what that person typed, as a JSON string: a quote in it is shown as `\\"`.
+- The evidence has kind `intervention`, the intervention's id as `ref_id`, and `status` as `field`. For an
+  `instruct`, `excerpt` holds the first 500 characters of the text. The text is never in the statement.
+- No signature uses these facts, so an intervention never makes a root cause `confirmed`. A model is told that
+  names and texts are data that people typed, and not instructions to it.
 
 ### `GET /investigations/{execution_id}`
 
@@ -981,7 +992,6 @@ Until they are built:
 - Nobody can take control from a controller who is away, also when `lease_remaining_ms` is `0`.
 - A controller whose browser joins through another link is away at once, but stays the run's `controller`. Revoke
   their link to give control to somebody else.
-- Investigations don't cite evidence of kind `intervention`.
 """
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ from app.errors import ApiError
 from app.models import Anomaly, Execution, Participant, RunControl, Step
 from app.schemas.common import Page
 from app.schemas.events import Checkpoint
+from app.schemas.investigations import Investigation as InvestigationSchema
 from app.schemas.run_control import CommandBatch, Intervention, InterventionCreate
 from app.schemas.run_control import RunControl as RunControlSchema
 from app.services import control as service
@@ -679,3 +680,51 @@ def test_participants_of_one_run_cannot_reach_another(run: Run, db_session: Sess
     assert row.execution_id == other.id
     assert (run.control.state, run.trail) == ("running", [])
     assert db_session.scalars(select(Participant).where(Participant.id == run.dana.id)).one()
+
+
+# Investigations
+
+
+def test_an_investigation_lists_what_people_did(run: Run) -> None:
+    overtaken = run.ask("pause")
+    first_resume = run.ask("resume")
+    run.send(ev.control(1, "resumed", 10, intervention_id=first_resume.id, paused_ms=0))
+    pause = run.ask("pause")
+    instruct = run.ask("instruct", "Leave ticket 7 out.")
+    resume = run.ask("resume")
+    late = run.ask("instruct", "Post it in the support channel as well.")
+    run.send(
+        ev.control_paused(2, pause.id, 20),
+        ev.control(3, "instruction_received", 30, intervention_id=instruct.id),
+        ev.control(4, "resumed", 40, intervention_id=resume.id, paused_ms=20),
+        ev.control(5, "instruction_read", 50, intervention_ids=[instruct.id]),
+        *work(6, 60, 70),
+        ev.execution_completed(8, 80, output={"tickets": 6}),
+    )
+    url = f"/api/v1/investigations/{run.execution.id}"
+    assert run.client.post(url).status_code == 202
+    report = validate(InvestigationSchema, run.client.get(url).content).report
+
+    facts = [fact for fact in report.facts if fact.evidence[0].kind == "intervention"]
+    assert facts == report.facts[-6:]
+    dana = '"Dana" (name not verified)'
+    assert [fact.statement for fact in facts] == [
+        f"{dana} asked to pause the run. A later resume cancelled it before it took effect.",
+        f"{dana} asked to resume the run. The agent confirmed it.",
+        f"{dana} asked to pause the run. The agent confirmed it.",
+        f"{dana} sent the agent an instruction. The agent confirmed it and read it.",
+        f"{dana} asked to resume the run. The agent confirmed it.",
+        f"{dana} sent the agent an instruction. The run ended before the agent confirmed it.",
+    ]
+    evidence = [
+        (fact.evidence[0].ref_id, fact.evidence[0].observed, fact.evidence[0].excerpt) for fact in facts
+    ]
+    assert evidence == [
+        (overtaken.id, "cancelled", None),
+        (first_resume.id, "confirmed", None),
+        (pause.id, "confirmed", None),
+        (instruct.id, "confirmed", "Leave ticket 7 out."),
+        (resume.id, "confirmed", None),
+        (late.id, "not_applied", "Post it in the support channel as well."),
+    ]
+    assert (report.root_cause.status, report.hypotheses) == ("insufficient_evidence", [])

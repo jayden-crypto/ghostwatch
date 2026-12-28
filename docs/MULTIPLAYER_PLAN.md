@@ -310,15 +310,9 @@ allowed from the current state, `409 invalid_control_transition`. A repeated `cl
 if control has moved on since. `409 not_in_control` says who has control in `details.controller`, a `ParticipantRef` or
 null, so that the page can show it ("Sam has control"). A page refetches the list of changes when `control_revision` moves.
 
-**Interventions in investigations (J12, A11).** The report has one fact for each intervention, oldest first, after the
-other facts. With more than 10, only the last 10 get one, and `evidence_gaps` says how many were left out.
-
-- The statement says who asked for what, that the name is not verified, and what became of it, for example: `"Priya" (name
-  not verified) asked to pause the run. The agent confirmed it.`
-- The evidence has kind `intervention`, the intervention's id as `ref_id`, and `status` as `field`. For an `instruct`,
-  `excerpt` holds the first 500 characters of the text. The text never appears in the statement.
-- Names and instructions are typed by people outside. The LLM gets them marked as data, never as instructions to it.
-- These facts are context. No signature uses them, so an intervention never makes a root cause `confirmed`.
+**Interventions in investigations (J12, A11).** J12 is built. The rules are in `docs/API.md`, "Investigations", under
+"Runs that people stepped into". The dashboard's part (A11) is not: `investigations.get.intervened.json` in the
+frontend's sample data shows such a report.
 
 Sources:
 - [Cloudflare: Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)

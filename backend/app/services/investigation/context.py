@@ -1,4 +1,4 @@
-"""What an investigation looks at, loaded once: the execution, its steps, its anomalies, its baseline."""
+"""What an investigation looks at, loaded once: the execution, its steps, anomalies, baseline and interventions."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Agent, Anomaly, Execution, Step
+from app.models import Agent, Anomaly, Execution, Intervention, Participant, Step
 from app.services.anomaly.baseline import (
     NOTHING_UNCOUNTED,
     Baseline,
@@ -24,6 +24,8 @@ class InvestigationContext:
     baseline: Baseline
     agent_slug: str
     uncounted: UncountedTime = NOTHING_UNCOUNTED
+    # What people asked of the run, oldest first, each with the name that person typed when they joined.
+    interventions: Sequence[tuple[Intervention, str]] = ()
 
 
 def load_context(session: Session, execution: Execution) -> InvestigationContext:
@@ -40,4 +42,10 @@ def load_context(session: Session, execution: Execution) -> InvestigationContext
         baseline=load_baseline(session, execution),
         agent_slug=session.scalar(select(Agent.slug).where(Agent.id == execution.agent_id)),
         uncounted=load_uncounted_time(session, execution),
+        interventions=session.execute(
+            select(Intervention, Participant.display_name)
+            .join(Participant, Participant.id == Intervention.participant_id)
+            .where(Intervention.execution_id == execution.id)
+            .order_by(Intervention.ordinal)
+        ).all(),
     )
