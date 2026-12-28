@@ -119,5 +119,9 @@ class ReplayWorker:
             headers={"Authorization": f"Bearer {self.api_key}"},
             method=method,
         )
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            return json.loads(response.read())
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            raise

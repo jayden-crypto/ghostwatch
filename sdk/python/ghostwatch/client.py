@@ -385,6 +385,8 @@ def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
         return dict(json.loads(exc.read(MAX_ANSWER_BYTES))["error"])
     except Exception:
         return {"message": exc.reason if isinstance(exc.reason, str) else None}
+    finally:
+        exc.close()
 
 
 def _first_problem(error: dict[str, Any]) -> str:
