@@ -120,6 +120,22 @@ def fact_statements(ctx: InvestigationContext) -> dict[str, str]:
 # ---- facts ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Execution timed out after 200 ms.", "Execution timed out after 200 ms."),
+        ("'results'", "'results'."),
+        ("still waiting...", "still waiting..."),
+    ],
+)
+def test_a_sentence_that_ends_with_an_error_has_one_full_stop(message: str, expected: str) -> None:
+    ctx = context("failed", [step(1, "plan")], error={"type": "TimeoutError", "message": message})
+    assert (
+        fact_statements(ctx)["execution_error"]
+        == f"The execution ended with the error TimeoutError: {expected}"
+    )
+
+
 def test_facts_of_the_schema_change_failure() -> None:
     ctx = schema_change()
     facts = build_facts(ctx)
@@ -174,6 +190,16 @@ def test_failing_step_is_the_step_the_execution_error_escaped_from() -> None:
     assert failing(context("completed", steps)) is None
     running = [step(1, "a"), step(2, "b", "running"), step(3, "c", "running")]
     assert failing(context("timed_out", running)).name == "c"
+
+
+def test_the_failing_step_is_found_by_a_direct_cause_that_ends_with_a_full_stop() -> None:
+    cause = {"type": "ValueError", "message": "No such row."}
+    steps = [step(1, "read", "failed", error=cause), step(2, "clean up")]
+    chained = (
+        "ValueError: No such row.\n\nThe above exception was the direct cause of the following exception:"
+    )
+    error = {"type": "ReportError", "message": "no report", "stacktrace": chained}
+    assert find_failing_step(context("failed", steps, error=error).execution, steps) is steps[0]
 
 
 def test_facts_cover_retries_http_statuses_running_and_expected_steps() -> None:
