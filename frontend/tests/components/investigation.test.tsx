@@ -26,9 +26,9 @@ const wrap = (ui: ReactElement) =>
 const confirmed = fixtures["investigations.get.confirmed"];
 const probable = fixtures["investigations.get.probable"];
 const insufficient = fixtures["investigations.get.insufficient_evidence"];
-const healthy = fixtures["investigations.get.no_problem_found"];
 const failed = fixtures["investigations.get.failed"];
 const rateLimit = fixtures["investigations.create"].execution_id;
+const healthy = fixtures["investigations.get.no_problem_found"];
 
 const report = (investigation: Investigation) => wrap(<InvestigationReportView investigation={investigation} report={investigation.report!} />);
 const section = (name: string) => within(screen.getByRole("region", { name: new RegExp(`^${name}`) }));
