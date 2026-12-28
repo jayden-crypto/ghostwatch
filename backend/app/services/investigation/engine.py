@@ -157,7 +157,7 @@ def build_report(
             "signature": None,
         }
     else:
-        fine = _nothing_wrong(context)
+        fine = not hypotheses and _nothing_wrong(context)
         root_cause = {
             "status": "no_problem_found" if fine else "insufficient_evidence",
             "statement": NO_PROBLEM if fine else NO_ROOT_CAUSE,

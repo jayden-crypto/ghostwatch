@@ -755,6 +755,28 @@ def test_a_run_with_nothing_wrong_in_its_record_is_reported_as_that() -> None:
     )
 
 
+def test_a_problem_that_only_the_model_sees_is_not_called_no_problem() -> None:
+    ctx = context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})])
+    stub = StubProvider(
+        {
+            "hypotheses": [
+                hypothesis(
+                    statement="The search returned nothing, so the answer has no source.",
+                    supporting_fact_ids=["F2"],
+                    relevant_step_ids=[ctx.steps[1].id],
+                )
+            ],
+            "recommendations": [],
+            "root_cause": {"hypothesis_index": None, "status": "insufficient_evidence"},
+            "evidence_gaps": ["The recording does not show whether an empty result was expected."],
+        }
+    )
+    report, *_ = build_report(ctx, stub)
+    assert len(report.hypotheses) == 1
+    assert report.root_cause.status == "insufficient_evidence"
+    assert "no problem" not in report.summary
+
+
 @pytest.mark.parametrize(
     ("status", "steps", "anomalies"),
     [
