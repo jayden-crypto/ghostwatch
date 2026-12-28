@@ -145,13 +145,68 @@ def test_a_pause_holds_a_forked_child_too(api: StubApi, tmp_path: Path) -> None:
         def main():
             control.POLL_INTERVAL = 60  # the parent hears nothing
             init(flush_interval=0.02)
-            with gw.execution(controllable=True, max_pause_s=0.5):
+            with gw.execution(controllable=True, max_pause_s=0.5) as run:
                 gw.flush()
                 control.POLL_INTERVAL = 0.02
-                finish(in_child(child))
+                with run._control._changed, run._control._stop._cond:  # the parent is polling at this moment
+                    process = in_child(child)
+                finish(process)
         """,
     )
     assert [line for line in printed if not line.startswith("LOG")] == ["BLOCKED max_pause", "CHILD 0"]
+
+
+@forks
+def test_a_forked_child_does_not_wait_for_the_parents_tls(api: StubApi, tmp_path: Path) -> None:
+    """If the parent was setting up TLS when the child was made, a lock inside OpenSSL is held there for good."""
+    printed = run_agent(
+        api,
+        tmp_path,
+        """
+        import urllib.request
+
+        def set_up_tls(*args, **kwargs):
+            time.sleep(60)
+
+        def child():
+            with gw.execution(input="child"):
+                pay("in the child")
+            print("SENT", gw.flush(3), flush=True)
+
+        def main():
+            init()
+            urllib.request.HTTPSHandler.__init__ = set_up_tls
+            finish(in_child(child))
+        """,
+    )
+    assert printed == ["PAID in the child", "SENT True", "CHILD 0"]
+    assert inputs(api) == ["in the child"]
+
+
+@forks
+def test_the_threads_of_a_forked_child_belong_to_its_own_run(api: StubApi, tmp_path: Path) -> None:
+    printed = run_agent(
+        api,
+        tmp_path,
+        """
+        import threading
+
+        def child():
+            with gw.execution(input="child"):
+                thread = threading.Thread(target=pay, args=["in a thread of the child"])
+                thread.start()
+                thread.join()
+            gw.flush()
+
+        def main():
+            init()
+            with gw.execution(input="parent"):
+                finish(in_child(child))
+            gw.flush()
+        """,
+    )
+    assert printed == ["PAID in a thread of the child", "CHILD 0"]
+    assert inputs(api) == ["in a thread of the child"]
 
 
 @pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())

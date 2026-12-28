@@ -90,9 +90,29 @@ class Transport:
         self._buffer_lock, self._drain_lock = threading.Lock(), threading.Lock()
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread = None
-        # macOS crashes a forked process that asks the system for its proxies, so take those in the environment.
-        proxies = urllib.request.ProxyHandler(urllib.request.getproxies_environment())
-        self._urlopen = urllib.request.build_opener(proxies).open
+        self._urlopen = self._first_urlopen_in_child
+
+    def _first_urlopen_in_child(self, request: urllib.request.Request, *, timeout: float) -> Any:
+        """What `urlopen` does, without two things that a forked process may not survive.
+
+        macOS crashes one that asks the system for its proxies, so this takes those in the environment. And if
+        the parent was setting up TLS when it forked, doing so here can wait forever, so this does it only for
+        an https address, and never in the fork itself.
+        """
+        opener = urllib.request.OpenerDirector()
+        opener.add_handler(urllib.request.ProxyHandler(urllib.request.getproxies_environment()))
+        for handler in (
+            urllib.request.HTTPHandler,
+            urllib.request.HTTPDefaultErrorHandler,
+            urllib.request.HTTPRedirectHandler,
+            urllib.request.HTTPErrorProcessor,
+            urllib.request.UnknownHandler,
+        ):
+            opener.add_handler(handler())
+        if self.api_url.startswith("https:"):
+            opener.add_handler(urllib.request.HTTPSHandler())
+        self._urlopen = opener.open
+        return opener.open(request, timeout=timeout)
 
     # -- called from the agent's threads: must be quick and must not raise ---------------------
 

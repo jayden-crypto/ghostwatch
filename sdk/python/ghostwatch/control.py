@@ -134,8 +134,8 @@ class ControlSession:
         threading.Thread(target=self._poll_forever, name="ghostwatch-control", daemon=True).start()
 
     def restart_in_child(self) -> None:
-        """This process is a fork: the lock may be a copy of a held one, and the polling thread is not here."""
-        self._changed = threading.Condition()
+        """This process is a fork: the locks may be copies of held ones, and the polling thread is not here."""
+        self._changed, self._stop = threading.Condition(), threading.Event()
         if not self._closed:
             self.start()
 
