@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, defer, load_only
 
 from app import ids
 from app.models import Agent, Anomaly, Event, Execution, RunControl, Step
+from app.services import late_events
 from app.services.anomaly import thresholds
 from app.services.anomaly.baseline import (
     Baseline,
@@ -56,13 +57,19 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
 
 
 def _load_rule_input(session: Session, execution: Execution, stale: StaleInfo | None = None) -> RuleInput:
-    """Everything the rules need for an execution that has ended. The history is the one before that execution."""
+    """Everything the rules need for an execution that has ended. The history is the one before that execution.
+
+    What an agent sent after the sweeper's timeout is left out: the anomalies don't know of it.
+    """
     steps = session.scalars(
         select(Step)
         .where(Step.execution_id == execution.id)
         .order_by(Step.ordinal)
         .options(defer(Step.input), defer(Step.output))  # they can be large, and no rule looks at them
     ).all()
+    late = late_events.load_late_report(session, execution, steps)
+    if late is not None:
+        steps = late.steps_at_timeout(steps)
     baseline = load_baseline(session, execution)
     return RuleInput(
         execution=execution,
@@ -72,7 +79,12 @@ def _load_rule_input(session: Session, execution: Execution, stale: StaleInfo | 
         agent_slug=session.scalar(select(Agent.slug).where(Agent.id == execution.agent_id)),
         stale=stale,
         uncounted=load_uncounted_time(session, execution),
-        repeat=load_repeat(session, execution.id),
+        repeat=load_repeat(
+            session,
+            execution.id,
+            started_late=late.started if late else (),
+            ended_late=late.ended if late else (),
+        ),
         older_tools=_load_older_tools(session, execution, steps, baseline),
     )
 

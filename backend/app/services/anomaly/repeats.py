@@ -9,11 +9,11 @@ What is found while the run goes on has to stay true. A step that is still runni
 been blocked, and then it doesn't count. So it is counted once it has ended, but it counts as new work at once.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
-from sqlalchemy import Text, case, cast, func, or_, select
+from sqlalchemy import Text, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Step
@@ -44,7 +44,20 @@ class Repeat:
     last_id: str
     last_ordinal: int
     input_excerpt: str | None = None
-    looping: frozenset[str] = frozenset()  # every step that is repeated often enough for the rule
+    looping: frozenset[str] = (
+        frozenset()
+    )  # every step repeated often enough for the rule (`longest_repeat` only)
+
+
+@dataclass
+class _Stretch:
+    """The same step again and again since the last new tool call."""
+
+    first: StepCall
+    last: StepCall
+    count: int = 0
+    latest_ordinal: int = 0  # `last`, or a later one that is still running and so not counted
+    widest_gap: int = 1  # from one of them to the next, in steps
 
 
 def longest_repeat(calls: Iterable[StepCall]) -> Repeat | None:
@@ -53,31 +66,93 @@ def longest_repeat(calls: Iterable[StepCall]) -> Repeat | None:
     More steps can only make the count higher, never lower, so what is found in a run that is still
     going stays true.
     """
+    return _repeats(calls)[0]
+
+
+def repeat_at_end(calls: Iterable[StepCall]) -> Repeat | None:
+    """The most often repeated step among those that the run was still repeating when it ended.
+
+    It was, if the next round was not overdue: fewer steps have followed the last one than there ever were
+    from one to the next. An agent that got out of its loop and failed later was not stuck in it.
+    """
+    return _repeats(calls)[1]
+
+
+def _repeats(calls: Iterable[StepCall]) -> tuple[Repeat | None, Repeat | None]:
+    """(`longest_repeat`, `repeat_at_end`)"""
     known_tool_calls: set[tuple] = set()
-    stretch: dict[tuple, tuple[StepCall, int]] = {}  # since the last new tool call: (first step, count)
+    stretches: dict[tuple, _Stretch] = {}  # since the last new tool call
     longest: Repeat | None = None
     looping: set[str] = set()
+    last_ordinal = 0
     for call in calls:
         if call.left_out:
             continue  # says nothing about the agent: neither a repeat nor new work
+        last_ordinal = call.ordinal
         key = (call.type, call.name, call.tool_name, call.input_digest)
         is_known = call.input_digest is not None
         if call.tool_name is not None and (not is_known or key not in known_tool_calls):
-            stretch.clear()
+            stretches.clear()
             known_tool_calls.add(key)
-        if not is_known or not call.has_ended:
+        if not is_known:
             continue
-        first, count = stretch.get(key, (call, 0))
-        stretch[key] = (first, count + 1)
-        if count + 1 >= thresholds.REPEATED_STEP_LIMIT:
+        stretch = stretches.get(key)
+        if stretch is not None:
+            stretch.widest_gap = max(stretch.widest_gap, call.ordinal - stretch.latest_ordinal)
+            stretch.latest_ordinal = call.ordinal
+        if not call.has_ended:
+            continue
+        if stretch is None:
+            stretch = stretches[key] = _Stretch(call, call, latest_ordinal=call.ordinal)
+        stretch.last = call
+        stretch.count += 1
+        if stretch.count >= thresholds.REPEATED_STEP_LIMIT:
             looping.add(call.name)
-        if longest is None or count + 1 > longest.count:
-            longest = Repeat(call.name, count + 1, first.id, first.ordinal, call.id, call.ordinal)
-    return longest and replace(longest, looping=frozenset(looping))
+        if longest is None or stretch.count > longest.count:
+            longest = _as_repeat(stretch)
+    going_on = [s for s in stretches.values() if last_ordinal - s.latest_ordinal < s.widest_gap]
+    at_end = max(going_on, key=lambda stretch: stretch.count, default=None)
+    return (
+        longest and replace(longest, looping=frozenset(looping)),
+        _as_repeat(at_end) if at_end is not None else None,
+    )
 
 
-def load_repeat(session: Session, execution_id: str) -> Repeat | None:
-    """`longest_repeat` of a stored execution. Postgres digests the inputs, so only one is transferred."""
+def _as_repeat(stretch: _Stretch) -> Repeat:
+    first, last = stretch.first, stretch.last
+    return Repeat(last.name, stretch.count, first.id, first.ordinal, last.id, last.ordinal)
+
+
+def load_repeat(
+    session: Session,
+    execution_id: str,
+    *,
+    started_late: Collection[str] = (),
+    ended_late: Collection[str] = (),
+) -> Repeat | None:
+    """`longest_repeat` of a stored execution. The ids are of steps that started or ended after its timeout."""
+    return _load(session, execution_id, longest_repeat, started_late, ended_late)
+
+
+def load_repeat_at_end(
+    session: Session,
+    execution_id: str,
+    *,
+    started_late: Collection[str] = (),
+    ended_late: Collection[str] = (),
+) -> Repeat | None:
+    """`repeat_at_end` of a stored execution. The ids are as for `load_repeat`."""
+    return _load(session, execution_id, repeat_at_end, started_late, ended_late)
+
+
+def _load(
+    session: Session,
+    execution_id: str,
+    find: Callable[[Iterable[StepCall]], Repeat | None],
+    started_late: Collection[str] = (),
+    ended_late: Collection[str] = (),
+) -> Repeat | None:
+    """Postgres digests the inputs, so only one is transferred."""
     digest = case(
         (Step.input.contains({"_truncated": True}), None),  # a shortened input proves nothing
         else_=func.md5(cast(Step.input, Text)),
@@ -90,13 +165,13 @@ def load_repeat(session: Session, execution_id: str) -> Repeat | None:
             Step.name,
             Step.tool_name,
             digest,
-            Step.status != "running",
+            and_(Step.status != "running", Step.id.not_in(ended_late)),
             or_(Step.metadata_.contains({"may_repeat": True}), was_blocked),
         )
-        .where(Step.execution_id == execution_id)
+        .where(Step.execution_id == execution_id, Step.id.not_in(started_late))
         .order_by(Step.ordinal)
     )
-    repeat = longest_repeat(StepCall(*row) for row in rows)
+    repeat = find(StepCall(*row) for row in rows)
     if repeat is None:
         return None
     repeated_input = session.scalar(select(Step.input).where(Step.id == repeat.first_id))

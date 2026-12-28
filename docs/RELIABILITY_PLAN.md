@@ -25,17 +25,17 @@ The goal is one sentence: **Ghostwatch proves what an agent really did, and turn
 | 7 | Skips a step nobody declared | Missed | RJ8 |
 | 8 | Reports a success that never happened outside | Missed: we only see what the agent reports | M2 |
 | 9 | Uses the right tool with a harmful value | Missed | M3 |
-| 10 | **Is slow but healthy** | The run ends as `timed_out`. What the agent reports afterwards is refused, except log lines | RJ2c |
+| 10 | **Is slow but healthy** | The run ends as `timed_out`. What the agent reports afterwards is stored, and the run is investigated again | Built (RJ2c) |
 | 11 | **Fails once and recovers, in every run** | `repeated_tool_failure` high from the third run | RJ3 |
 
 Rows 10 and 11 make a healthy agent look broken. Row 10 was worse until #84:
-- **The investigation said something untrue.** It called it "confirmed" that the slow step "never finished". It now says that
-  the step had not finished when the execution timed out.
+- **The investigation said something untrue.** It called it "confirmed" that the slow step "never finished". Since RJ2c it says that
+  the step "had not reported its end" when the execution timed out.
 - **A late report could be lost without a warning.** The sweeper's `execution.timed_out` event takes the next free `seq`, and
   the agent's SDK uses the same `seq` for its next event. The backend counted that event as a duplicate and answered `202`.
-  It now answers `409 execution_already_terminal`, and the SDK logs a warning.
+  #84 made it a `409 execution_already_terminal`, and the SDK logged a warning.
 
-What is left of row 10: **the late report itself is still lost.** The loss is only visible now.
+The late report itself was still lost after that. RJ2c keeps it.
 
 ## 2. Decisions
 
@@ -82,18 +82,26 @@ missed and which normal agents were flagged. It also runs `refund-desk-local-mod
 Later milestones add their own cases. We publish only numbers that this script printed.
 
 **RJ2. Honest timeouts,** in three parts. The first two are merged (#84).
-- **RJ2a, the wording: done.** The verdict is "… had not finished when the execution timed out". The advice covers a slow step
+- **RJ2a, the wording: done.** The verdict was "… had not finished when the execution timed out" (reworded in RJ2c). The advice covers a slow step
   as well as a stuck one.
 - **RJ2b, an honest `409`: done.** Any other event on the `seq` that the timeout took gets `409`, a log line too, with the event in
   `details.rejected_seq`. Real resends still count as duplicates. After this `409` the SDK drops what was refused, logs one
   warning and goes on sending log lines only.
-- **RJ2c, keeping late events: to build.** They are stored instead of refused, but only when the sweeper ended the run and not
+- **RJ2c, keeping late events (built).** They are stored instead of refused, but only when the sweeper ended the run and not
   the agent. Late step events complete their steps. The investigation runs again, with the late report as a fact. For runs that
   the sweeper ended, this replaces the `409`, so the SDK has no reason to stop sending steps.
   - It also has to cover a case from Adit's review of #84: a controllable run that is timed out while the agent can't reach
     Ghostwatch. What the agent held back in that time is lost today, with a warning.
-  - **Open point, to settle first:** the sweeper's event must stop using a number that belongs to the SDK. The solution has to
-    keep the event log append-only, keep `last_seq` moving for shared pages, and keep `after_seq` paging complete.
+  - **The numbers:** the sweeper's event keeps the next free `seq`, and what the agent numbers from there on is stored one
+    higher. So the log stays append-only, `last_seq` goes on rising and `after_seq` paging stays complete, without a migration.
+    The sweeper marks its event with `{"ended_by": "ghostwatch"}`. Runs that were timed out before have no mark and keep the `409`.
+  - The run stays as it ended, also its tokens and cost. Only `step_count` goes on, because it counts the steps in the trace.
+  - It is investigated again once, when the agent reports its own end, not after every late batch: with a paid model that
+    would cost money each time. An agent that never reports an end gets no second investigation.
+  - Interventions stay `not_applied`, even if a late event confirms one. The event is in the log.
+  - `timeout_in_step` now says that a step "had not reported its end". A step may have finished in time while the agent
+    couldn't reach Ghostwatch, so "had not finished" could be false.
+  - Left for RA4: the trace shows a late step like any other. Only the raw events and the investigation say that it came late.
   - The tests of #84 that expect the `409` after a sweeper timeout change with it.
 
 **RJ3. Recovered failures (built).** The "last 3 executions" half of `repeated_tool_failure` counts a tool only if its last call in
@@ -178,8 +186,11 @@ in every baseline run, with at least 10 such runs. It stays low because agents h
 declaring the step in `expected_steps`, which turns a miss into `ghost_completion`. A run that somebody paused or instructed
 isn't checked: they may have told the agent to leave the step out.
 
-**RJ9. Investigations name the loop.** A new signature, `stuck_in_loop`, applies when a run failed or timed out while it was
+**RJ9. Investigations name the loop (built).** A new signature, `stuck_in_loop`, applies when a run failed or timed out while it was
 still repeating. It confirms that the run was repeating this step. It doesn't claim to know why. It builds on RJ4.
+- "Still repeating" means: 10 or more since the last new tool call, and the next round was not overdue. An agent that got out of
+  its loop and failed later is not matched.
+- It comes after the three signatures that name an error, because an error explains more, and before `timeout_in_step`.
 
 ## 5. M2: outcome checks
 

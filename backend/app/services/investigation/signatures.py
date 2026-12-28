@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.models import Step
+from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from app.services.investigation.context import InvestigationContext
 from app.services.investigation.facts import FactSet, error_text, step_label
 
@@ -140,28 +141,79 @@ def tool_http_error(context: InvestigationContext, facts: FactSet) -> SignatureM
     )
 
 
+def stuck_in_loop(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
+    """The run failed or timed out while it was still repeating one step with the same input."""
+    loop = context.loop
+    if loop is None:
+        return None
+    ended = "failed" if context.execution.status == "failed" else "timed out"
+    last = next(step for step in context.steps if step.id == loop.last_id)
+    declare, failure = "", ""
+    if last.status == "failed":
+        failure = f" The last of them failed with {error_text(last.error)}."
+    elif last.tool_name:
+        declare = f" If {loop.name} is meant to be called again and again, declare it with may_repeat=True."
+    return SignatureMatch(
+        signature="stuck_in_loop",
+        statement=(
+            f"The run was repeating {loop.name} when it {ended}: {loop.count} times with the same input, from "
+            f"step {loop.first_ordinal} to step {loop.last_ordinal}, with no new tool call in between."
+        ),
+        reasoning=(
+            "Signature stuck_in_loop: the same step with the same input ran at least "
+            f"{REPEATED_STEP_LIMIT} times since the run's last new tool call, and the run was still doing so "
+            "at its end. The count is read from the recorded steps. It does not show why the agent repeated "
+            "itself."
+        ),
+        supporting_fact_ids=facts.cite("loop", "anomaly:repeated_step"),
+        step_ids=[loop.first_id, loop.last_id],
+        action=(
+            f"Make the agent stop, or do something else, when {loop.name} gets the same input again and "
+            f"again.{declare}"
+        ),
+        rationale=(
+            f"{loop.name} ran {loop.count} times with the same input, and the run called no new tool in "
+            f"between.{failure}"
+        ),
+    )
+
+
 def timeout_in_step(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
     """The execution timed out while a step was still running."""
     step = facts.failing_step
     if context.execution.status != "timed_out" or step is None or step.status != "running":
         return None
+    later = context.late.ended.get(step.id) if context.late else None
+    action = (
+        f"If {step.name} can take this long, raise the run's config.timeout_ms. If not, give it a timeout of "
+        "its own, so that it fails with an error."
+    )
+    rationale = (
+        f"{step.name} had started and reported nothing more by then. That does not show whether it was stuck "
+        "or only slow."
+    )
+    if later is not None:
+        rationale = (
+            f"{step.name} {later.status} {later.duration_ms} ms after it had started, and Ghostwatch heard of "
+            "it only after the timeout."
+        )
+        if later.status == "completed":
+            rationale += " So it was not stuck: it was slow, or its report was."
+        else:  # it may have been stuck until something else ended it
+            action = f"Find out why {step.name} failed: {error_text(later.error)}."
     return SignatureMatch(
         signature="timeout_in_step",
-        statement=f"{step_label(step)} had not finished when the execution timed out.",
+        statement=f"{step_label(step)} had not reported its end when the execution timed out.",
         reasoning=(
-            "Signature timeout_in_step: the execution's status is timed_out and a step that had started "
-            "has no completion or failure event."
+            "Signature timeout_in_step: the execution's status is timed_out, and at the timeout a step that "
+            "had started had no completion or failure event."
         ),
-        supporting_fact_ids=facts.cite("failing_step", "anomaly:stale_execution"),
+        supporting_fact_ids=facts.cite(
+            "failing_step", "anomaly:stale_execution", *(["late_report"] if later else [])
+        ),
         step_ids=[step.id],
-        action=(
-            f"If {step.name} can take this long, raise the run's config.timeout_ms. If not, give it a "
-            "timeout of its own, so that it fails with an error."
-        ),
-        rationale=(
-            f"{step.name} had started and reported nothing more by then. That does not show whether it was "
-            "stuck or only slow."
-        ),
+        action=action,
+        rationale=rationale,
     )
 
 
@@ -200,6 +252,7 @@ SIGNATURES: tuple[Callable[[InvestigationContext, FactSet], SignatureMatch | Non
     missing_key_in_upstream_output,
     retry_exhaustion,
     tool_http_error,
+    stuck_in_loop,
     timeout_in_step,
     ghost_completion,
 )

@@ -128,7 +128,7 @@ def build_digest(context: InvestigationContext) -> dict[str, Any]:
             "agent": context.agent_slug,
             "status": execution.status,
             "duration_ms": execution.duration_ms,
-            "step_count": execution.step_count,
+            "step_count": len(context.steps),
             "error": execution.error and {key: execution.error.get(key) for key in ("type", "message")},
             "expected_steps": execution.config.get("expected_steps"),
             "input": _short(execution.input),

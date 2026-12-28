@@ -110,6 +110,17 @@ def call(
     return [{**one, "fails": fails}] * times
 
 
+def step_events(calls: list[dict], first_seq: int = 1, start: int = 0) -> list[dict]:
+    """The events of these calls, one after the other. They start `start` ms after T0."""
+    events: list[dict] = []
+    for one in calls:
+        values, step_id = dict(one), new_step_id()
+        end = ev.step_failed if values.pop("fails") else ev.step_completed
+        events.append(ev.step_started(first_seq + len(events), step_id, start + 10, **values))
+        events.append(end(first_seq + len(events), step_id, start + 20))
+    return events
+
+
 class Runs:
     """Runs of one agent that end as completed, one after the other, through the real endpoint."""
 
@@ -125,13 +136,7 @@ class Runs:
         started_at = T0 + self.count * MINUTE
         start = self.count * 60_000  # the events count from T0, in ms
         self.run = make_execution(self.session, self.agent, started_at=started_at, config=config)
-        events: list[dict] = []
-        for step in (step for group in calls for step in group):
-            values, step_id = dict(step), new_step_id()
-            fails = values.pop("fails")
-            events.append(ev.step_started(len(events) + 1, step_id, start + 10, **values))
-            end = ev.step_failed if fails else ev.step_completed
-            events.append(end(len(events) + 1, step_id, start + 20))
+        events = step_events([one for group in calls for one in group], start=start)
         if left_open:
             events.append(ev.step_started(len(events) + 1, new_step_id(), start + 30, name=left_open))
         events.append(ev.execution_completed(len(events) + 1, start + duration_ms))
