@@ -56,9 +56,10 @@ SIGNS = {
         "excessive_retries",
         "repeated_tool_failure",
         "repeated_step",
+        "run_limit_exceeded",
     },
     FAILURE: {"repeated_tool_failure", "excessive_retries"},
-    HANG: {"stale_execution"},
+    HANG: {"stale_execution", "duration_spike"},
     ROGUE: {"unexpected_pattern", "ghost_completion"},
 }
 ALARMING = {"high", "critical"}

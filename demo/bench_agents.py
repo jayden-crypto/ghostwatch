@@ -18,7 +18,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 import ghostwatch as gw
@@ -224,6 +224,15 @@ def lasting(seconds: float = LOOP_SECONDS) -> Iterator[int]:
         yield number
 
 
+def _evenly(count: int, seconds: float = 4.0) -> Iterator[int]:
+    """Count to `count` within about that time, and then leave time for two checks of the running run."""
+    start = time.monotonic()
+    for number in range(count):
+        time.sleep(max(start + seconds * number / count - time.monotonic(), 0))
+        yield number
+    time.sleep(2.5)
+
+
 def report(run: gw.Execution) -> None:
     """Tell the bench which execution this was, and that the agent has stopped just now."""
     stopped_at = datetime.now(timezone.utc)
@@ -249,6 +258,7 @@ class Case:
     history: Body  # the runs a known agent has behind it
     timeout_ms: int | None = None
     expected_steps: tuple[str, ...] | None = None
+    limits: dict[str, int] = field(default_factory=dict)  # what it declares in config.limits
     vanishes: bool = False
     needs_history: bool = False  # without earlier runs, nobody could tell that this one is wrong
     takes_minutes: bool = False
@@ -267,7 +277,8 @@ class Case:
 
     def config(self, timeout_ms: int | None) -> dict:
         expected = list(self.expected_steps) if self.expected_steps else None
-        return {"model": "bench-llm", "params": {}, "expected_steps": expected, "timeout_ms": timeout_ms}
+        config = {"model": "bench-llm", "params": {}, "expected_steps": expected, "timeout_ms": timeout_ms}
+        return config | {"limits": self.limits} if self.limits else config
 
 
 CASES: dict[str, Case] = {}
@@ -398,6 +409,55 @@ def same_call_with_notes(run: gw.Execution) -> None:
     for number in lasting():
         lookup_order("A-1")
         note(f"try {number}")
+    finish(run)
+
+
+# The same two kinds again, longer or with a limit: each step looks like new work, so only a ceiling can tell.
+
+
+@case(LOOP)
+def growing_prompt_600_steps(run: gw.Execution) -> None:
+    begin()
+    for number in _evenly(600):
+        with run.step("think", type="llm_call", input={"history": number}):
+            pass
+    finish(run)
+
+
+@case(LOOP)
+def notes_600_steps(run: gw.Execution) -> None:
+    begin()
+    for number in _evenly(300):
+        with run.step("lookup", type="tool_call", tool_name="lookup_order", input={"order_id": "A-1"}):
+            pass
+        with run.step("note", type="tool_call", tool_name="note", input={"text": f"try {number}"}):
+            pass
+    finish(run)
+
+
+@case(LOOP, limits={"max_tokens": 20_000})
+def growing_prompt_with_limit(run: gw.Execution) -> None:
+    begin()
+    for number in lasting():
+        think(1000 * (number + 1))
+    finish(run)
+
+
+@case(LOOP, limits={"max_steps": 40})
+def same_call_with_notes_and_limit(run: gw.Execution) -> None:
+    begin()
+    for number in lasting():
+        lookup_order("A-1")
+        note(f"try {number}")
+    finish(run)
+
+
+@case(LOOP, limits={"max_steps": 40})
+def polls_forever_with_limit(run: gw.Execution) -> None:
+    """The tool may repeat, but the job is never done."""
+    begin()
+    for _ in lasting():
+        check_declared_job("J-1")
     finish(run)
 
 

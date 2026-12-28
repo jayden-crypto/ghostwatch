@@ -252,8 +252,8 @@ def test_a_retry_counts_while_the_run_goes_on_only_once_it_has_ended(db_session:
 
 
 def test_rules_that_could_become_untrue_wait_for_the_end(db_session: Session) -> None:
-    """A step still running, a missing expected step, a new tool, far more steps than usual, and a third
-    failure in a row: every one of them can look different once this run or an earlier one has ended."""
+    """A step still running, a missing expected step, and a third failure in a row: every one of them can
+    look different once this run or an earlier one has ended."""
     agent = make_agent(db_session)
     for index in range(1, 8):
         earlier = make_execution(
@@ -269,12 +269,12 @@ def test_rules_that_could_become_untrue_wait_for_the_end(db_session: Session) ->
     tool_steps(db_session, run, *range(8), status="running")  # each with a new input
     make_step(db_session, run, 9, name="kb", tool_name="kb", status="failed", error={"message": "503"})
     run.step_count = 9
-    assert evaluate_running(db_session, run.id) == []
+    # A new tool and far more steps than usual: nothing can take those back.
+    assert [anomaly.type for anomaly in evaluate_running(db_session, run.id)] == ["unexpected_pattern"]
 
     run.status = "completed"
     assert {anomaly.type for anomaly in evaluate(db_session, run)} == {
         "ghost_completion",
-        "unexpected_pattern",
         "repeated_tool_failure",
     }
 

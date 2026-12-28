@@ -122,12 +122,13 @@ runs were flagged at their end). With the default 30 s sweep, three endless loop
 their 10th repeat. 3 of 12 normal agents were flagged until their repeating tools declared `may_repeat=True`. The bench's numbers for the version
 that was built are in `backend/PROGRESS.md`.
 
-**RJ5. Ceilings while it runs.**
+**RJ5. Ceilings while it runs (built).**
 - `config.limits` takes `max_steps`, `max_tokens` and `max_duration_ms`. Going over one raises `run_limit_exceeded`, high.
-  The default of D5 raises it as medium.
+  The default of D5 raises it as medium. It only applies to a run that declares no limit at all: with one anomaly per type,
+  an early medium flag would hide that a declared limit was passed later.
 - `token_spike`, `duration_spike` and `unexpected_pattern` also run on running executions, for agents with a baseline.
-  Tokens, steps and tools only add up, so those flags stay true. An early flag keeps the baseline it was raised with, because
-  another run can end in the meantime and change it.
+  Tokens, steps and tools only add up, so those flags stay true. Another run can end in the meantime and change the
+  baseline. If the finding is weaker or gone by the end because of that, the flag keeps the numbers it was raised with.
 - **Durations of controllable runs are only judged at the end**, for `duration_spike` and `max_duration_ms` alike. A pause or
   a wait for people is only known in full once it is over. Checked earlier, a paused run would be flagged for waiting.
   `max_duration_ms` counts the same time as `duration_spike.v3`: without pauses and without the wait before the first step.
@@ -135,7 +136,10 @@ that was built are in `backend/PROGRESS.md`.
   by a pause, now that the rules of RJ4 skip those steps.
 - Tokens are added up from the steps that have ended. A model call that is still going isn't counted yet, and an agent that
   reports no tokens has no token ceiling.
-- Durations use the server's own times. `started_at` comes from the agent's clock.
+- Durations of a running run go up to the time stamp of its newest event, so both ends are the agent's clock, as in
+  `duration_ms`. The first plan was to use the server's own times. But events can arrive long after they happened, for
+  example after an outage, and a quick run would then be flagged as slow. The price: a run that hangs without sending
+  anything isn't flagged by its duration before it times out.
 - **Log lines still count as a sign of life.** Ignoring them was our first idea, but it would time out a healthy agent that
   logs its progress during one long step. An agent that hangs while something keeps logging is caught by its duration, unless
   the run is controllable: that case stays open.

@@ -153,6 +153,9 @@ def execution(
 ) -> Execution:
     """Start recording one run: `with ghostwatch.execution(input=...) as run:`.
 
+    `config={"limits": {"max_steps": 40, "max_tokens": 50_000, "max_duration_ms": 60_000}}` declares ceilings
+    for the run, any of the three. Going over one is flagged in Ghostwatch, also while the run goes on.
+    It does not stop the agent.
     `controllable=True` lets people pause and resume the run and send it instructions while it runs.
     It needs a server with run control (contract v1.3): an older one refuses to record the run.
     `max_pause_s` is how long one pause may hold the agent in total, and `unreachable_s` how long a

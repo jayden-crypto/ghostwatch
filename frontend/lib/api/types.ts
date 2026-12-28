@@ -39,6 +39,7 @@ export const ANOMALY_TYPES = [
   "stale_execution",
   "unexpected_pattern",
   "repeated_step",
+  "run_limit_exceeded",
 ] as const;
 export type AnomalyType = (typeof ANOMALY_TYPES)[number];
 
@@ -249,7 +250,7 @@ export interface ExecutionConfig {
   params: { [k: string]: Json };
   expected_steps: string[] | null;
   timeout_ms: number | null;
-  /** Free-form extras are allowed. */
+  /** Free-form extras are allowed. `limits` is only there if the run declared some: `max_steps`, `max_tokens`, `max_duration_ms`. */
   [k: string]: Json;
 }
 

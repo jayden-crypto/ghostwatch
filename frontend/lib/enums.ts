@@ -212,6 +212,7 @@ export const ANOMALY_TYPE: Record<AnomalyType, EnumMeta> = {
   stale_execution: { label: "Stale execution", icon: Hourglass, tone: "muted", hint: "The run went silent and was marked timed out." },
   unexpected_pattern: { label: "Unexpected pattern", icon: Shuffle, tone: "muted", hint: "The run's steps differ from the agent's baseline." },
   repeated_step: { label: "Repeated step", icon: Repeat, tone: "muted", hint: "The run made the same step with the same input again and again." },
+  run_limit_exceeded: { label: "Run limit exceeded", icon: Gauge, tone: "muted", hint: "The run went over a limit it declares, or over the default number of steps." },
 };
 
 export const ANOMALY_STATUS: Record<AnomalyStatus, EnumMeta> = {

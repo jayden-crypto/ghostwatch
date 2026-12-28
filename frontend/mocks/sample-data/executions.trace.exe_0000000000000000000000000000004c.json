@@ -10,7 +10,7 @@
     "step_count": 11,
     "tokens_total": null,
     "cost_usd": null,
-    "anomaly_count": 1,
+    "anomaly_count": 2,
     "has_investigation": false,
     "replay_of": null,
     "error": null,
@@ -28,7 +28,10 @@
         "retrieve_kb",
         "draft_reply"
       ],
-      "timeout_ms": null
+      "timeout_ms": null,
+      "limits": {
+        "max_steps": 10
+      }
     },
     "tokens_input": null,
     "tokens_output": null,
@@ -48,8 +51,8 @@
       "type": "llm_call",
       "status": "completed",
       "started_at": "2026-11-14T18:05:00.000Z",
-      "ended_at": "2026-11-14T18:05:00.405Z",
-      "duration_ms": 405,
+      "ended_at": "2026-11-14T18:05:00.407Z",
+      "duration_ms": 407,
       "offset_ms": 0,
       "input": {
         "ticket": "The invoice PDF opens as an empty page."
@@ -78,10 +81,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:00.406Z",
-      "ended_at": "2026-11-14T18:05:00.761Z",
+      "started_at": "2026-11-14T18:05:00.407Z",
+      "ended_at": "2026-11-14T18:05:00.762Z",
       "duration_ms": 355,
-      "offset_ms": 406,
+      "offset_ms": 407,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -107,10 +110,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:00.761Z",
-      "ended_at": "2026-11-14T18:05:01.114Z",
-      "duration_ms": 353,
-      "offset_ms": 761,
+      "started_at": "2026-11-14T18:05:00.763Z",
+      "ended_at": "2026-11-14T18:05:01.118Z",
+      "duration_ms": 355,
+      "offset_ms": 763,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -136,10 +139,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:01.115Z",
-      "ended_at": "2026-11-14T18:05:01.465Z",
-      "duration_ms": 350,
-      "offset_ms": 1115,
+      "started_at": "2026-11-14T18:05:01.118Z",
+      "ended_at": "2026-11-14T18:05:01.470Z",
+      "duration_ms": 352,
+      "offset_ms": 1118,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -165,10 +168,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:01.466Z",
-      "ended_at": "2026-11-14T18:05:01.818Z",
-      "duration_ms": 352,
-      "offset_ms": 1466,
+      "started_at": "2026-11-14T18:05:01.470Z",
+      "ended_at": "2026-11-14T18:05:01.825Z",
+      "duration_ms": 355,
+      "offset_ms": 1470,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -194,10 +197,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:01.818Z",
-      "ended_at": "2026-11-14T18:05:02.176Z",
-      "duration_ms": 358,
-      "offset_ms": 1818,
+      "started_at": "2026-11-14T18:05:01.826Z",
+      "ended_at": "2026-11-14T18:05:02.179Z",
+      "duration_ms": 353,
+      "offset_ms": 1826,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -223,10 +226,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:02.177Z",
+      "started_at": "2026-11-14T18:05:02.179Z",
       "ended_at": "2026-11-14T18:05:02.532Z",
-      "duration_ms": 355,
-      "offset_ms": 2177,
+      "duration_ms": 353,
+      "offset_ms": 2179,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -253,8 +256,8 @@
       "type": "tool_call",
       "status": "completed",
       "started_at": "2026-11-14T18:05:02.532Z",
-      "ended_at": "2026-11-14T18:05:02.884Z",
-      "duration_ms": 352,
+      "ended_at": "2026-11-14T18:05:02.887Z",
+      "duration_ms": 355,
       "offset_ms": 2532,
       "input": {
         "query": "invoice pdf empty page"
@@ -281,10 +284,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:02.885Z",
-      "ended_at": "2026-11-14T18:05:03.238Z",
-      "duration_ms": 353,
-      "offset_ms": 2885,
+      "started_at": "2026-11-14T18:05:02.888Z",
+      "ended_at": "2026-11-14T18:05:03.242Z",
+      "duration_ms": 354,
+      "offset_ms": 2888,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -310,10 +313,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:03.238Z",
-      "ended_at": "2026-11-14T18:05:03.591Z",
+      "started_at": "2026-11-14T18:05:03.243Z",
+      "ended_at": "2026-11-14T18:05:03.596Z",
       "duration_ms": 353,
-      "offset_ms": 3238,
+      "offset_ms": 3243,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -339,10 +342,10 @@
       "name": "retrieve_kb",
       "type": "tool_call",
       "status": "completed",
-      "started_at": "2026-11-14T18:05:03.591Z",
-      "ended_at": "2026-11-14T18:05:03.947Z",
-      "duration_ms": 356,
-      "offset_ms": 3591,
+      "started_at": "2026-11-14T18:05:03.597Z",
+      "ended_at": "2026-11-14T18:05:03.952Z",
+      "duration_ms": 355,
+      "offset_ms": 3597,
       "input": {
         "query": "invoice pdf empty page"
       },
@@ -369,10 +372,10 @@
       "agent_id": "agt_00000000000000000000000000000003",
       "agent_name": "Support Triage",
       "execution_id": "exe_0000000000000000000000000000004c",
-      "detected_at": "2026-11-14T18:05:04.088Z",
+      "detected_at": "2026-11-14T18:05:04.678Z",
       "rule_id": "repeated_step.v1",
       "title": "retrieve_kb repeated 10 times with the same input",
-      "explanation": "Step retrieve_kb ran 10 times with the same input, from step 2 to step 11, and the run made no new tool call in between. Rule fires at 10 or more. Tools declared with may_repeat and calls blocked by a pause are not counted. The run was still going when this was raised; the numbers are updated when it ends.",
+      "explanation": "Step retrieve_kb ran 10 times with the same input, from step 2 to step 11, and the run made no new tool call in between. Rule fires at 10 or more. Tools declared with may_repeat and calls blocked by a pause are not counted. The execution was still running when this was raised.",
       "evidence": [
         {
           "kind": "metric",
@@ -399,6 +402,30 @@
           "field": "ordinal",
           "observed": 11,
           "expected": null,
+          "excerpt": null
+        }
+      ]
+    },
+    {
+      "id": "anm_00000000000000000000000000000010",
+      "type": "run_limit_exceeded",
+      "severity": "high",
+      "status": "open",
+      "agent_id": "agt_00000000000000000000000000000003",
+      "agent_name": "Support Triage",
+      "execution_id": "exe_0000000000000000000000000000004c",
+      "detected_at": "2026-11-14T18:05:04.684Z",
+      "rule_id": "run_limit_exceeded.v1",
+      "title": "11 steps, limit 10",
+      "explanation": "The execution went over 1 limit that it declares: 11 steps (config.limits.max_steps = 10). Rule fires above a limit in config.limits. Ghostwatch did not stop the execution. The execution was still running when this was raised.",
+      "evidence": [
+        {
+          "kind": "execution",
+          "label": "step_count of this execution, above its max_steps",
+          "ref_id": "exe_0000000000000000000000000000004c",
+          "field": "step_count",
+          "observed": 11,
+          "expected": 10,
           "excerpt": null
         }
       ]

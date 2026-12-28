@@ -42,6 +42,10 @@ STEP_COUNT_FACTOR = 2
 # may_repeat are left out. So are calls blocked by a pause, here and in the rules on failures and retries.
 REPEATED_STEP_LIMIT = 10
 
+# run_limit_exceeded: above a limit in config.limits (high). A run that declares none has this one (medium).
+# In our own runs, normal agents took up to 137 steps.
+DEFAULT_MAX_STEPS = 500
+
 # How many evidence items one anomaly lists at most.
 MAX_EVIDENCE_ITEMS = 10
 

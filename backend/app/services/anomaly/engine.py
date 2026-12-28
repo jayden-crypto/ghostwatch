@@ -4,14 +4,14 @@ import logging
 from collections.abc import Iterable
 from dataclasses import replace
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, load_only
 
 from app import ids
-from app.models import Agent, Anomaly, Execution, Step
+from app.models import Agent, Anomaly, Event, Execution, RunControl, Step
 from app.services.anomaly import thresholds
-from app.services.anomaly.baseline import load_baseline, load_recent_runs, load_uncounted_time
+from app.services.anomaly.baseline import Baseline, load_baseline, load_recent_runs, load_uncounted_time
 from app.services.anomaly.repeats import load_repeat
 from app.services.anomaly.rules import (
     BASELINE_RULES,
@@ -19,20 +19,20 @@ from app.services.anomaly.rules import (
     RULES,
     AnomalyDraft,
     RuleInput,
+    SoFar,
     StaleInfo,
 )
-from app.timeutil import utcnow
+from app.timeutil import milliseconds_between, utcnow
 
 logger = logging.getLogger("ghostwatch")
 
-STILL_RUNNING = " The run was still going when this was raised; the numbers are updated when it ends."
+STILL_RUNNING = " The execution was still running when this was raised."
 
 
 def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None = None) -> list[Anomaly]:
     """Evaluate every rule for an execution that has ended. Returns the anomalies that are new.
 
-    An anomaly that was raised while the execution was running is brought up to date and keeps its id,
-    status and `detected_at`. Running this again for the same execution creates nothing.
+    An anomaly that was raised while the execution was running is brought up to date (`_store`). Running this again for the same execution creates nothing.
     """
     steps = session.scalars(
         select(Step).where(Step.execution_id == execution.id).order_by(Step.ordinal)
@@ -88,28 +88,64 @@ def _live_drafts(session: Session, execution_id: str) -> list[AnomalyDraft]:
     rules = {type_: rule for type_, rule in LIVE_RULES.items() if type_ not in raised}
     if not rules:
         return []
-    # The failure rules only look at failed and retried steps, and at nothing large in them. A retry that is
-    # still running may yet turn out to have been blocked, so it waits for a later sweep.
+    execution = session.get(Execution, execution_id, populate_existing=True)
+    baseline = load_baseline(session, execution) if rules.keys() & BASELINE_RULES else Baseline()
+    # The rules only look at failed and retried steps and at new tools, and at nothing large in them. A retry
+    # that is still running may yet turn out to have been blocked, so it waits for a later sweep.
+    wanted = [Step.status == "failed", and_(Step.attempt > 1, Step.status != "running")]
+    if "unexpected_pattern" in rules and baseline.is_sufficient:
+        new_tool = and_(Step.tool_name.is_not(None), Step.tool_name.not_in(baseline.tool_names))
+        wanted.append(and_(new_tool, Step.attempt == 1))
     steps = session.scalars(
         select(Step)
-        .where(
-            Step.execution_id == execution_id,
-            or_(Step.status == "failed", and_(Step.attempt > 1, Step.status != "running")),
-        )
+        .where(Step.execution_id == execution_id, or_(*wanted))
         .order_by(Step.ordinal)
         .options(load_only(Step.ordinal, Step.name, Step.status, Step.tool_name, Step.attempt, Step.error))
     ).all()
     rule_input = RuleInput(
-        execution=session.get(Execution, execution_id),
+        execution=execution,
         steps=steps,
+        baseline=baseline,
+        agent_slug=session.scalar(select(Agent.slug).where(Agent.id == execution.agent_id)),
         repeat=load_repeat(session, execution_id) if "repeated_step" in rules else None,
+        so_far=_load_so_far(session, execution),
     )
     drafts = [draft for rule in rules.values() if (draft := rule(rule_input)) is not None]
     return [replace(draft, explanation=draft.explanation + STILL_RUNNING) for draft in drafts]
 
 
+def _load_so_far(session: Session, execution: Execution) -> SoFar:
+    """The time comes from the newest event, not from our own clock: like `duration_ms`, it is then the agent's
+    clock at both ends, and the run cannot turn out to be shorter. Events may also arrive late, after an outage
+    for example, and then our clock would make a quick run look slow.
+    """
+    tokens_input, tokens_output = session.execute(
+        select(func.sum(Step.tokens_input), func.sum(Step.tokens_output)).where(
+            Step.execution_id == execution.id
+        )
+    ).one()
+    is_unknown = tokens_input is None and tokens_output is None
+    duration_ms = None
+    if session.get(RunControl, execution.id) is None:
+        newest = session.scalar(
+            select(Event.timestamp)
+            .where(Event.execution_id == execution.id)
+            .order_by(Event.seq.desc())
+            .limit(1)
+        )
+        duration_ms = milliseconds_between(execution.started_at, newest) if newest else None
+    return SoFar(
+        tokens=None if is_unknown else (tokens_input or 0) + (tokens_output or 0),
+        duration_ms=duration_ms,
+    )
+
+
 def _store(session: Session, execution: Execution, drafts: Iterable[AnomalyDraft | None]) -> list[Anomaly]:
-    """One anomaly per execution and type: a finding that already has one updates it. Returns the new ones."""
+    """One anomaly per execution and type. Returns the new ones.
+
+    A finding that already has an anomaly updates it, and leaves its id, status and `detected_at` as they are.
+    But it never makes it weaker: if the baseline has changed since, the anomaly keeps what it was raised with.
+    """
     existing = {
         anomaly.type: anomaly
         for anomaly in session.scalars(select(Anomaly).where(Anomaly.execution_id == execution.id))
@@ -125,9 +161,10 @@ def _store(session: Session, execution: Execution, drafts: Iterable[AnomalyDraft
             "explanation": draft.explanation,
             "evidence": draft.evidence,
         }
-        if draft.type in existing:
-            for name, value in found.items():
-                setattr(existing[draft.type], name, value)
+        if (earlier := existing.get(draft.type)) is not None:
+            if thresholds.SEVERITY_RANK[draft.severity] >= thresholds.SEVERITY_RANK[earlier.severity]:
+                for name, value in found.items():
+                    setattr(earlier, name, value)
             continue
         anomaly_id = session.scalar(
             insert(Anomaly)

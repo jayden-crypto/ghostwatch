@@ -328,6 +328,10 @@ Starts a run in status `running`. Everything after this arrives as events.
 `config.expected_steps` lists step names that must complete for the run to count as done (the ghost-completion
 rule). `config.timeout_ms` is how long the run may send nothing before it is timed out (default 300000).
 
+`config.limits` is optional and declares ceilings for the run: `max_steps`, `max_tokens` and `max_duration_ms`, each a
+positive integer. Going over one raises `run_limit_exceeded`; the run itself goes on. An unknown key or another value is
+a `422`. Responses have `limits` only if the run declared it.
+
 ```bash
 curl -s -X POST "http://localhost:8000/api/v1/executions" \
   -H "Authorization: Bearer $GHOSTWATCH_API_KEY" \
@@ -839,16 +843,22 @@ curl -s "http://localhost:8000/api/v1/stats/timeseries?window=7d"
 
 ## Anomalies
 
-Nine deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
+Ten deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
-`unexpected_pattern`, `repeated_step`. Their thresholds are constants in
+`unexpected_pattern`, `repeated_step`, `run_limit_exceeded`. Their thresholds are constants in
 `backend/app/services/anomaly/thresholds.py`.
 
-- Three of them also run on every sweep (`SWEEPER_INTERVAL_SECONDS`, default 30) while the execution is still
-  `running`: `repeated_step`, `excessive_retries`, and `repeated_tool_failure` for failures inside that execution. What
-  they find stays true, whatever the run does next. An execution has at most one anomaly per type. One that was raised
-  early keeps its `id`, `status` and `detected_at`, and its other fields are updated when the execution ends. An
-  investigation starts at the end, not before.
+- All but `repeated_timeouts`, `ghost_completion` and `stale_execution` also run on every sweep
+  (`SWEEPER_INTERVAL_SECONDS`, default 30) while the execution is still `running`; `repeated_tool_failure` then only looks
+  inside that execution. What they find stays true, whatever the run does next. An investigation starts at the end, not
+  before.
+- An execution has at most one anomaly per type. One that was raised early keeps its `id`, `status` and `detected_at`. Its
+  other fields are updated when the execution ends, unless the finding would be weaker or gone by then, because the
+  baseline has changed.
+- While an execution runs, its tokens are those of the steps that have ended, and its duration goes up to the `timestamp`
+  of its newest event. The duration of a controllable run is only judged at the end, because it may have been paused.
+- `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
+  500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
   call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
   meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with

@@ -117,9 +117,10 @@ Four files show `exe_…4a` a little after it. "Omar" joins with a second contro
   `duration_spike`. The backend's rules do not emit `event` at all, and `metric` only for `repeated_step`; the two are
   the only thing here the backend does not produce, and they exist so every `EvidenceKind` has an example.
 - `anomalies.list.while_running.json` and `executions.trace.exe_0000000000000000000000000000004c.json`: a `support-triage`
-  run that asks `retrieve_kb` the same question ten times and is flagged while it is still running: repeated_step (high).
+  run that asks `retrieve_kb` the same question ten times and is flagged while it is still running: repeated_step and,
+  because it declares `limits.max_steps`, run_limit_exceeded (both high).
   It is from after this snapshot, so it is in neither `executions.list.json` nor `anomalies.list.json` and has no events
-  file. Mock mode opens its trace by URL, but shows it in no list and can't acknowledge its anomaly. Both files were recorded from a real backend; only the ids and times were changed.
+  file. Mock mode opens its trace by URL, but shows it in no list and can't acknowledge its anomalies. Both files were recorded from a real backend; only the ids and times were changed.
 - Anomaly statuses `acknowledged` and `resolved` (set through `PATCH /anomalies/{id}`).
 - An empty page for each list endpoint and one file per error code.
 

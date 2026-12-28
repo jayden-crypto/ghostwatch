@@ -1,4 +1,4 @@
-"""The nine deterministic anomaly rules.
+"""The ten deterministic anomaly rules.
 
 Each rule is a pure function of stored data. It returns a draft, or None when it does not fire.
 Explanations are templates that state the observed value, the baseline figures and the threshold
@@ -47,8 +47,16 @@ class StaleInfo:
 
 
 @dataclass(frozen=True)
+class SoFar:
+    """What a run that is still going has used up to now. The execution gets its totals only when it ends."""
+
+    tokens: int | None  # of the steps that have ended
+    duration_ms: int | None  # None if people can pause the run: how long it waited is only known at its end
+
+
+@dataclass(frozen=True)
 class RuleInput:
-    """Everything a rule may look at. A run that is still going is checked without the agent's history."""
+    """Everything a rule may look at. A run that is still going is checked without the agent's recent runs."""
 
     execution: Execution
     steps: Sequence[Step]
@@ -58,6 +66,35 @@ class RuleInput:
     stale: StaleInfo | None = None
     uncounted: UncountedTime = NOTHING_UNCOUNTED
     repeat: Repeat | None = None
+    so_far: SoFar | None = None  # only for a run that is still going
+
+    @property
+    def tokens(self) -> int | None:
+        return self.so_far.tokens if self.so_far else tokens_total(self.execution)
+
+    @property
+    def own_duration_ms(self) -> int | None:
+        """How long the run took. Waiting for people is not the agent's own time."""
+        if self.so_far:
+            return self.so_far.duration_ms
+        duration = self.execution.duration_ms
+        return None if duration is None else max(duration - self.uncounted.total_ms, 0)
+
+    @property
+    def limits(self) -> dict[str, int]:
+        """config.limits. Older runs may have anything under that key: it was a free-form extra."""
+        declared = self.execution.config.get("limits")
+        if not isinstance(declared, dict):
+            return {}
+        return {name: value for name in LIMITS if type(value := declared.get(name)) is int and value > 0}
+
+
+# What each limit in config.limits is compared with: the field of the execution, and how to say it.
+LIMITS = {
+    "max_steps": ("step_count", "steps"),
+    "max_tokens": ("tokens_total", "tokens"),
+    "max_duration_ms": ("duration_ms", "ms"),
+}
 
 
 def _number(value: float) -> str:
@@ -80,6 +117,14 @@ def _uncounted_text(uncounted: UncountedTime) -> str:
         return ""
     ending = ". Neither is counted" if len(parts) == 2 else " and are not counted"
     return f", of which {' and '.join(parts)}{ending}"
+
+
+def _with_uncounted(field: str, observed: int, uncounted: UncountedTime) -> int | dict[str, int]:
+    """An observed value as evidence. If time was taken out of it, the parts are shown."""
+    if not uncounted.total_ms:
+        return observed
+    total = observed + uncounted.total_ms
+    return {field: total, "paused_ms": uncounted.paused_ms, "wait_ms": uncounted.wait_ms}
 
 
 def _step_label(step: Step) -> str:
@@ -148,11 +193,7 @@ def _spike(
                 f"{quantity.capitalize()} of this execution",
                 ref_id=rule_input.execution.id,
                 field=field,
-                observed=(
-                    {field: total, "paused_ms": uncounted.paused_ms, "wait_ms": uncounted.wait_ms}
-                    if uncounted.total_ms
-                    else observed
-                ),
+                observed=_with_uncounted(field, observed, uncounted),
                 expected=threshold,
             ),
             _evidence(
@@ -166,16 +207,15 @@ def _spike(
 
 
 def duration_spike(rule_input: RuleInput) -> AnomalyDraft | None:
-    duration, baseline = rule_input.execution.duration_ms, rule_input.baseline
+    duration, baseline = rule_input.own_duration_ms, rule_input.baseline
     if duration is None or not baseline.is_sufficient:
         return None
-    uncounted = rule_input.uncounted
     return _spike(
         anomaly_type="duration_spike",
         quantity="duration",
         unit="ms",
         field="duration_ms",
-        observed=max(duration - uncounted.total_ms, 0),  # waiting for people is not the agent's own time
+        observed=duration,
         values=baseline.durations_ms,
         median=baseline.duration_median,
         p95=baseline.duration_p95,
@@ -183,13 +223,13 @@ def duration_spike(rule_input: RuleInput) -> AnomalyDraft | None:
         p95_factor=t.DURATION_SPIKE_P95_FACTOR,
         high_factor=t.DURATION_SPIKE_HIGH_MEDIAN_FACTOR,
         rule_input=rule_input,
-        uncounted=uncounted,
+        uncounted=rule_input.uncounted,
         version=3,
     )
 
 
 def token_spike(rule_input: RuleInput) -> AnomalyDraft | None:
-    total, baseline = tokens_total(rule_input.execution), rule_input.baseline
+    total, baseline = rule_input.tokens, rule_input.baseline
     if total is None or not baseline.has_token_baseline:
         return None
     return _spike(
@@ -568,6 +608,60 @@ def repeated_step(rule_input: RuleInput) -> AnomalyDraft | None:
     )
 
 
+def run_limit_exceeded(rule_input: RuleInput) -> AnomalyDraft | None:
+    """The run went over a limit it declared itself or, if it declared none, over the default ceiling."""
+    declared = rule_input.limits
+    used = {
+        "max_steps": rule_input.execution.step_count,
+        "max_tokens": rule_input.tokens,
+        "max_duration_ms": rule_input.own_duration_ms,
+    }
+    limits = declared or {"max_steps": t.DEFAULT_MAX_STEPS}
+    exceeded = [name for name, limit in limits.items() if used[name] is not None and used[name] > limit]
+    if not exceeded:
+        return None
+
+    def uncounted(name: str) -> UncountedTime:
+        return rule_input.uncounted if name == "max_duration_ms" else NOTHING_UNCOUNTED
+
+    def versus(name: str) -> str:
+        return f"{_number(used[name])} {LIMITS[name][1]}, limit {_number(limits[name])}"
+
+    if declared:
+        found = "; ".join(
+            f"{_number(used[name] + uncounted(name).total_ms)} {LIMITS[name][1]}"
+            f"{_uncounted_text(uncounted(name))} (config.limits.{name} = {_number(limits[name])})"
+            for name in exceeded
+        )
+        explanation = (
+            f"The execution went over {_plural(len(exceeded), 'limit')} that it declares: {found}. Rule fires "
+            "above a limit in config.limits."
+        )
+    else:
+        explanation = (
+            f"The execution recorded {_number(used['max_steps'])} steps and declares no limits of its own. "
+            f"Rule fires above {_number(t.DEFAULT_MAX_STEPS)} steps then. That is a general ceiling, so the "
+            "severity is medium. Declare config.limits to set limits that fit this agent."
+        )
+    return AnomalyDraft(
+        type="run_limit_exceeded",
+        severity="high" if declared else "medium",
+        title=versus(exceeded[0]),
+        explanation=f"{explanation} Ghostwatch did not stop the execution.",
+        evidence=[
+            _evidence(
+                "execution",
+                f"{LIMITS[name][0]} of this execution, above {'its' if declared else 'the default'} {name}",
+                ref_id=rule_input.execution.id,
+                field=LIMITS[name][0],
+                observed=_with_uncounted(LIMITS[name][0], used[name], uncounted(name)),
+                expected=limits[name],
+            )
+            for name in exceeded
+        ],
+    )
+
+
 RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     duration_spike,
     token_spike,
@@ -578,14 +672,22 @@ RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     stale_execution,
     unexpected_pattern,
     repeated_step,
+    run_limit_exceeded,
 )
 BASELINE_RULES = frozenset({"duration_spike", "token_spike", "unexpected_pattern"})
-# The rules that also run while the execution is still going, by the type they raise. Only a finding
-# that more events cannot take back belongs here. The agent's history can: a run that started earlier
-# may end in the meantime and change the baseline. Without it, repeated_tool_failure only looks inside
-# the execution itself.
+# The rules that also run while the execution is still going, by the type they raise. Steps, tokens, tools and
+# time only add up, so more events cannot take back what these find. What can change is the baseline, when an
+# earlier run ends in the meantime: a finding then keeps the numbers it was raised with (engine._store).
+# repeated_tool_failure only looks inside the execution here, because it gets no recent runs.
 LIVE_RULES: dict[str, Callable[[RuleInput], AnomalyDraft | None]] = {
-    "repeated_tool_failure": repeated_tool_failure,
-    "excessive_retries": excessive_retries,
-    "repeated_step": repeated_step,
+    rule.__name__: rule
+    for rule in (
+        duration_spike,
+        token_spike,
+        repeated_tool_failure,
+        excessive_retries,
+        unexpected_pattern,
+        repeated_step,
+        run_limit_exceeded,
+    )
 }

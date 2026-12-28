@@ -467,4 +467,4 @@ def test_a_healthy_run_raises_nothing() -> None:
     assert [
         rule.__name__ for rule in rules.RULES if rule(rule_input(run, steps, recent=recent)) is not None
     ] == []
-    assert len(rules.RULES) == 9
+    assert len(rules.RULES) == 10

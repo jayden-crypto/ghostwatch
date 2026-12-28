@@ -16,6 +16,7 @@ AnomalyType = Literal[
     "stale_execution",
     "unexpected_pattern",
     "repeated_step",
+    "run_limit_exceeded",
 ]
 AnomalyStatus = Literal["open", "acknowledged", "resolved"]
 AgentHealth = Literal["healthy", "degraded", "failing", "idle"]
