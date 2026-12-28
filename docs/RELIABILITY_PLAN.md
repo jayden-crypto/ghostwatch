@@ -163,9 +163,10 @@ Now every run uses it. A hang before the first step shows up as `running`, and t
   model that costs money. So a run doesn't queue one if the agent's previous investigated run has an open anomaly of the same
   type. Failed and timed-out runs are still always investigated.
 
-**RJ8. A usual step is missing.** `unexpected_pattern` also fires, as `low`, when a completed run lacks a step that completed
+**RJ8. A usual step is missing (built).** `unexpected_pattern` also fires, as `low`, when a completed run lacks a step that completed
 in every baseline run, with at least 10 such runs. It stays low because agents have legitimate branches. The text suggests
-declaring the step in `expected_steps`, which turns a miss into `ghost_completion`.
+declaring the step in `expected_steps`, which turns a miss into `ghost_completion`. A run that somebody paused or instructed
+isn't checked: they may have told the agent to leave the step out.
 
 **RJ9. Investigations name the loop.** A new signature, `stuck_in_loop`, applies when a run failed or timed out while it was
 still repeating. It confirms that the run was repeating this step. It doesn't claim to know why. It builds on RJ4.

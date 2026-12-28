@@ -544,24 +544,61 @@ def unexpected_pattern(rule_input: RuleInput) -> AnomalyDraft | None:
             )
         )
 
+    completed = list(dict.fromkeys(step.name for step in steps if step.status == "completed"))
+    declared = rule_input.execution.config.get("expected_steps") or []  # ghost_completion looks after these
+    missing = sorted(baseline.usual_steps.difference(completed, declared))
+    if missing:
+        reasons.append(
+            f"it completed without {_plural(len(missing), 'step')} that completed in every one of them: "
+            f"{', '.join(missing)}"
+        )
+    for name in missing:
+        tried = [step for step in steps if step.name == name]
+        evidence.append(
+            _evidence(
+                "step",
+                f"{_step_label(tried[-1])} never completed, but did in every baseline run",
+                ref_id=tried[-1].id,
+                field="status",
+                observed=tried[-1].status,
+                expected="completed",
+            )
+            if tried
+            else _evidence(
+                "execution",
+                f"Step {name} never started, but completed in every baseline run",
+                ref_id=rule_input.execution.id,
+                field="steps",
+                observed=completed,
+                expected=sorted(baseline.usual_steps),
+            )
+        )
+
     if not reasons:
         return None
-    title = (
-        f"New tool in this run: {new_tools[0]}"
-        if new_tools
-        else f"{step_count} steps, baseline maximum is {baseline.max_step_count}"
-    )
+    if new_tools:
+        title = f"New tool in this run: {new_tools[0]}"
+    elif step_count > step_limit:
+        title = f"{step_count} steps, baseline maximum is {baseline.max_step_count}"
+    else:
+        title = f"Usual step missing: {missing[0]}"
     return AnomalyDraft(
         type="unexpected_pattern",
         severity="low",
         title=title if len(title) <= 80 else "Step pattern differs from the baseline",
         explanation=(
             f"Compared with the last {_plural(baseline.runs, 'completed run')} of {rule_input.agent_slug}, "
-            f"{' and '.join(reasons)}. Rule fires on a tool never seen in the baseline or on step_count "
-            "above "
-            f"{t.STEP_COUNT_FACTOR}× the baseline maximum."
+            f"{' and '.join(reasons)}. Rule fires on a tool never seen in the baseline, on step_count above "
+            f"{t.STEP_COUNT_FACTOR}× the baseline maximum and, from {t.USUAL_STEP_MIN_RUNS} baseline runs on, "
+            "on a missing step that completed in all of them."
+            + (
+                " Declare a step in config.expected_steps if no run may complete without it."
+                if missing
+                else ""
+            )
         ),
         evidence=evidence[: t.MAX_EVIDENCE_ITEMS],
+        version=2,
     )
 
 

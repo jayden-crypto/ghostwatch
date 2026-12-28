@@ -4,8 +4,9 @@ import math
 import statistics
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import Exists, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -35,6 +36,7 @@ class Baseline:
     token_totals: list[int] = field(default_factory=list)  # only runs that reported tokens
     step_counts: list[int] = field(default_factory=list)
     tool_names: frozenset[str] = frozenset()
+    usual_steps: frozenset[str] = frozenset()  # completed in every one of these runs (_usual_steps)
 
     @property
     def runs(self) -> int:
@@ -136,13 +138,37 @@ def load_uncounted_time(session: Session, execution: Execution) -> UncountedTime
     return UncountedTime(paused_ms=control.paused_ms, wait_ms=wait_ms)
 
 
+def _was_steered(execution_id: Any) -> Exists:
+    """Whether a person paused or instructed the run."""
+    return exists().where(Intervention.execution_id == execution_id)
+
+
+def _usual_steps(session: Session, execution: Execution, runs: list[Execution]) -> frozenset[str]:
+    """The names of the steps that completed in every one of `runs`.
+
+    None if there are too few runs to call anything usual, or if this run can't be blamed for lacking one:
+    it hasn't completed, or a person stepped in and may have told it to leave something out.
+    """
+    if execution.status != "completed" or len(runs) < thresholds.USUAL_STEP_MIN_RUNS:
+        return frozenset()
+    if session.scalar(select(_was_steered(execution.id))):
+        return frozenset()
+    names = session.scalars(
+        select(Step.name)
+        .where(Step.execution_id.in_([run.id for run in runs]), Step.status == "completed")
+        .group_by(Step.name)
+        .having(func.count(Step.execution_id.distinct()) == len(runs))
+    )
+    return frozenset(names)
+
+
 def load_baseline(session: Session, execution: Execution) -> Baseline:
     runs = session.scalars(
         _history(execution)
         .where(
             Execution.status == "completed",
             Execution.id != execution.id,
-            ~exists().where(Intervention.execution_id == Execution.id),
+            ~_was_steered(Execution.id),
         )
         .order_by(Execution.started_at.desc(), Execution.id.desc())
         .limit(thresholds.BASELINE_SIZE)
@@ -163,6 +189,7 @@ def load_baseline(session: Session, execution: Execution) -> Baseline:
         token_totals=[total for run in runs if (total := tokens_total(run)) is not None],
         step_counts=[run.step_count for run in runs],
         tool_names=frozenset(tool_names),
+        usual_steps=_usual_steps(session, execution, runs),
     )
 
 

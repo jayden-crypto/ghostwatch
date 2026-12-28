@@ -35,8 +35,10 @@ TIMEOUTS_WINDOW = 10
 # While a paused run is held, its SDK's command polls count like events.
 DEFAULT_TIMEOUT_MS = 300_000
 
-# unexpected_pattern: step_count > 2 x the largest baseline step_count (or a tool never seen before).
+# unexpected_pattern: a tool never seen before, step_count > 2 x the largest baseline step_count, or a completed
+# run without a step that completed in every baseline run, if there are at least 10 of them.
 STEP_COUNT_FACTOR = 2
+USUAL_STEP_MIN_RUNS = 10
 
 # repeated_step: the same step this many times without a new tool call in between. Tools declared with
 # may_repeat are left out. So are calls blocked by a pause, here and in the rules on failures and retries.

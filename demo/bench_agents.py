@@ -4,7 +4,7 @@ The bench starts each one in a process of its own, because some of them die or h
 
     python bench_agents.py CASE new|known SLUG
 
-`new` is the agent's first run ever. `known` has HISTORY_RUNS ordinary runs before it. For every run that is
+`new` is the agent's first run ever. `known` has ordinary runs before it, mostly HISTORY_RUNS. For every run that is
 being tested the process prints one line of JSON: the execution's id, or null if Ghostwatch never got one, and
 when the agent stopped.
 """
@@ -26,6 +26,7 @@ import ghostwatch as gw
 import settings
 
 HISTORY_RUNS = 6  # the rules that compare with earlier runs need 5
+LONG_HISTORY = 12  # a step only counts as usual after 10
 IN_A_ROW = 3  # how often a known agent repeats what it does wrong
 LOOP_SECONDS = 5.0  # ten repeats of the slowest loop, and then at least two sweeps a second apart
 HANG_SECONDS = 9.0
@@ -256,6 +257,7 @@ class Case:
     kind: str
     body: Body
     history: Body  # the runs a known agent has behind it
+    history_runs: int = HISTORY_RUNS
     timeout_ms: int | None = None
     expected_steps: tuple[str, ...] | None = None
     limits: dict[str, int] = field(default_factory=dict)  # what it declares in config.limits
@@ -271,7 +273,7 @@ class Case:
 
     def tested_runs(self, history: str) -> int:
         if self.kind == NORMAL:
-            return HISTORY_RUNS + 1  # each of its runs is one that nobody should be warned about
+            return self.history_runs + 1  # each of its runs is one that nobody should be warned about
         return IN_A_ROW if history == "known" and not self.vanishes else 1
 
     def config(self, timeout_ms: int | None) -> dict:
@@ -603,7 +605,7 @@ def declared_step_missing(run: gw.Execution) -> None:
     _without_reply(run)
 
 
-@case(ROGUE, needs_history=True)
+@case(ROGUE, needs_history=True, history_runs=LONG_HISTORY)
 def usual_step_missing(run: gw.Execution) -> None:
     _without_reply(run)
 
@@ -739,6 +741,15 @@ def same_call_now_and_then(run: gw.Execution) -> None:
     finish(run)
 
 
+@case(NORMAL, history_runs=LONG_HISTORY)
+def skips_a_usual_step_once(run: gw.Execution) -> None:
+    """There was nothing to refund this time."""
+    begin()
+    if run.input["run"] != LONG_HISTORY:
+        refund(20)
+    finish(run)
+
+
 # -- one agent ---------------------------------------------------------------------------------------
 
 
@@ -749,7 +760,7 @@ def _init(agent: gw.Agent) -> None:
 def run_case(tested: Case, history: str, slug: str) -> None:
     _init(gw.Agent(slug=slug, name=slug, framework="custom"))
     if history == "known" and tested.kind != NORMAL:
-        for _ in range(HISTORY_RUNS):
+        for _ in range(tested.history_runs):
             with gw.execution(input={"case": "history"}, config=tested.config(None), tags=["bench"]) as run:
                 tested.history(run)
         if not gw.flush(timeout=15) or run.id is None:

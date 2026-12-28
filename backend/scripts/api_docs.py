@@ -613,6 +613,10 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
   baseline has changed.
 - While an execution runs, its tokens are those of the steps that have ended, and its duration goes up to the `timestamp`
   of its newest event. The duration of a controllable run is only judged at the end, because it may have been paused.
+- `unexpected_pattern` (`low`) is a tool that the agent's last 20 completed runs didn't call, more than twice as many steps
+  as the largest of them, or a missing usual step. That is a step that completed in every one of them, if there are at
+  least 10. It is only looked for in a completed run that nobody paused or instructed, and steps in
+  `config.expected_steps` are left to `ghost_completion`.
 - `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
   500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool

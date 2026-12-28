@@ -13,7 +13,17 @@ from app.services.anomaly.baseline import load_baseline, load_recent_runs
 from app.services.anomaly.engine import evaluate
 from tests import events as ev
 from tests.events import new_step_id, post_events
-from tests.factories import T0, make_agent, make_anomaly, make_execution, make_step
+from tests.factories import (
+    T0,
+    make_agent,
+    make_anomaly,
+    make_controllable_execution,
+    make_execution,
+    make_intervention,
+    make_participant,
+    make_share_link,
+    make_step,
+)
 from tests.test_traces import ANOMALY_KEYS, EVIDENCE_KEYS
 
 HOUR = timedelta(hours=1)
@@ -58,6 +68,44 @@ def healthy_steps(end_ms: int) -> list[dict]:
         ev.step_started(1, step, 10, name="web_search", step_type="tool_call", tool_name="web_search"),
         ev.step_completed(2, step, end_ms - 10, tokens_input=800, tokens_output=200),
         ev.execution_completed(3, end_ms),
+    ]
+
+
+def test_a_step_is_usual_if_it_completed_in_each_of_at_least_10_runs(
+    db_session: Session, agent: Agent
+) -> None:
+    history = seed_baseline(db_session, agent, runs=9)
+    for run in history:
+        make_step(db_session, run, 2, name="submit")
+        make_step(db_session, run, 3, name="submit")  # twice in a run is still one run
+        make_step(db_session, run, 4, name="notify", status="failed")
+    current = make_execution(db_session, agent, started_at=T0, status="completed")
+    assert load_baseline(db_session, current).usual_steps == frozenset()
+
+    tenth = make_execution(db_session, agent, status="completed", started_at=T0 - 10 * HOUR, duration_ms=1000)
+    make_step(db_session, tenth, 1, name="submit")
+    assert load_baseline(db_session, current).usual_steps == {"submit"}
+
+    current.status = "failed"  # it had no chance to do everything
+    assert load_baseline(db_session, current).usual_steps == frozenset()
+
+
+def test_a_run_that_someone_steered_may_leave_a_usual_step_out(
+    db_client: TestClient, db_session: Session, auth: dict, agent: Agent
+) -> None:
+    for run in seed_baseline(db_session, agent, runs=10):
+        make_step(db_session, run, 2, name="refund")
+    steered = make_controllable_execution(db_session, agent, started_at=T0)
+    participant = make_participant(db_session, make_share_link(db_session, steered, role="controller"))
+    make_intervention(db_session, steered, participant, action="instruct", text="No refund this time.")
+    finish_run(db_client, auth, steered, healthy_steps(1000))
+    assert anomalies_of(db_session, steered.id) == {}
+
+    alone = make_execution(db_session, agent, started_at=T0)
+    finish_run(db_client, auth, alone, healthy_steps(1000))
+    found = anomalies_of(db_session, alone.id)
+    assert [(anomaly.type, anomaly.title) for anomaly in found.values()] == [
+        ("unexpected_pattern", "Usual step missing: refund")
     ]
 
 

@@ -234,7 +234,7 @@ def test_a_flag_outlives_a_change_of_the_baseline(
 
     for other in slow:
         other.status, other.duration_ms = "completed", 9000
-    make_step(db_session, run, 1)
+    make_step(db_session, run, 1, name="kb", tool_name="kb")
     db_session.flush()
     finish(db_client, auth, run, 6000)
 
@@ -249,7 +249,7 @@ def test_a_flag_never_gets_weaker(db_session: Session, agent: Agent) -> None:
     assert raised(db_session, run) == {"duration_spike": "high"}
     for index in range(6, 14):  # the baseline is slower now: 5.5 s would only be medium
         earlier_run(db_session, agent, 0, duration_ms=1500, started_at=T0 - timedelta(minutes=index))
-    make_step(db_session, run, 1)
+    make_step(db_session, run, 1, name="kb", tool_name="kb")
     run.status, run.duration_ms = "completed", 5600
     assert evaluate(db_session, run) == []
     anomaly: Anomaly = anomalies(db_session, run)["duration_spike"]
