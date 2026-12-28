@@ -4,8 +4,8 @@ Every network call happens on a daemon thread (or inside an explicit, time-bound
 Ghostwatch is unreachable the events of a run are retried a few times and then dropped with a
 warning. A run that has no events yet loses nothing by waiting, so it is retried until it has some. The events of a controllable run are retried for as long as the process lives, because they
 are the evidence of what a paused run did during an outage. When Ghostwatch has timed a run out that is
-still going, it takes only log lines from it: the rest is dropped with a warning. Nothing here raises
-into the host program.
+still going, it stores what the run sends later. If it refuses that, as older versions do, only log lines
+are sent from then on, and the rest is dropped with a warning. Nothing here raises into the host program.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ class _Rejected(Exception):
 
 
 class _AlreadyEnded(_Rejected):
-    """The run has ended in Ghostwatch, for example by a timeout. From then on it only takes log events."""
+    """The run has ended in Ghostwatch, which only takes log events from it now."""
 
     def __init__(self, message: str, rejected_seq: int | None) -> None:
         super().__init__(message)

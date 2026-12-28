@@ -52,7 +52,7 @@ def test_a_step_that_hung_in_the_loop_comes_second(db_session: Session) -> None:
     run = ended(db_session, "timed_out", *[ASK] * 12, {**ASK, "status": "running"})
     report = report_on(db_session, run)
     assert report.root_cause.signature == "stuck_in_loop"
-    assert "Step 13 kb had not finished" in report.hypotheses[1].statement
+    assert "Step 13 kb had not reported its end" in report.hypotheses[1].statement
 
 
 def test_what_explains_the_failure_comes_first(db_session: Session) -> None:

@@ -9,11 +9,11 @@ What is found while the run goes on has to stay true. A step that is still runni
 been blocked, and then it doesn't count. So it is counted once it has ended, but it counts as new work at once.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
-from sqlalchemy import Text, case, cast, func, or_, select
+from sqlalchemy import Text, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Step
@@ -118,13 +118,23 @@ def load_repeat(session: Session, execution_id: str) -> Repeat | None:
     return _load(session, execution_id, longest_repeat)
 
 
-def load_repeat_at_end(session: Session, execution_id: str) -> Repeat | None:
-    """`repeat_at_end` of a stored execution."""
-    return _load(session, execution_id, repeat_at_end)
+def load_repeat_at_end(
+    session: Session,
+    execution_id: str,
+    *,
+    started_late: Collection[str] = (),
+    ended_late: Collection[str] = (),
+) -> Repeat | None:
+    """`repeat_at_end` of a stored execution. The ids are of steps that started or ended after its timeout."""
+    return _load(session, execution_id, repeat_at_end, started_late, ended_late)
 
 
 def _load(
-    session: Session, execution_id: str, find: Callable[[Iterable[StepCall]], Repeat | None]
+    session: Session,
+    execution_id: str,
+    find: Callable[[Iterable[StepCall]], Repeat | None],
+    started_late: Collection[str] = (),
+    ended_late: Collection[str] = (),
 ) -> Repeat | None:
     """Postgres digests the inputs, so only one is transferred."""
     digest = case(
@@ -139,10 +149,10 @@ def _load(
             Step.name,
             Step.tool_name,
             digest,
-            Step.status != "running",
+            and_(Step.status != "running", Step.id.not_in(ended_late)),
             or_(Step.metadata_.contains({"may_repeat": True}), was_blocked),
         )
-        .where(Step.execution_id == execution_id)
+        .where(Step.execution_id == execution_id, Step.id.not_in(started_late))
         .order_by(Step.ordinal)
     )
     repeat = find(StepCall(*row) for row in rows)

@@ -53,9 +53,9 @@ def _summary(context: InvestigationContext, facts: FactSet, root_status: str, si
     elif execution.status == "failed":
         what = f"The execution failed with {error_text(execution.error)}; no step recorded the failure."
     elif execution.status == "timed_out" and step is not None:
-        what = f"The execution timed out while {step_label(step)} was running."
+        what = f"The execution timed out before {step_label(step)} had reported its end."
     elif execution.status == "timed_out":
-        what = "The execution timed out; no step was running at the time."
+        what = "The execution timed out; no step was open at the time."
     else:
         types = ", ".join(anomaly.type for anomaly in context.anomalies) or "none"
         what = f"The execution {execution.status}. Anomalies raised on it: {types}."

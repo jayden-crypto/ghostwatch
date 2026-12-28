@@ -183,23 +183,37 @@ def timeout_in_step(context: InvestigationContext, facts: FactSet) -> SignatureM
     step = facts.failing_step
     if context.execution.status != "timed_out" or step is None or step.status != "running":
         return None
+    later = context.late.ended.get(step.id) if context.late else None
+    action = (
+        f"If {step.name} can take this long, raise the run's config.timeout_ms. If not, give it a timeout of "
+        "its own, so that it fails with an error."
+    )
+    rationale = (
+        f"{step.name} had started and reported nothing more by then. That does not show whether it was stuck "
+        "or only slow."
+    )
+    if later is not None:
+        rationale = (
+            f"{step.name} {later.status} {later.duration_ms} ms after it had started, and Ghostwatch heard of "
+            "it only after the timeout."
+        )
+        if later.status == "completed":
+            rationale += " So it was not stuck: it was slow, or its report was."
+        else:  # it may have been stuck until something else ended it
+            action = f"Find out why {step.name} failed: {error_text(later.error)}."
     return SignatureMatch(
         signature="timeout_in_step",
-        statement=f"{step_label(step)} had not finished when the execution timed out.",
+        statement=f"{step_label(step)} had not reported its end when the execution timed out.",
         reasoning=(
-            "Signature timeout_in_step: the execution's status is timed_out and a step that had started "
-            "has no completion or failure event."
+            "Signature timeout_in_step: the execution's status is timed_out, and at the timeout a step that "
+            "had started had no completion or failure event."
         ),
-        supporting_fact_ids=facts.cite("failing_step", "anomaly:stale_execution"),
+        supporting_fact_ids=facts.cite(
+            "failing_step", "anomaly:stale_execution", *(["late_report"] if later else [])
+        ),
         step_ids=[step.id],
-        action=(
-            f"If {step.name} can take this long, raise the run's config.timeout_ms. If not, give it a "
-            "timeout of its own, so that it fails with an error."
-        ),
-        rationale=(
-            f"{step.name} had started and reported nothing more by then. That does not show whether it was "
-            "stuck or only slow."
-        ),
+        action=action,
+        rationale=rationale,
     )
 
 

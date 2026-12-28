@@ -77,7 +77,7 @@ curl -s "http://localhost:8000/api/v1/executions/exe_000000000000000000000000000
 | 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
 | 403 | `forbidden` | A viewer called an endpoint that is for the controller |
 | 404 | `not_found` | Unknown id, or unknown route; handing control to somebody who never joined this run |
-| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; any event on the `seq` that the run's timeout took; a controller link, an intervention or a change of control for one |
+| 409 | `execution_already_terminal` | A new non-log event for an execution that its agent has ended (for one that Ghostwatch timed out, see Event ingestion); a controller link, an intervention or a change of control for one |
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
 | 409 | `not_in_control` | Steering a run, handing control over or giving it up without having it. `details.controller` says who has control, or is `null` if nobody has |
 | 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
@@ -470,10 +470,16 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
 - `step.completed` or `step.failed` for a step that was never started in this execution, or has already
   ended, is a `422`. A step id can be started once.
 - After a terminal event, a new non-`log` event is a `409 execution_already_terminal`.
-- When Ghostwatch times a run out, its `execution.timed_out` event takes the next free `seq`. An agent that was only
-  slow uses that `seq` for its own next event. That event is refused with the same `409`, even if it is a `log`, and
-  is not stored. `details.rejected_seq` says which one it was. Later `log` events are stored.
-- The SDK then drops what was refused, logs one warning, and goes on sending only log lines.
+- When Ghostwatch times a run out, the agent may only have been slow or cut off, so **late events** are still stored, until
+  the agent reports its own end. After that, only `log` events are accepted again.
+  - Late step events start and end their steps, and count in `step_count`. The run itself stays as it ended: `status`,
+    `ended_at`, `duration_ms`, `error`, `output`, token totals, cost, anomalies and run control don't change.
+  - The timeout is an `execution.timed_out` event with the payload `{"ended_by": "ghostwatch"}` and the next free `seq`.
+    The agent doesn't know of it and uses that `seq` too, so its events from there on are stored **one higher** than it
+    sent them. Resending them is as safe as before. `details.rejected_seq` is always the number that was sent.
+  - When the agent's own end arrives, the run is investigated once more, with the late events as a fact.
+  - A run that was timed out before late events were kept has no such payload and still answers `409`. The SDK then drops
+    what was refused, logs one warning, and goes on sending only log lines.
 - A terminal event sets `ended_at`, `duration_ms` (from the client's timestamps, never negative), token
   totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or has an
   anomaly of `high` severity or above, including one raised while it was running. A completed run is not

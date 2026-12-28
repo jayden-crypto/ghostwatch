@@ -328,8 +328,13 @@ def apply_event(
     index: int,
     event: event_schemas.ControlEvent,
     received_at: datetime,
+    *,
+    is_late: bool = False,
 ) -> None:
-    """Contract §5 rules 7 and 8: confirm the interventions an event is about and follow its state."""
+    """Contract §5 rules 7 and 8: confirm the interventions an event is about and follow its state.
+
+    One that arrives after the run was timed out is only checked: `end_run` has closed the controls.
+    """
     if control is None:
         raise _invalid(index, "this execution is not controllable")
     rows = []
@@ -340,6 +345,8 @@ def apply_event(
         if row.action != EVENT_ACTION[event.type]:
             raise _invalid(index, f"{event.type} cannot refer to {intervention_id}, which is {row.action}")
         rows.append(row)
+    if is_late:
+        return
     control.revision += 1
 
     if isinstance(event, event_schemas.ControlInstructionRead):
@@ -380,7 +387,7 @@ def apply_event(
 def end_run(session: Session, control: models.RunControl, ended_at: datetime) -> None:
     """The run has ended: count a hold that was still open, and close what was never applied.
 
-    The state stays what it was, for good: no request and no control event is accepted any more.
+    The state stays what it was, for good: no request is accepted any more, and no event changes it.
     """
     control.revision += 1
     if control.held_since is not None:

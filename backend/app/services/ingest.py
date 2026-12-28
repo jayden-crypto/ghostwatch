@@ -17,7 +17,7 @@ from app.errors import ApiError, not_found
 from app.models import Anomaly, Event, Execution, Investigation, RunControl, Step
 from app.schemas import events as schemas
 from app.services import control as control_service
-from app.services import live, pricing
+from app.services import late_events, live, pricing
 from app.services import replay as replay_service
 from app.services.anomaly import engine as anomaly_engine
 from app.services.anomaly.rules import StaleInfo
@@ -54,8 +54,11 @@ def ingest_events(session: Session, execution_id: str, events: list[schemas.Inge
         if execution is None:
             raise not_found("Execution", execution_id)
 
-        new_events = _new_events_in_seq_order(session, execution_id, events)
-        investigation_id = _apply(session, execution, new_events) if new_events else None
+        timeout_seq = late_events.sweeper_timeout_seq(session, execution)
+        new_events = _new_events_in_seq_order(session, execution_id, events, timeout_seq)
+        investigation_id = (
+            _apply(session, execution, new_events, timeout_seq=timeout_seq) if new_events else None
+        )
         response = schemas.IngestResponse(
             accepted=len(new_events),
             duplicates=len(events) - len(new_events),
@@ -66,24 +69,30 @@ def ingest_events(session: Session, execution_id: str, events: list[schemas.Inge
 
 
 def _new_events_in_seq_order(
-    session: Session, execution_id: str, events: list[schemas.IngestEvent]
-) -> list[tuple[int, schemas.IngestEvent]]:
-    """(index in the request, event) for events whose seq is not stored yet, sorted by seq.
+    session: Session, execution_id: str, events: list[schemas.IngestEvent], timeout_seq: int | None
+) -> list[tuple[int, int, schemas.IngestEvent]]:
+    """(index in the request, seq to store it under, event) for events not stored yet, sorted by seq.
 
     A seq repeated inside the batch keeps its first occurrence. Duplicates are dropped before any
     other rule runs, so a retried batch is always safe to resend, even after the execution ended.
 
-    The sweeper's `execution.timed_out` takes the next free seq, and an agent that was only slow uses
-    that seq too. Its event is not a duplicate, and calling it one would lose it without a word.
+    `timeout_seq` is that of the sweeper's timeout, if it ended the run (see `late_events`). A sweeper's
+    timeout without the mark is not recognised as one. An agent's own event with its seq is refused then,
+    because it is not a duplicate, and calling it one would lose it without a word.
     """
+    seqs = {event.seq: late_events.stored_seq(event.seq, timeout_seq) for event in events}
     rows = session.execute(
         select(Event.seq, Event.type).where(
-            Event.execution_id == execution_id, Event.seq.in_({event.seq for event in events})
+            Event.execution_id == execution_id, Event.seq.in_(set(seqs.values()))
         )
     )
     stored: dict[int, str] = {seq: event_type for seq, event_type in rows}
     for event in sorted(events, key=lambda event: event.seq):
-        if stored.get(event.seq) == "execution.timed_out" and event.type != "execution.timed_out":
+        if (
+            timeout_seq is None
+            and stored.get(event.seq) == "execution.timed_out"
+            and event.type != "execution.timed_out"
+        ):
             raise ApiError(
                 409,
                 "execution_already_terminal",
@@ -91,10 +100,11 @@ def _new_events_in_seq_order(
                 "the timeout's own; the event was not stored.",
                 {"execution_status": "timed_out", "rejected_seq": event.seq},
             )
-    first_by_seq: dict[int, tuple[int, schemas.IngestEvent]] = {}
+    first_by_seq: dict[int, tuple[int, int, schemas.IngestEvent]] = {}
     for index, event in enumerate(events):
-        if event.seq not in stored:
-            first_by_seq.setdefault(event.seq, (index, event))
+        seq = seqs[event.seq]
+        if seq not in stored:
+            first_by_seq.setdefault(seq, (index, seq, event))
     return [first_by_seq[seq] for seq in sorted(first_by_seq)]
 
 
@@ -137,7 +147,7 @@ def time_out_if_stale(session: Session, execution_id: str, now: datetime) -> boo
             held=held_since is not None,
             last_poll_at=last_poll_at,
         )
-        _apply(session, execution, [(0, event)], stale=stale)
+        _apply(session, execution, [(0, event.seq, event)], stale=stale)
     session.commit()
     return True
 
@@ -145,20 +155,25 @@ def time_out_if_stale(session: Session, execution_id: str, now: datetime) -> boo
 def _apply(
     session: Session,
     execution: Execution,
-    new_events: list[tuple[int, schemas.IngestEvent]],
+    new_events: list[tuple[int, int, schemas.IngestEvent]],
     *,
     stale: StaleInfo | None = None,
+    timeout_seq: int | None = None,
 ) -> str | None:
-    """Store and apply the events. Returns the id of the investigation a terminal event queued, if any."""
+    """Store and apply the events. Returns the id of the investigation a terminal event queued, if any.
+
+    After the sweeper's timeout, until the agent reports its own end, late events are stored too. Their steps
+    start and end as usual, but the run stays as it ended: its status, times, totals, anomalies and controls.
+    """
     received_at = utcnow()
     investigation_id = None
     referenced = {
-        event.payload.step_id for _, event in new_events if isinstance(event.payload, _STEP_PAYLOADS)
+        event.payload.step_id for _, _, event in new_events if isinstance(event.payload, _STEP_PAYLOADS)
     }
     known_steps = {step.id: step for step in session.scalars(select(Step).where(Step.id.in_(referenced)))}
-    control_events = [event for _, event in new_events if isinstance(event, schemas.ControlEvent)]
+    control_events = [event for _, _, event in new_events if isinstance(event, schemas.ControlEvent)]
     control: RunControl | None = None
-    if control_events or any(event.type in TERMINAL_EVENT_STATUS for _, event in new_events):
+    if control_events or any(event.type in TERMINAL_EVENT_STATUS for _, _, event in new_events):
         control = control_service.lock_control(session, execution.id)
     known_interventions = (
         control_service.referenced_interventions(session, execution.id, control_events)
@@ -166,20 +181,24 @@ def _apply(
         else {}
     )
 
-    for index, event in new_events:
-        if execution.status != "running" and event.type != "log":
+    takes_late_events = timeout_seq is not None and not late_events.agent_has_ended(
+        session, execution.id, timeout_seq
+    )
+    for index, seq, event in new_events:
+        is_late = takes_late_events and seq > timeout_seq
+        if execution.status != "running" and event.type != "log" and not is_late:
             raise ApiError(
                 409,
                 "execution_already_terminal",
                 f"Execution {execution.id} is already {execution.status}; only log events are accepted.",
                 {"execution_status": execution.status, "rejected_seq": event.seq},
             )
-        payload = _stored_payload(event)
+        payload = _stored_payload(event) if stale is None else late_events.ENDED_BY_GHOSTWATCH
         session.add(
             Event(
                 id=ids.new_id(ids.EVENT),
                 execution_id=execution.id,
-                seq=event.seq,
+                seq=seq,
                 type=event.type,
                 timestamp=event.timestamp,
                 received_at=received_at,
@@ -191,7 +210,14 @@ def _apply(
         elif isinstance(event, schemas.StepCompleted | schemas.StepFailed):
             _end_step(execution, known_steps, index, event, payload)
         elif isinstance(event, schemas.ControlEvent):
-            control_service.apply_event(session, control, known_interventions, index, event, received_at)
+            control_service.apply_event(
+                session, control, known_interventions, index, event, received_at, is_late=is_late
+            )
+        elif event.type in TERMINAL_EVENT_STATUS and is_late:
+            # The agent is done, so everything it had to say is known now. Only then, because a report after
+            # every late batch would say little new, and with a paid model it costs money.
+            takes_late_events = False
+            investigation_id = investigation_engine.queue(session, execution, "auto_failure").id
         elif event.type in TERMINAL_EVENT_STATUS:
             if control is not None:
                 control_service.end_run(session, control, event.timestamp)

@@ -219,7 +219,7 @@ def test_an_execution_the_sweeper_times_out_is_investigated(
     assert (done["status"], done["report"]["root_cause"]["signature"]) == ("completed", "timeout_in_step")
     assert done["report"]["failing_step_id"] == step
     assert done["report"]["root_cause"]["statement"] == (
-        "Step 1 web_search had not finished when the execution timed out."
+        "Step 1 web_search had not reported its end when the execution timed out."
     )
     assert engine.run_queued(lambda: contextlib.nullcontext(db_session)) == 0
 

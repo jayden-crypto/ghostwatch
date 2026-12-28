@@ -15,6 +15,7 @@ from app.services.anomaly import thresholds
 from app.services.evidence import evidence_item, json_excerpt
 from app.services.executions import tokens_total
 from app.services.investigation.context import InvestigationContext
+from app.services.late_events import LateReport
 
 PRECEDING_STEPS = 3
 MAX_EVIDENCE_PER_FACT = 10
@@ -140,6 +141,44 @@ def _describe_intervention(row: Intervention, name: str) -> str:
     return f"{json.dumps(name, ensure_ascii=False)} (name not verified) {_ASKED[row.action]}. {became}"
 
 
+def _add_late_report(facts: FactSet, late: LateReport) -> None:
+    """What reached Ghostwatch after the timeout. When the agent did it is another matter: it may have been
+    slow, or it may have been cut off and have sent it all at once."""
+    count = len(late.events)
+    sentences = [
+        f"Ghostwatch received {count} more event{'' if count == 1 else 's'} from the agent after the timeout."
+    ]
+    for step in list(late.ended.values())[:PRECEDING_STEPS]:
+        how = "completed" if step.status == "completed" else f"failed with {error_text(step.error)}"
+        sentences.append(f"{step_label(step)} {how}, {step.duration_ms} ms after it had started.")
+    if (more := len(late.ended) - PRECEDING_STEPS) > 0:
+        sentences.append(f"{more} more of the open steps ended.")
+    if new := len(late.started):
+        sentences.append(f"{new} more step{'' if new == 1 else 's'} started.")
+    end = late.end
+    sentences.append(
+        f"The agent reported the run as {end.type.removeprefix('execution.').replace('_', ' ')}."
+        if end is not None
+        else "The agent has not reported an end of the run."
+    )
+    shown = [event for event in late.events if event.step_id in late.ended or event is end] or late.events[:1]
+    facts.add(
+        "late_report",
+        " ".join(sentences),
+        [
+            evidence_item(
+                "event",
+                "Received after the timeout"
+                + (f": {step_label(late.ended[event.step_id])}" if event.step_id in late.ended else ""),
+                ref_id=event.id,
+                field="type",
+                observed=event.type,
+            )
+            for event in shown
+        ],
+    )
+
+
 def build_facts(context: InvestigationContext) -> FactSet:
     execution, steps = context.execution, context.steps
     facts = FactSet(failing_step=find_failing_step(execution, steps))
@@ -148,7 +187,7 @@ def build_facts(context: InvestigationContext) -> FactSet:
     facts.add(
         "outcome",
         f"Execution of {context.agent_slug} ended with status {execution.status} after "
-        f"{execution.duration_ms} ms and {execution.step_count} steps.",
+        f"{execution.duration_ms} ms and {len(steps)} steps.",
         [
             evidence_item(
                 "execution",
@@ -202,11 +241,11 @@ def build_facts(context: InvestigationContext) -> FactSet:
     elif failing is not None:
         facts.add(
             "failing_step",
-            f"{step_label(failing)} had started and was still running when the execution timed out.",
+            f"{step_label(failing)} had started and had not reported its end when the execution timed out.",
             [
                 evidence_item(
                     "step",
-                    f"Status of {step_label(failing)}",
+                    f"Status of {step_label(failing)} at the timeout",
                     ref_id=failing.id,
                     field="status",
                     observed="running",
@@ -215,7 +254,7 @@ def build_facts(context: InvestigationContext) -> FactSet:
         )
 
     # Outputs just before the failure (or before the end), plus the nearest tool output further back.
-    anchor = failing.ordinal if failing is not None else execution.step_count + 1
+    anchor = failing.ordinal if failing is not None else len(steps) + 1
     before = [step for step in steps if step.ordinal < anchor]
     window = before[-PRECEDING_STEPS:]
     nearest_tool = next(
@@ -390,7 +429,7 @@ def build_facts(context: InvestigationContext) -> FactSet:
         )
         facts.add(
             "baseline",
-            f"This execution took {execution.duration_ms} ms over {execution.step_count} steps{own_time}. Over "
+            f"This execution took {execution.duration_ms} ms over {len(steps)} steps{own_time}. Over "
             f"the {baseline.runs} completed runs of {context.agent_slug} in its baseline, the median duration is "
             f"{baseline.duration_median:g} ms (p95 {baseline.duration_p95} ms) and the largest step count is "
             f"{baseline.max_step_count}.",
@@ -400,7 +439,7 @@ def build_facts(context: InvestigationContext) -> FactSet:
                     f"This execution compared with {baseline.runs} completed runs",
                     observed={
                         "duration_ms": execution.duration_ms,
-                        "step_count": execution.step_count,
+                        "step_count": len(steps),
                         "tokens_total": tokens,
                         **(asdict(uncounted) if uncounted.total_ms else {}),
                     },
@@ -423,6 +462,9 @@ def build_facts(context: InvestigationContext) -> FactSet:
         facts.gaps.append("No step recorded the failure, so it happened outside any instrumented step.")
     if any(isinstance(step.output, dict) and step.output.get("_truncated") is True for step in steps):
         facts.gaps.append("At least one step output was larger than 64 KB and is stored only as a preview.")
+
+    if context.late is not None:
+        _add_late_report(facts, context.late)
 
     # Context only: no signature reads these, so what people did never confirms a root cause.
     for row, name in context.interventions[-MAX_INTERVENTIONS:]:
