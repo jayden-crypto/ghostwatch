@@ -255,9 +255,12 @@ def test_names_are_checked(
     assert response.json()["error"]["details"][0]["loc"] == ["body", "display_name"]
 
 
-@pytest.mark.parametrize(
-    "char", ["\n", "\t", "\x1b", "\x7f", "\x85", "\u2028", "\u2029", "\u202a", "\u202e", "\u202c", "\u2066", "\u2069"]
-)  # fmt: skip
+BREAKS_UP_TEXT = [
+    "\n", "\t", "\x1b", "\x7f", "\x85", "\u2028", "\u2029", "\u202a", "\u202e", "\u202c", "\u2066", "\u2069",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("char", BREAKS_UP_TEXT)
 def test_a_name_cannot_break_up_or_turn_around_the_text_it_is_shown_in(
     db_client: TestClient, gateway: FastAPI, execution: Execution, char: str
 ) -> None:
@@ -268,6 +271,19 @@ def test_a_name_cannot_break_up_or_turn_around_the_text_it_is_shown_in(
         ["body", "display_name"],
         "A name can't contain line breaks, control characters or characters that change the text direction.",
     )
+
+
+@pytest.mark.parametrize("char", BREAKS_UP_TEXT)
+def test_a_link_label_is_checked_like_a_name(db_client: TestClient, execution: Execution, char: str) -> None:
+    links = f"/api/v1/executions/{execution.id}/share-links"
+    response = db_client.post(links, json={"role": "viewer", "label": f"On{char}call"})
+    assert_error(response, 422, "validation_error")
+    (detail,) = response.json()["error"]["details"]
+    assert (detail["loc"], detail["msg"]) == (
+        ["body", "label"],
+        "A label can't contain line breaks, control characters or characters that change the text direction.",
+    )
+    assert db_client.get(links).json()["items"] == []
 
 
 @pytest.mark.parametrize(
@@ -281,6 +297,7 @@ def test_names_from_any_language_are_fine(
     response = join(browser(gateway), mint(db_client, execution).token, name)
     assert response.status_code == 200, response.text
     assert response.json()["participant"]["display_name"] == name
+    assert mint(db_client, execution, label=name).link.label == name
 
 
 # What a participant sees and does
