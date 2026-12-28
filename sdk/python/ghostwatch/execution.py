@@ -241,7 +241,11 @@ class Execution:
             self.replay = session
             self.replay_of = session.original["id"]
             self.replay_id = session.replay_id
-        self._start_control()
+        # A replay re-runs a recording, so nobody steers it. Without init() there is nothing to poll.
+        self.controllable = self.controllable and self.replay_of is None and self._sdk.initialised
+        self._open()
+        if self.controllable:
+            self._start_control()
         return self
 
     def __exit__(
@@ -259,14 +263,16 @@ class Execution:
 
     # -- internals -----------------------------------------------------------------------------
 
+    def _open(self) -> None:
+        """Show the run in Ghostwatch at once. Otherwise one that hangs before its first step never appears."""
+        try:
+            self._sdk.transport.open(self)
+        except Exception:
+            self._sdk.warn_once("could not open the run early; it appears with its first event")
+
     def _start_control(self) -> None:
-        # A replay re-runs a recording, so nobody steers it. Without init() there is nothing to poll.
-        self.controllable = self.controllable and self.replay_of is None and self._sdk.initialised
-        if not self.controllable:
-            return
         try:
             control = ControlSession(self, **self._limits)
-            self._sdk.transport.open(self)
             control.start()
             self._control = control
         except Exception:

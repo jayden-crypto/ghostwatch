@@ -52,7 +52,6 @@ def test_an_agent_that_breaks_gives_no_result(
     out = capsys.readouterr().out
     assert "NO RESULT for same_call_6_times (new): Ghostwatch did not accept its runs" in out
     assert "NO RESULT for same_call_6_times (known): Ghostwatch did not accept the agent's history" in out
-    assert "not recorded" not in out
 
 
 def test_it_needs_a_backend_that_was_named_on_purpose(

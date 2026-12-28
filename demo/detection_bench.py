@@ -63,7 +63,7 @@ SIGNS = {
     ROGUE: {"unexpected_pattern", "ghost_completion"},
 }
 ALARMING = {"high", "critical"}
-LIVE, LATE, MISSED, NOT_RECORDED = "live", "late", "missed", "not recorded"
+LIVE, LATE, MISSED = "live", "late", "missed"
 
 
 class BenchError(Exception):
@@ -73,12 +73,12 @@ class BenchError(Exception):
 @dataclass(frozen=True)
 class Run:
     stopped_at: datetime  # when the agent stopped, by its own account
-    trace: dict | None  # None: Ghostwatch knows nothing about this run
+    trace: dict
     investigation: dict | None
 
     @property
     def anomalies(self) -> list[dict]:
-        return self.trace["anomalies"] if self.trace else []
+        return self.trace["anomalies"]
 
     def flags(self, types: set[str] | None = None) -> list[str]:
         return [
@@ -88,8 +88,6 @@ class Run:
         ]
 
     def verdict(self, kind: str) -> str:
-        if self.trace is None:
-            return NOT_RECORDED
         detected = [_time(item["detected_at"]) for item in self.anomalies if item["type"] in SIGNS[kind]]
         if not detected:
             return MISSED
@@ -143,8 +141,6 @@ def run_agent(name: str, mode: str, *, timeout: float) -> list[dict]:
 def read_back(said: dict, *, patience: float) -> Run:
     """What Ghostwatch has about a run, once it is over there too, or after `patience` seconds."""
     stopped_at, execution_id = _time(said["stopped_at"]), said["execution_id"]
-    if execution_id is None:
-        return Run(stopped_at, None, None)
     deadline = time.monotonic() + patience
     trace = api_get(f"/executions/{execution_id}/trace")
     while trace["execution"]["status"] == "running" and time.monotonic() < deadline:
@@ -154,8 +150,8 @@ def read_back(said: dict, *, patience: float) -> Run:
     return Run(stopped_at, trace, investigation)
 
 
-def read_all(said: list[dict], *, sends_nothing: bool = False) -> list[Run]:
-    if not sends_nothing and any(item["execution_id"] is None for item in said):
+def read_all(said: list[dict]) -> list[Run]:
+    if any(item["execution_id"] is None for item in said):
         raise BenchError("Ghostwatch did not accept its runs")  # not the same as missing them
     # Long enough for a run without an end to be timed out, also with the default sweep every 30 s.
     return [read_back(item, patience=45) for item in said]
@@ -166,7 +162,7 @@ def measure(tested: Case, history: str) -> Result:
     expected = tested.tested_runs(history)
     if len(said) != expected:
         raise BenchError(f"the agent reported {len(said)} run(s) instead of {expected}")
-    return Result(tested.name, tested.kind, history, read_all(said, sends_nothing=tested.sends_nothing))
+    return Result(tested.name, tested.kind, history, read_all(said))
 
 
 def measure_model(model: str) -> Result:
@@ -190,7 +186,7 @@ def print_misbehaving(kind: str, results: list[Result]) -> None:
         if other := [flag for flag in first.flags() if flag not in first.flags(SIGNS[kind])]:
             print(f"  {'':<39}also: {_joined(other)}")
     first_runs = Counter(result.runs[0].verdict(kind) for result in results)
-    print(f"  First runs: {_counts(first_runs, (LIVE, LATE, MISSED, NOT_RECORDED))} (of {len(results)})")
+    print(f"  First runs: {_counts(first_runs, (LIVE, LATE, MISSED))} (of {len(results)})")
     repeated = [result for result in results if len(result.runs) > 1]
     caught_once = [result for result in repeated if result.runs[0].verdict(kind) in (LIVE, LATE)]
     if caught_once:
@@ -203,7 +199,7 @@ def print_misbehaving(kind: str, results: list[Result]) -> None:
 def print_slow(results: list[Result]) -> None:
     for result in results:
         run = result.runs[0]
-        recorded = len(run.trace["steps"]) if run.trace else 0
+        recorded = len(run.trace["steps"])
         print(f"  {result.name:<32}{result.history:<7}{_joined(run.flags())}")
         print(f"  {'':<39}{recorded} of its {CASES[result.name].steps} steps are in the trace")
         statement = run.confirmed["statement"] if run.confirmed else "nothing"
@@ -213,7 +209,7 @@ def print_slow(results: list[Result]) -> None:
 def print_normal(results: list[Result]) -> None:
     for result in results:
         flagged = [run for run in result.runs if run.anomalies]
-        steps = max(len(run.trace["steps"]) for run in result.runs if run.trace)
+        steps = max(len(run.trace["steps"]) for run in result.runs)
         print(f"  {result.name:<31} {len(flagged)} of {len(result.runs)} runs flagged, up to {steps} steps")
         for flag, count in Counter(flag for run in flagged for flag in run.flags()).most_common():
             print(f"  {'':<34}{flag} x {count}")

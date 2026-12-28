@@ -144,8 +144,11 @@ that was built are in `backend/PROGRESS.md`.
   logs its progress during one long step. An agent that hangs while something keeps logging is caught by its duration, unless
   the run is controllable: that case stays open.
 
-**RJ6. Open the run at once.** `Transport.open` already creates a run before its first event, for controllable runs. Use it
-for every run. A hang before the first step then shows up as `running`, and the sweeper ends it.
+**RJ6. Open the run at once (built).** `Transport.open` already created a run before its first event, for controllable runs.
+Now every run uses it. A hang before the first step shows up as `running`, and the sweeper ends it.
+- The other side of it: an agent that loads for longer than `timeout_ms` inside `gw.execution` is now timed out. Before, its
+  run only began to exist with its first event.
+- An outage while a run has no events yet doesn't count towards the five attempts after which the SDK gives a run up.
 
 **RJ7. Bad runs don't become normal.**
 - A run with an anomaly of medium or above stays out of the baseline until somebody marks that anomaly `expected`.

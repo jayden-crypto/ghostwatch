@@ -262,7 +262,6 @@ class Case:
     vanishes: bool = False
     needs_history: bool = False  # without earlier runs, nobody could tell that this one is wrong
     takes_minutes: bool = False
-    sends_nothing: bool = False  # it never gets as far as sending something, so there may be no execution
     steps: int | None = None  # how many it really takes, where the bench checks that
 
     @property
@@ -549,7 +548,7 @@ def hangs_between_steps(run: gw.Execution) -> None:
     vanish(run)
 
 
-@case(HANG, timeout_ms=SHORT_TIMEOUT_MS, vanishes=True, sends_nothing=True)
+@case(HANG, timeout_ms=SHORT_TIMEOUT_MS, vanishes=True)
 def hangs_before_the_first_step(run: gw.Execution) -> None:
     time.sleep(HANG_SECONDS)
     vanish(run)

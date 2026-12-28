@@ -153,6 +153,9 @@ def execution(
 ) -> Execution:
     """Start recording one run: `with ghostwatch.execution(input=...) as run:`.
 
+    The run appears in Ghostwatch at once. One that then sends nothing for `config.timeout_ms` (default
+    300000) is timed out, also while it is still loading: put slow loading before the `with`, or raise it.
+
     `config={"limits": {"max_steps": 40, "max_tokens": 50_000, "max_duration_ms": 60_000}}` declares ceilings
     for the run, any of the three. Going over one is flagged in Ghostwatch, also while the run goes on.
     It does not stop the agent.
