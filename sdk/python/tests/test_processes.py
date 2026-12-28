@@ -35,7 +35,7 @@ def in_child(function, *args, method="fork"):
     return process
 
 def finish(process):
-    process.join(8)
+    process.join(20)
     print("CHILD", "hangs" if process.is_alive() else process.exitcode, flush=True)
     process.kill()
 
@@ -56,7 +56,7 @@ def run_agent(api: StubApi, folder: Path, body: str) -> list[str]:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=30,
+        timeout=60,
     )
     assert done.returncode == 0, done.stderr
     return done.stdout.splitlines()

@@ -2,7 +2,7 @@
 
 import json
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -425,6 +425,34 @@ def test_a_number_that_json_does_not_have_is_kept_as_text(
     trace = db_client.get(f"/api/v1/executions/{execution['id']}/trace").json()
     text = str(float(number))
     assert (trace["execution"]["input"], trace["steps"][0]["input"]) == ({"score": text}, text)
+
+
+def test_a_run_whose_clock_was_set_while_it_ran(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    """A device without a battery for its clock starts in 1970 and learns the time from the network."""
+    execution = make_execution(
+        db_session, make_agent(db_session), started_at=datetime(1970, 1, 1, tzinfo=UTC)
+    )
+    step = new_step_id()
+    events = [
+        {**ev.step_started(1, step), "timestamp": "1970-01-01T00:00:01.000Z"},
+        ev.step_completed(2, step, 10, tokens_input=2**31 - 2),
+        ev.step_started(3, other := new_step_id(), 20),
+        ev.step_completed(4, other, 30, tokens_input=2**31 - 2),
+        ev.execution_completed(5, 40),
+    ]
+    response = post_events(db_client, auth, execution.id, events)
+    assert response.status_code == 202, response.text
+
+    trace = db_client.get(f"/api/v1/executions/{execution.id}/trace").json()
+    took = (T0 - execution.started_at) // timedelta(milliseconds=1)
+    assert took > 2**40
+    assert trace["execution"]["duration_ms"] == took + 40
+    assert trace["execution"]["tokens_input"] == 2**32 - 4
+    assert trace["steps"][0]["duration_ms"] == took - 1000 + 10
+    agent = db_client.get(f"/api/v1/agents/{execution.agent_id}").json()
+    assert agent["stats"]["avg_duration_ms"] == took + 40
 
 
 TOO_LARGE = 2**31 - 1  # an integer column holds it, but after a timeout a seq is stored one higher

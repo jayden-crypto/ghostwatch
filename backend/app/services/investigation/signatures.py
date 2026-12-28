@@ -12,7 +12,7 @@ from app.models import Step
 from app.services.anomaly.blocked import is_blocked
 from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from app.services.investigation.context import InvestigationContext
-from app.services.investigation.facts import FactSet, error_text, step_label
+from app.services.investigation.facts import MAX_EVIDENCE_PER_FACT, FactSet, error_text, step_label
 
 
 @dataclass(frozen=True)
@@ -80,32 +80,39 @@ def missing_key_in_upstream_output(context: InvestigationContext, facts: FactSet
 
 
 def retry_exhaustion(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
-    """The final attempt of a retried step failed, and the execution failed."""
+    """The final attempt of a retried step failed, and the execution failed.
+
+    Only the attempts since the step last completed count: an agent that works through a list calls the same
+    tool for every item.
+    """
     step = facts.failing_step
     if step is None or step.status != "failed" or step.attempt < 2 or context.execution.status != "failed":
         return None
     if is_blocked(step):
         return None  # a pause refused the call, so this attempt never ran
-    attempts = [s for s in context.steps if s.name == step.name and not is_blocked(s)]
-    if attempts[-1] is not step or any(s.status == "completed" for s in attempts):
+    calls = [s for s in context.steps if s.name == step.name and not is_blocked(s)]
+    last_completed = max((i for i, s in enumerate(calls) if s.status == "completed"), default=-1)
+    attempts = calls[last_completed + 1 :]
+    if len(attempts) < 2 or attempts[-1] is not step:
         return None
+    since = " since it last completed" if last_completed >= 0 else ""
     return SignatureMatch(
         signature="retry_exhaustion",
         statement=(
-            f"{step.name} failed on all {len(attempts)} attempts; the last one ({step_label(step)}) failed "
+            f"{step.name} failed on all {len(attempts)} attempts{since}; the last one ({step_label(step)}) failed "
             f"with {error_text(step.error)}, and the execution failed."
         ),
         reasoning=(
-            f"Signature retry_exhaustion: the step was retried, no attempt completed, and the final attempt "
+            f"Signature retry_exhaustion: the step was retried, no attempt{since} completed, and the final attempt "
             f"(attempt {step.attempt}) failed. The attempt history is read from the recorded steps."
         ),
         supporting_fact_ids=facts.cite(f"retry:{step.name}", "failing_step"),
-        step_ids=[s.id for s in attempts],
+        step_ids=[s.id for s in attempts[-MAX_EVIDENCE_PER_FACT:]],
         action=(
             f"Find out why {step.name} keeps failing before raising its retry budget; "
             "add backoff between attempts."
         ),
-        rationale=f"Every one of the {len(attempts)} attempts failed, so retrying alone did not help.",
+        rationale=f"Every one of the {len(attempts)} attempts{since} failed, so retrying alone did not help.",
     )
 
 

@@ -688,6 +688,23 @@ def test_an_agents_metadata_may_be_anything(api: StubApi) -> None:
     assert types(api.events()) == ["execution.completed"]
 
 
+def test_a_large_value_is_cut_before_it_waits_in_memory(sdk: StubApi) -> None:
+    text = "é" * 100_000
+    with gw.execution(input={"text": text}) as run:
+        with run.step("read", input=[text]) as step:
+            step.output = text
+        run.output = {"text": "short"}
+    gw.flush()
+    started, completed, ended = sdk.events()
+    marker = {"_truncated": True, "original_bytes": 200_002, "preview": "é" * 2000}
+    assert completed["payload"]["output"] == marker
+    assert started["payload"]["input"] == {**marker, "original_bytes": 200_004, "preview": '["' + "é" * 1998}
+    (created,) = [body for path, body, _ in sdk.requests if path == "/executions"]
+    assert created["input"]["original_bytes"] == 200_011
+    assert ended["payload"]["output"] == {"text": "short"}
+    assert step.output == text  # only the copy that is sent is cut
+
+
 def test_a_decorator_that_hides_an_async_tool_is_named(
     sdk: StubApi, caplog: pytest.LogCaptureFixture
 ) -> None:
