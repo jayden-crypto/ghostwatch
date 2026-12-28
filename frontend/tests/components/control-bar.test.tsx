@@ -1,13 +1,19 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/errors";
 import type { ShareApi } from "@/lib/api/share-client";
-import type { Intervention, RunControl, ShareSession } from "@/lib/api/types";
+import type { ID, Intervention, RunControl, ShareSession } from "@/lib/api/types";
+import type { Lease } from "@/lib/live/handover";
 import { fixtures } from "@/mocks/fixtures";
 
-const share = { createIntervention: vi.fn<ShareApi["createIntervention"]>() };
+const share = {
+  createIntervention: vi.fn<ShareApi["createIntervention"]>(),
+  requestControl: vi.fn<ShareApi["requestControl"]>(),
+  handOff: vi.fn<ShareApi["handOff"]>(),
+  releaseControl: vi.fn<ShareApi["releaseControl"]>(),
+};
 vi.mock("@/lib/api/share-client", () => ({ shareApi: share }));
 const { ControlBar } = await import("@/components/live/control-bar");
 
@@ -15,6 +21,7 @@ const SESSION: ShareSession = fixtures["share.session"];
 const ME = SESSION.participant;
 const CONTROL: RunControl = { ...fixtures["control.get"], state: "running", controller: ME };
 const INSTRUCTION: Intervention = fixtures["share.interventions"].items[0];
+const SAM = { ...ME, id: "ptc_00000000000000000000000000000009", display_name: "Sam" };
 
 function bar({
   session = SESSION,
@@ -22,7 +29,11 @@ function bar({
   instructions = [] as Intervention[],
   ended = false,
   onSent = vi.fn(),
+  onControl = vi.fn(),
+  onCheckAway = vi.fn(),
   instructionsError = null as unknown,
+  lease = null as Lease | null,
+  presentIds = null as ReadonlySet<ID> | null,
 } = {}) {
   render(
     <ControlBar
@@ -35,9 +46,13 @@ function bar({
       onRetryInstructions={() => {}}
       ended={ended}
       onSent={onSent}
+      onControl={onControl}
+      lease={lease}
+      presentIds={presentIds}
+      onCheckAway={onCheckAway}
     />,
   );
-  return { onSent };
+  return { onSent, onControl, onCheckAway };
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -45,6 +60,9 @@ const region = () => screen.getByRole("region", { name: "Run control" });
 
 beforeEach(() => {
   share.createIntervention.mockReset().mockResolvedValue(fixtures["interventions.create.pause"]);
+  share.requestControl.mockReset().mockResolvedValue(CONTROL);
+  share.handOff.mockReset().mockResolvedValue({ ...CONTROL, controller: SAM });
+  share.releaseControl.mockReset().mockResolvedValue({ ...CONTROL, controller: null });
 });
 
 describe("ControlBar", () => {
@@ -87,12 +105,101 @@ describe("ControlBar", () => {
     expect(screen.queryByLabelText("Instruction for the agent")).not.toBeInTheDocument();
   });
 
-  it("gives no buttons to someone on a controller link who does not have control", () => {
-    const other = { ...ME, id: "ptc_00000000000000000000000000000009", display_name: "Sam" };
-    bar({ control: { ...CONTROL, controller: other } });
+  it("lets someone on a controller link without control ask for it, and shows the answer", async () => {
+    const { onControl } = bar({ control: { ...CONTROL, controller: SAM } });
     expect(region()).toHaveTextContent("Sam (name not verified) has control.");
-    expect(region()).toHaveTextContent(/Taking over control isn't implemented yet/);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    await userEvent.click(button("Ask for control"));
+    expect(share.requestControl).toHaveBeenCalledTimes(1);
+    expect(onControl).toHaveBeenCalledWith(CONTROL);
+  });
+
+  it("says when you asked, and doesn't offer to ask again", () => {
+    const control = { ...CONTROL, controller: SAM, control_requests: [{ participant: ME, requested_at: "2026-11-15T17:00:00.000Z" }] };
+    bar({ control });
+    expect(region()).toHaveTextContent("You asked for control. Sam (name not verified) can hand it to you.");
+    expect(screen.queryByRole("button", { name: "Ask for control" })).not.toBeInTheDocument();
+  });
+
+  it("offers to take control when nobody has it", async () => {
+    bar({ control: { ...CONTROL, controller: null } });
+    expect(region()).toHaveTextContent("Nobody has control. You can take it.");
+    await userEvent.click(button("Take control"));
+    expect(share.requestControl).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts down once the controller may be away, and only takes when an answer says they are", () => {
+    const control = { ...CONTROL, controller: SAM };
+    bar({ control, lease: { ms: 30_000, receivedAt: Date.now() } });
+    expect(region()).not.toHaveTextContent(/may be away/);
+    cleanup();
+    bar({ control, lease: { ms: 12_000, receivedAt: Date.now() } });
+    expect(region()).toHaveTextContent("Sam (name not verified) may be away. You can take control in 0:12.");
+    expect(screen.queryByRole("button", { name: "Take control" })).not.toBeInTheDocument();
+    cleanup();
+    bar({ control, lease: { ms: 0, receivedAt: Date.now() } });
+    expect(region()).toHaveTextContent("Sam (name not verified) is away. You can take control.");
+    expect(button("Take control")).toBeEnabled();
+  });
+
+  it("asks for a new heartbeat when the count reaches 0, and offers nothing until it answers", () => {
+    const receivedAt = Date.now() - 6_000;
+    const { onCheckAway } = bar({ control: { ...CONTROL, controller: SAM }, lease: { ms: 5_000, receivedAt } });
+    expect(region()).toHaveTextContent("Sam (name not verified) may be away. Checking…");
+    expect(screen.queryByRole("button", { name: "Take control" })).not.toBeInTheDocument();
+    expect(onCheckAway).toHaveBeenCalledWith(receivedAt);
+  });
+
+  it("hands control to somebody who asked and is here, and hides a request answered Not now", async () => {
+    const lee = { ...SAM, id: "ptc_00000000000000000000000000000010", display_name: "Lee" };
+    const control = {
+      ...CONTROL,
+      control_requests: [
+        { participant: SAM, requested_at: "2026-11-15T17:00:00.000Z" },
+        { participant: lee, requested_at: "2026-11-15T17:00:01.000Z" },
+      ],
+    };
+    const { onControl } = bar({ control, presentIds: new Set([ME.id, SAM.id]) });
+    const [sam, away] = screen.getAllByTestId("control-request");
+    expect(away).toHaveTextContent("They aren't here right now");
+    expect(within(away).queryByRole("button", { name: /Hand off/ })).not.toBeInTheDocument();
+    await userEvent.click(within(away).getByRole("button", { name: "Not now" }));
+    expect(screen.getAllByTestId("control-request")).toHaveLength(1);
+    await userEvent.click(within(sam).getByRole("button", { name: "Hand off to Sam" }));
+    expect(share.handOff).toHaveBeenCalledWith(SAM.id);
+    expect(onControl).toHaveBeenCalledWith({ ...CONTROL, controller: SAM });
+  });
+
+  it("gives up control at once while running, and warns first while the run is held", async () => {
+    bar();
+    await userEvent.click(button("Give up control"));
+    expect(share.releaseControl).toHaveBeenCalledTimes(1);
+    cleanup();
+    bar({ control: { ...CONTROL, state: "paused" } });
+    await userEvent.click(button("Give up control"));
+    expect(screen.getByRole("alert")).toHaveTextContent("nobody can resume it until somebody takes control");
+    expect(share.releaseControl).toHaveBeenCalledTimes(1);
+    await userEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Give up control" }));
+    expect(share.releaseControl).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows no error when a retried release finds control already given up", async () => {
+    share.releaseControl
+      .mockRejectedValueOnce(new ApiError("network_error", "no answer"))
+      .mockRejectedValueOnce(new ApiError("not_in_control", "nobody", 409, { controller: null }));
+    const { onSent } = bar();
+    await userEvent.click(button("Give up control"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trying again is safe.");
+    await userEvent.click(button("Try again"));
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says who has control when a hand-off is refused for not having it", async () => {
+    share.handOff.mockRejectedValueOnce(new ApiError("not_in_control", "taken", 409, { controller: { ...SAM, display_name: "Kim" } }));
+    bar({ control: { ...CONTROL, control_requests: [{ participant: SAM, requested_at: "2026-11-15T17:00:00.000Z" }] }, presentIds: new Set([SAM.id]) });
+    await userEvent.click(button("Hand off to Sam"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You don't have control any more: Kim (name not verified) has it.");
   });
 
   it("turns off once the run has ended, whatever the state says", () => {
@@ -114,6 +221,10 @@ describe("ControlBar", () => {
         onRetryInstructions={() => {}}
         ended={false}
         onSent={() => {}}
+        onControl={() => {}}
+        lease={null}
+        presentIds={null}
+        onCheckAway={() => {}}
       />,
     );
     expect(container).toBeEmptyDOMElement();
