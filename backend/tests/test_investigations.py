@@ -97,8 +97,8 @@ def test_a_failed_execution_is_investigated_automatically_and_confirmed(
     assert report["root_cause"] == {
         "status": "confirmed",
         "statement": (
-            "Step 2 parse_results read the key 'results', which the output of Step 1 web_search (tool web_search) "
-            "does not contain. That output's keys are: data, meta."
+            "Step 2 parse_results failed because the key 'results' was missing. The output of the last completed tool "
+            "call before it, Step 1 web_search (tool web_search), has no such key. Its keys are: data, meta."
         ),
         "hypothesis_id": "H1",
         "signature": "missing_key_in_upstream_output",

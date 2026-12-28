@@ -268,12 +268,22 @@ def test_missing_key_in_upstream_output_matches_the_schema_change() -> None:
     match = signatures.missing_key_in_upstream_output(ctx, facts)
     assert match.signature == "missing_key_in_upstream_output"
     assert match.statement == (
-        "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) "
-        "does not contain. That output's keys are: data, meta."
+        "Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool "
+        "call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta."
     )
     assert match.supporting_fact_ids == ["F3", "F5"]  # the failing step and the tool output
     assert match.step_ids == [ctx.steps[1].id, ctx.steps[2].id]
-    assert "data, meta" in match.action
+    # The recording shows neither that the step read this output nor that the output ever had the key.
+    assert match.reasoning.endswith(
+        "They do not show that the step read this output, or whether the output ever had the key."
+    )
+    assert match.action == (
+        "Check where parse_results reads the key 'results'. If it is in the output of web_search (keys: data, meta), "
+        "make parse_results handle that shape, or pin the response format of web_search."
+    )
+    assert match.rationale == (
+        "parse_results needed the key 'results', and the recorded output of web_search does not have it."
+    )
     assert matched(ctx) == ["missing_key_in_upstream_output"]
 
 
@@ -347,7 +357,7 @@ def test_missing_key_handles_integer_keys_and_uses_the_nearest_tool() -> None:
     ]
     ctx = context("failed", steps, error=error)
     match = signatures.missing_key_in_upstream_output(ctx, build_facts(ctx))
-    assert "read the key 3" in match.statement and "Step 2 lookup" in match.statement
+    assert "the key 3 was missing" in match.statement and "Step 2 lookup" in match.statement
     assert len(match.supporting_fact_ids) == 2  # the tool output is a fact even though it is 4 steps back
 
 
