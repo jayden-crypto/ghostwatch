@@ -42,7 +42,9 @@ router = APIRouter(prefix="/share")
 
 def _link(request: Request, session: SessionDep) -> models.ShareLink:
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    return share.link_for_token(session, token if scheme.lower() == "bearer" else None)
+    link = share.link_for_token(session, token if scheme.lower() == "bearer" else None)
+    session.commit()  # gives the database connection back: the body is read next, and may take any time to come
+    return link
 
 
 def _seat(request: Request, session: SessionDep) -> share.Seat:

@@ -11,11 +11,16 @@ const SHARE_PREFIXES = ["/_next/static/", "/api/v1/share/"];
 /**
  * Whether a raw request target (path and query, as the HTTP request line has it) is served. Anything
  * encoded or relative (`%2e`, `%2f`, `%5c`, `..`, `.`, a backslash) is refused, so no other spelling
- * of a dashboard path can pass the list.
+ * of a dashboard path can pass the list. So is anything that isn't valid percent-encoding.
  */
 export function isServedWhenShareOnly(target: string): boolean {
   const pathname = target.split("?")[0];
   if (/%2e|%2f|%5c|\\|\/\.\.?(\/|$)|\/\//i.test(pathname)) return false;
+  try {
+    decodeURIComponent(pathname);
+  } catch {
+    return false;
+  }
   return SHARE_PATHS.has(pathname) || SHARE_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
