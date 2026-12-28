@@ -727,4 +727,4 @@ def test_an_investigation_lists_what_people_did(run: Run) -> None:
         (resume.id, "confirmed", None),
         (late.id, "not_applied", "Post it in the support channel as well."),
     ]
-    assert (report.root_cause.status, report.hypotheses) == ("insufficient_evidence", [])
+    assert (report.root_cause.status, report.hypotheses) == ("no_problem_found", [])

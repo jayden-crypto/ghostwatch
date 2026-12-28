@@ -308,9 +308,7 @@ def test_manual_investigation_lifecycle(
 
     done = latest(db_client, execution.id)  # the background task has run
     assert (done["id"], done["status"]) == (first.json()["id"], "completed")
-    assert (
-        done["report"]["root_cause"]["status"] == "insufficient_evidence"
-    )  # nothing went wrong, and it says so
+    assert done["report"]["root_cause"]["status"] == "no_problem_found"  # nothing went wrong, and it says so
     assert done["report"]["hypotheses"] == []
 
     again = db_client.post(f"/api/v1/investigations/{execution.id}", json={})

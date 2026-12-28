@@ -28,6 +28,7 @@ const probable = fixtures["investigations.get.probable"];
 const insufficient = fixtures["investigations.get.insufficient_evidence"];
 const failed = fixtures["investigations.get.failed"];
 const rateLimit = fixtures["investigations.create"].execution_id;
+const healthy = fixtures["investigations.get.no_problem_found"];
 
 const report = (investigation: Investigation) => wrap(<InvestigationReportView investigation={investigation} report={investigation.report!} />);
 const section = (name: string) => within(screen.getByRole("region", { name: new RegExp(`^${name}`) }));
@@ -67,14 +68,23 @@ describe("root cause", () => {
     expect(section("Recommendations").getByText("The report makes no recommendation.")).toBeInTheDocument();
   });
 
-  it("gives the three states three different looks", () => {
-    const looks = [confirmed, probable, insufficient].map((investigation) => {
+  it("no problem found: doesn't speak of missing evidence, and says what isn't checked", () => {
+    report(healthy);
+    const banner = screen.getByRole("region", { name: "Root cause" });
+    expect(banner).toHaveAttribute("data-root-cause", "no_problem_found");
+    expect(within(banner).getByRole("heading", { name: "No problem found" })).toBeInTheDocument();
+    expect(banner).toHaveTextContent("Ghostwatch does not check whether the result itself is right.");
+    expect(banner).not.toHaveTextContent(/insufficient/i);
+  });
+
+  it("gives the four states four different looks", () => {
+    const looks = [confirmed, probable, insufficient, healthy].map((investigation) => {
       const { unmount } = report(investigation);
       const className = screen.getByRole("region", { name: "Root cause" }).className;
       unmount();
       return className;
     });
-    expect(new Set(looks).size).toBe(3);
+    expect(new Set(looks).size).toBe(4);
     expect(looks[1]).toContain("border-dashed");
     expect(looks[0]).not.toContain("border-dashed");
   });
