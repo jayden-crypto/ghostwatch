@@ -258,12 +258,16 @@ class Transport:
     def _request(
         self, method: str, path: str, body: dict[str, Any] | None, deadline: float | None
     ) -> dict[str, Any]:
+        try:
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+        except Exception as exc:  # it never can be sent, and trying again would hold up every other run
+            raise _Rejected(f"not JSON: {exc}") from None
         timeout = self.timeout
         if deadline is not None:
             timeout = max(min(timeout, deadline - time.monotonic()), 0.1)
         request = urllib.request.Request(
             self.api_url + path,
-            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            data=data,
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
             method=method,
         )

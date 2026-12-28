@@ -5,6 +5,8 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from enum import Enum
+from typing import Any
 
 import pytest
 from conftest import AGENT, API_KEY, StubApi, closed_port_url, wait_for, wait_until_open
@@ -234,6 +236,90 @@ def test_unserialisable_values_never_break_the_agent(sdk: StubApi) -> None:
     assert sdk.events()[-1]["payload"] == {"output": "<Opaque>"}
 
 
+def test_values_that_cannot_even_be_shown_never_break_the_agent(sdk: StubApi) -> None:
+    class NoRepr:
+        def __repr__(self) -> str:
+            raise RuntimeError("no repr")
+
+    class NoText(Exception):
+        def __str__(self) -> str:
+            raise RuntimeError("no text")
+
+    tree: dict[str, Any] = {"name": "root"}
+    tree["children"] = [{"name": "leaf", "parent": tree}]  # it contains itself
+    deep: list[Any] = []
+    for _ in range(100_000):
+        deep = [deep]
+    with pytest.raises(NoText), gw.execution(input={"tree": tree}) as run:
+        with run.step("tree") as step:
+            step.output = {"tree": tree, "size": 2}
+        with run.step("deep") as step:
+            step.output = {"deep": deep, "size": 1}
+        with run.step("object") as step:
+            step.output = NoRepr()
+        raise NoText
+    assert gw.flush() is True
+    tree_output, deep_output, object_output = (
+        event["payload"]["output"] for event in sdk.events() if event["type"] == "step.completed"
+    )
+    assert (tree_output["size"], tree_output["tree"]["name"]) == (2, "root")
+    assert tree_output["tree"]["children"][0]["name"] == "leaf"
+    assert deep_output["size"] == 1
+    assert object_output == "<NoRepr that cannot be shown>"
+    assert sdk.events()[-1]["payload"]["error"]["type"] == "NoText"
+
+
+def test_a_value_of_the_wrong_kind_costs_neither_the_run_nor_others(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Ghostwatch refuses a whole batch over one of these, and what isn't JSON would stop the sender."""
+
+    class Model(Enum):
+        SMALL = "small-1"
+
+    class Tokens:  # such as the integers of numpy
+        def __index__(self) -> int:
+            return 12
+
+    with gw.execution(tags=["demo", 7]) as run:  # type: ignore[list-item]
+        with run.step("", "llm_call", model=Model.SMALL, attempt=0) as step:  # type: ignore[arg-type]
+            step.tokens_input, step.tokens_output = Tokens(), object()  # type: ignore[assignment]
+        with run.step(404, "tool_call", tool_name=404) as step:  # type: ignore[arg-type]
+            step.tokens_input, step.tokens_output = 7.0, -1  # type: ignore[assignment]
+        with run.step("sum") as step:
+            step.metadata = None  # type: ignore[assignment]
+        with run.step("sum") as step:
+            step.metadata = "checked"  # type: ignore[assignment]
+        run.log(object())  # type: ignore[arg-type]
+        for level in ("WARN", "critical", "loud"):
+            run.log("hm", level=level)
+    assert gw.flush() is True
+    assert sdk.posts("/executions")[0]["tags"] == ["demo", "7"]
+    first, first_end, second, second_end, _, third_end, _, fourth_end = (
+        event["payload"] for event in sdk.events() if event["type"].startswith("step.")
+    )
+    assert (third_end["metadata"], fourth_end["metadata"]) == ({}, {"value": "checked"})
+    logs = [event["payload"]["level"] for event in sdk.events() if event["type"] == "log"]
+    assert logs == ["info", "warning", "error", "info"]
+    assert (first["name"], first["model"], first["attempt"]) == ("llm_call", "Model.SMALL", 1)
+    assert (second["name"], second["tool_name"], second["attempt"]) == ("404", "404", 1)
+    # An unknown number of tokens is null, never a guess.
+    assert (first_end["tokens_input"], first_end["tokens_output"]) == (12, None)
+    assert (second_end["tokens_input"], second_end["tokens_output"]) == (7, None)
+    assert "attempt starts at 1" in caplog.text
+    assert "tokens must be whole numbers" in caplog.text
+    assert "a log level is one of" in caplog.text
+
+
+def test_a_run_that_cannot_be_sent_does_not_hold_up_the_others(sdk: StubApi) -> None:
+    with gw.execution() as broken:
+        broken._emit("log", {"level": "info", "message": object(), "step_id": None})
+    with gw.execution() as run:
+        run.output = "fine"
+    assert gw.flush() is True
+    assert sdk.events()[-1]["payload"] == {"output": "fine"}
+
+
 def test_what_the_agent_changes_afterwards_is_recorded_as_it_was(sdk: StubApi) -> None:
     """Most agents pass the same growing list of messages to every call of their model."""
     messages = [{"role": "user", "content": "hi"}]
@@ -257,6 +343,28 @@ def test_to_json() -> None:
         "limit": "inf",
         "ok": 1.5,
     }
+
+
+def test_to_json_shows_what_is_used_twice_twice() -> None:
+    order = {"id": 7, "at": datetime(2026, 1, 1)}  # not JSON itself, so there is no plain copy of it
+    copy = {"id": 7, "at": repr(datetime(2026, 1, 1))}
+    assert to_json({"first": order, "last": order}) == {"first": copy, "last": copy}
+
+
+def test_to_json_is_quick_when_everything_points_at_everything() -> None:
+    people: list[dict[str, Any]] = [{"name": f"p{index}"} for index in range(40)]
+    for person in people:
+        person["friends"] = people
+    started = time.monotonic()
+    copy = to_json(people[0])
+    assert time.monotonic() - started < 2
+    assert [friend["name"] for friend in copy["friends"][1:]] == [f"p{index}" for index in range(1, 40)]
+    assert copy["friends"][0] == "<dict that contains this>"
+    assert copy["friends"][1]["friends"] == "<list that contains this>"
+
+    several: dict[str, Any] = {"shared": {"at": datetime(2026, 1, 1)}}
+    several |= {"itself": several, "again": several["shared"]}
+    assert to_json(several)["again"] == "<dict shown before>"
 
 
 def test_invalid_step_type_is_a_programming_error(sdk: StubApi) -> None:
