@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Presence, RunControl } from "@/lib/api/types";
@@ -20,7 +20,9 @@ const show = (running: boolean) =>
     </QueryClientProvider>,
   );
 
-beforeEach(() => getPresence.mockReset().mockResolvedValue(HERE));
+beforeEach(() => {
+  getPresence.mockReset().mockResolvedValue(HERE);
+});
 
 describe("PresenceRow", () => {
   it("shows who is on a running run, with who has control and nobody as you", async () => {
@@ -46,5 +48,24 @@ describe("PresenceRow", () => {
     const failed = show(true);
     await vi.waitFor(() => expect(getPresence).toHaveBeenCalledTimes(2));
     expect(failed.container).toBeEmptyDOMElement();
+  });
+});
+
+describe("PresenceRow after a hidden tab", () => {
+  it("hides a list older than two polls until the new answer, and asks again when the tab is visible", async () => {
+    show(true);
+    expect(await screen.findByTestId("people-here")).toBeInTheDocument();
+    // The tab was hidden for a minute, and the new answer hasn't come yet.
+    getPresence.mockImplementation(() => new Promise(() => {}));
+    const later = Date.now() + 60_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      const asked = getPresence.mock.calls.length;
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      expect(screen.queryByTestId("people-here")).toBeNull();
+      expect(getPresence.mock.calls.length).toBeGreaterThan(asked);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

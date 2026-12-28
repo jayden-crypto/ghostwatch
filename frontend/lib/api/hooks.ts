@@ -145,7 +145,8 @@ export const PRESENCE_POLL_MS = 10_000;
 
 /**
  * Who is on the run, asked only while it is running. No placeholder: a list that could not be refreshed
- * is never shown as if it were current, so the caller shows the row only while this has fresh data.
+ * is never shown as if it were current, so the caller shows the row only while this has fresh data
+ * (`isPresenceFresh`). A hidden tab stops polling, and comes back with what it had.
  */
 export const usePresence = (executionId: ID, running: boolean) =>
   useQuery({
@@ -154,6 +155,8 @@ export const usePresence = (executionId: ID, running: boolean) =>
     enabled: running,
     refetchInterval: running ? PRESENCE_POLL_MS : false,
   });
+
+export const isPresenceFresh = (dataUpdatedAt: number, now: number) => now - dataUpdatedAt <= PRESENCE_POLL_MS * 2;
 
 export const useStatsOverview = (window: StatsWindow, live: Live = {}) =>
   useQuery({ queryKey: keys.statsOverview(window), queryFn: () => api.statsOverview(window), placeholderData: keepPreviousData, ...poll(live) });

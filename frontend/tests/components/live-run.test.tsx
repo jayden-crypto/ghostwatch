@@ -207,6 +207,17 @@ describe("LiveRun", () => {
     expect(share.heartbeat).toHaveBeenCalledTimes(sent + 1);
   });
 
+  it("shows no list from before the page was hidden until the new heartbeat answers", async () => {
+    show();
+    await screen.findByTestId("people-here");
+    let answer!: (presence: Presence) => void;
+    share.heartbeat.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(screen.queryByTestId("people-here")).toBeNull();
+    await act(async () => answer({ ...HERE, people: [SAM] }));
+    expect(screen.getByTestId("people-here")).toHaveTextContent("Here now (names not verified): Sam");
+  });
+
   it("says when it could not check who is here, instead of showing an old list", async () => {
     show();
     await screen.findByTestId("people-here");

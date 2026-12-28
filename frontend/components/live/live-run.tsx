@@ -244,7 +244,10 @@ function useHeartbeat(seat: string, signedOut: boolean, onGone: (seat: string) =
       onUnauthorized: () => onGone(seat),
     });
     const onVisible = () => {
-      if (document.visibilityState === "visible") heartbeat.resync();
+      if (document.visibilityState !== "visible") return;
+      // A hidden page sent nothing, so what it showed may be minutes old: nothing until the new answer.
+      setAnswer(undefined);
+      heartbeat.resync();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
