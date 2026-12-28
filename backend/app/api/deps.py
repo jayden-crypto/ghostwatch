@@ -12,11 +12,10 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.db import get_session, session_scope
 from app.errors import ApiError
+from app.schemas.common import MAX_INTEGER
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 SessionDep = Annotated[Session, Depends(get_session)]
-
-MAX_INTEGER = 2**31 - 1  # the largest that an integer column holds, such as `seq`
 
 
 def get_session_factory() -> Callable[[], AbstractContextManager[Session]]:
