@@ -126,12 +126,18 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **Not cleaned up:** about 200 comments still say "contract" or give a § number, and the schemas' base class is still `ContractModel`.
   - 648 backend (190 tests about the contract went with it) and 66 SDK tests pass, and in the frontend typecheck, lint, 333 unit and 63 e2e tests (macOS, Chrome).
 
-- **Honest timeouts** (`feature/jayden-mp-honest-timeouts`, 2026-12-28; Adit asked not to leave it until after M2). Two errors about an agent that is only slow and gets timed out by the sweeper:
+- **Honest timeouts** (PR 84, a16b23f, 2026-12-28, approved by Adit, who asked not to leave it until after M2). Two errors about an agent that is only slow and gets timed out by the sweeper:
   - **The investigation said too much.** `timeout_in_step` was "confirmed" with "that step never finished". It now says that the step had not finished when the execution timed out, and the advice covers a slow step as well as a stuck one. The two sample investigations of a timeout in the frontend say the same.
   - **A late report was lost without a word.** The sweeper's event takes the next free `seq`, which the agent's SDK uses too. The backend counted the agent's event as a duplicate and answered `202`. It now answers `409 execution_already_terminal`, for a log line on that `seq` as well.
   - **The SDK** used to stop recording a run after any `409`. For this one it now drops what was refused, logs one warning and goes on sending log lines. `details.rejected_seq` tells it which event it has to drop.
   - **Not solved:** the late report itself is still not kept, and the run stays `timed_out`. For that the sweeper's event must stop using a number that belongs to the SDK.
   - 650 backend and 68 SDK tests pass, and the frontend's typecheck, lint, `validate-fixtures`, 333 unit and 63 e2e tests (macOS, Chrome). The new tests fail on the old code. One of them runs a real slow agent against a real server.
+
+- **A demo test that failed by chance** (`feature/jayden-mp-pause-test-race`, 2026-12-28). GitHub's run on `multiplayer` at a16b23f failed in `test_no_refund_is_paid_while_a_pause_is_unresolved`: one more refund was paid than the test allows. The next two runs passed.
+  - **Cause, in the test only:** it went on as soon as the pause was "delivered". The backend sets that while it answers the poll, so the SDK may not have read the answer yet. Nothing is wrong with pausing: it holds the agent from the next step after the SDK has the pause, and only then is it "confirmed".
+  - **Fix:** the test waits until the SDK has the pause. Two tests about instructions had the same gap and now wait for "confirmed".
+  - **Checked** with a poll answer that arrives 50 ms late: the old file fails in 3 of 3 runs (5 of its 13 tests), the new one passes in 5 of 5. With an SDK that is broken on purpose and never blocks a tool, the pause test still fails.
+  - 650 backend and 68 SDK tests pass (macOS). Only tests changed.
 
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
@@ -141,6 +147,7 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - several people with controller rights and one in control: drop the unique indexes `uq_share_links_one_controller` and `uq_participants_one_controller`, and return `409 not_in_control`;
   - evidence of kind `intervention` in investigations. (`duration_spike.v3` is built, above.)
   - `docs/API.md` lists the same under "Not implemented".
+  - **"Give up control"** (`POST /share/control/release`, Adit's PR 85, 971f674) comes last in J11 and isn't in those lists yet. One detail the plan leaves open: if nobody had control when the run ended, `controller` must be null afterwards, also when the last person gave it up. J11 builds, tests and documents it that way.
 - **After M2: agents that don't use our SDK** (Adit's proposal, 2026-12-28; nothing is built). The order: measure what the SDK costs per step, make pausing faster, then Claude Code hooks, a model gateway, framework adapters and OpenTelemetry intake. Jayden agreed to its four decisions the same day, with two additions that Adit hasn't confirmed yet:
   - **Extra processes** (a local listener for hooks, later a model gateway) will be allowed. Addition: multiplayer still may not cost money, and the gateway gets its own yes before it is built, because it sees prompts and API keys. `CLAUDE.md` and `docs/MULTIPLAYER_PLAN.md` don't say so yet; they change when that work starts.
   - **When:** after M2.

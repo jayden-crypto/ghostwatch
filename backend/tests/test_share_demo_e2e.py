@@ -11,6 +11,7 @@ import threading
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 
+import ghostwatch as gw
 import httpx2
 import pytest
 
@@ -54,9 +55,19 @@ class Person:
         return validate(Page[Intervention], self.http.get("/share/interventions").content).items
 
     def pause(self) -> None:
-        """Pause, and return once the agent's SDK knows, so that the agent cannot get past it."""
+        """Pause, and return once the agent's SDK knows, so that the agent cannot get past it.
+
+        The status cannot tell: "delivered" is set before the SDK has read the answer, and "confirmed"
+        takes an agent that is being held, which it is not while it is still waiting for this call.
+        """
         asked = self.do("pause")
-        assert wait_for(lambda: self._find(asked.id).status != "sent")
+        control = gw.last_execution()._control
+        assert wait_for(lambda: control._pause_id == asked.id)
+
+    def instruct(self, text: str) -> None:
+        """Send an instruction, and return once the agent can read it."""
+        asked = self.do("instruct", text)
+        assert wait_for(lambda: self._find(asked.id).status == "confirmed")
 
     def _find(self, intervention_id: str) -> Intervention:
         return next(row for row in self.trail() if row.id == intervention_id)
@@ -69,7 +80,6 @@ def demo(live_api: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNames
     monkeypatch.setenv("GHOSTWATCH_API_KEY", get_settings().ghostwatch_api_key)
     desk = importlib.import_module("agents.refund_desk")
     script = importlib.import_module("share_demo")
-    gw = importlib.import_module("ghostwatch")
     monkeypatch.setattr(importlib.import_module("ghostwatch.control"), "POLL_INTERVAL", 0.05)
     monkeypatch.setattr(desk.orders, "latency", 0.0)
     monkeypatch.setattr(desk.llm, "latency", 0.0)
@@ -291,8 +301,7 @@ def test_a_refund_waits_for_a_person_when_instructions_keep_arriving(
 
     def think(facts: dict) -> str:
         if facts["order"]["item"] == "Monitor arm":
-            sent = people[0].do("instruct", f"Thought {len(ollama.chats)}")
-            assert wait_for(lambda: people[0]._find(sent.id).status != "sent")
+            people[0].instruct(f"Thought {len(ollama.chats)}")
         return decision("refund")
 
     ollama.answer = think
@@ -352,8 +361,7 @@ def test_after_the_model_fails_an_instruction_holds_every_refund(
 
     def dana_instructs(run: object) -> None:
         people.append(demo.join(demo.script.share(run)["controller"], "Dana"))
-        sent = people[0].do("instruct", "Hold the monitor arm.")
-        assert wait_for(lambda: people[0]._find(sent.id).status != "sent")
+        people[0].instruct("Hold the monitor arm.")
 
     ollama.answer = lambda facts: (
         (500, {"error": "gone"})
