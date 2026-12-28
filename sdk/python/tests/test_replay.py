@@ -226,6 +226,36 @@ def test_the_sandbox_covers_calls_from_other_threads(api: StubApi, call: Any) ->
     ]
 
 
+def test_the_sandbox_covers_async_tools(api: StubApi) -> None:
+    @gw.tool
+    async def pay(amount: int) -> dict:
+        calls.append(f"pay {amount}")
+        return {"paid": amount}
+
+    @gw.tool(side_effects=False)
+    async def balance() -> int:
+        calls.append("balance")
+        return 9
+
+    seen = []
+
+    async def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.append(await pay(1))
+            seen.append(await balance())
+            await pay(2)
+
+    replay(api, claim([recorded("pay", {"paid": "recorded"})]), lambda input: asyncio.run(agent(input)))
+
+    assert seen == [{"paid": "recorded"}, 9]
+    assert calls == ["balance"]
+    assert steps(api) == [
+        ("pay", "recorded", "completed"),
+        ("balance", "executed", "completed"),
+        ("pay", "blocked", "failed"),
+    ]
+
+
 def test_the_sandbox_covers_an_agent_that_runs_in_a_thread_of_its_own(api: StubApi) -> None:
     def agent(input: dict) -> None:
         with gw.execution(input=input):
