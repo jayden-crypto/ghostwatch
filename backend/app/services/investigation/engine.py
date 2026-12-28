@@ -33,6 +33,10 @@ NO_ROOT_CAUSE = (
     "No deterministic signature matched this execution and no supported hypothesis is available, so the "
     "recorded evidence is not sufficient to name a root cause."
 )
+NO_PROBLEM = (
+    "The run completed, none of its steps failed and no anomaly was raised on it. "
+    "Ghostwatch does not check whether the result itself is right."
+)
 
 
 def make_provider(settings: Settings) -> tuple[LLMProvider, str | None]:
@@ -44,6 +48,15 @@ def make_provider(settings: Settings) -> tuple[LLMProvider, str | None]:
 
         return FableProvider(settings), None
     return RuleBasedProvider(), None
+
+
+def _nothing_wrong(context: InvestigationContext) -> bool:
+    """Whether the record of a finished run shows no problem at all, not even one that the agent got over."""
+    return (
+        context.execution.status == "completed"
+        and not context.anomalies
+        and all(step.status == "completed" for step in context.steps)
+    )
 
 
 def _summary(context: InvestigationContext, facts: FactSet, root_status: str, signature: str | None) -> str:
@@ -63,6 +76,7 @@ def _summary(context: InvestigationContext, facts: FactSet, root_status: str, si
         "confirmed": f"The root cause is confirmed by the deterministic signature {signature}.",
         "probable": "The root cause given is a hypothesis; it is not confirmed.",
         "insufficient_evidence": "The recorded evidence is not sufficient to determine a root cause.",
+        "no_problem_found": "The recorded evidence shows no problem.",
     }[root_status]
     return f"{what} {verdict}"
 
@@ -143,9 +157,10 @@ def build_report(
             "signature": None,
         }
     else:
+        fine = not hypotheses and _nothing_wrong(context)
         root_cause = {
-            "status": "insufficient_evidence",
-            "statement": NO_ROOT_CAUSE,
+            "status": "no_problem_found" if fine else "insufficient_evidence",
+            "statement": NO_PROBLEM if fine else NO_ROOT_CAUSE,
             "hypothesis_id": None,
             "signature": None,
         }

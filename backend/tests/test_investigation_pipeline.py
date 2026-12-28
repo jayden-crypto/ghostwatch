@@ -93,6 +93,13 @@ def ghost_anomaly(step_id: str | None = None) -> Anomaly:
     )  # fmt: skip
 
 
+def spike_anomaly() -> Anomaly:
+    return Anomaly(
+        id="anm_" + "b" * 32, type="duration_spike", severity="medium", rule_id="duration_spike.v3",
+        title="Took longer than usual", explanation="The execution took ...", evidence=[],
+    )  # fmt: skip
+
+
 def asked(
     ordinal: int, action: str = "pause", status: str = "confirmed", *, by: str = "Priya", **values: Any
 ) -> tuple[Intervention, str]:
@@ -652,8 +659,12 @@ def test_only_the_last_ten_interventions_are_facts_and_the_report_says_so() -> N
 
 @pytest.mark.parametrize(
     "ctx",
-    [schema_change(), context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})])],
-    ids=["confirmed", "insufficient_evidence"],
+    [
+        schema_change(),
+        context("timed_out", [step(1, "plan")]),
+        context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})]),
+    ],
+    ids=["confirmed", "insufficient_evidence", "no_problem_found"],
 )
 def test_interventions_add_facts_and_change_nothing_else(
     ctx: InvestigationContext, request: pytest.FixtureRequest
@@ -724,6 +735,66 @@ def test_rule_based_report_without_a_signature_says_insufficient_evidence() -> N
     assert (report.hypotheses, report.recommendations) == ([], [])
     assert len(report.facts) >= 3 and report.failing_step_id == ctx.steps[1].id
     assert report.summary.endswith("The recorded evidence is not sufficient to determine a root cause.")
+
+
+def test_a_run_with_nothing_wrong_in_its_record_is_reported_as_that() -> None:
+    ctx = context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})])
+    report, *_ = build_report(ctx, RuleBasedProvider())
+    assert report.root_cause.model_dump() == {
+        "status": "no_problem_found",
+        "statement": (
+            "The run completed, none of its steps failed and no anomaly was raised on it. "
+            "Ghostwatch does not check whether the result itself is right."
+        ),
+        "hypothesis_id": None,
+        "signature": None,
+    }
+    assert (report.hypotheses, report.recommendations, report.failing_step_id) == ([], [], None)
+    assert report.summary == (
+        "The execution completed. Anomalies raised on it: none. The recorded evidence shows no problem."
+    )
+
+
+def test_a_problem_that_only_the_model_sees_is_not_called_no_problem() -> None:
+    ctx = context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})])
+    stub = StubProvider(
+        {
+            "hypotheses": [
+                hypothesis(
+                    statement="The search returned nothing, so the answer has no source.",
+                    supporting_fact_ids=["F2"],
+                    relevant_step_ids=[ctx.steps[1].id],
+                )
+            ],
+            "recommendations": [],
+            "root_cause": {"hypothesis_index": None, "status": "insufficient_evidence"},
+            "evidence_gaps": ["The recording does not show whether an empty result was expected."],
+        }
+    )
+    report, *_ = build_report(ctx, stub)
+    assert len(report.hypotheses) == 1
+    assert report.root_cause.status == "insufficient_evidence"
+    assert "no problem" not in report.summary
+
+
+@pytest.mark.parametrize(
+    ("status", "steps", "anomalies"),
+    [
+        ("completed", [step(1, "plan")], [spike_anomaly()]),
+        # the agent got over the failure, but it is still something that went wrong
+        ("completed", [tool(1, "search", "failed", error=HTTP_429), tool(2, "search", attempt=2)], []),
+        ("completed", [step(1, "plan"), step(2, "report", "running")], []),
+        ("timed_out", [step(1, "plan")], []),
+        ("failed", [step(1, "plan")], []),
+    ],
+    ids=["anomaly", "failure-it-got-over", "step-still-running", "timed-out", "failed"],
+)
+def test_a_run_with_anything_wrong_in_its_record_is_not_called_fine(
+    status: str, steps: list[Step], anomalies: list[Anomaly]
+) -> None:
+    error = {"type": "RuntimeError", "message": "no", "stacktrace": None} if status == "failed" else None
+    report, *_ = build_report(context(status, steps, error=error, anomalies=anomalies), RuleBasedProvider())
+    assert (report.root_cause.status, report.root_cause.statement) == ("insufficient_evidence", NO_ROOT_CAUSE)
 
 
 def test_llm_hypotheses_are_added_but_cannot_override_a_signature() -> None:

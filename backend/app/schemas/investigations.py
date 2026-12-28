@@ -58,8 +58,8 @@ class RootCause(ContractModel):
     def _status_matches_references(self) -> Self:
         if (self.status == "confirmed") != (self.signature is not None):
             raise ValueError("signature is set exactly when status is 'confirmed'")
-        if self.status == "insufficient_evidence" and self.hypothesis_id is not None:
-            raise ValueError("hypothesis_id must be null when status is 'insufficient_evidence'")
+        if self.status in ("insufficient_evidence", "no_problem_found") and self.hypothesis_id is not None:
+            raise ValueError(f"hypothesis_id must be null when status is {self.status!r}")
         return self
 
 
