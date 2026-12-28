@@ -63,6 +63,14 @@ def test_what_explains_the_failure_comes_first(db_session: Session) -> None:
     assert "repeating kb" in report.hypotheses[1].statement
 
 
+def test_a_tool_that_kept_failing_is_not_meant_to_be_repeated(db_session: Session) -> None:
+    broken = {**ASK, "status": "failed", "error": {"type": "KeyError", "message": "'id'", "stacktrace": None}}
+    report = report_on(db_session, ended(db_session, "timed_out", *[broken] * 12))
+    assert report.root_cause.signature == "stuck_in_loop"
+    assert "may_repeat" not in report.recommendations[0].action
+    assert report.recommendations[0].rationale.endswith("The last of them failed with KeyError: 'id'.")
+
+
 def test_a_loop_of_model_calls_has_no_advice_on_tools(db_session: Session) -> None:
     think = {"name": "think", "type": "llm_call", "input": {"prompt": "same"}}
     report = report_on(db_session, ended(db_session, "failed", *[think] * 10))

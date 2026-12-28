@@ -147,11 +147,12 @@ def stuck_in_loop(context: InvestigationContext, facts: FactSet) -> SignatureMat
     if loop is None:
         return None
     ended = "failed" if context.execution.status == "failed" else "timed out"
-    declare = (
-        f" If {loop.name} is meant to be called again and again, declare it with may_repeat=True."
-        if any(s.id == loop.last_id and s.tool_name for s in context.steps)
-        else ""
-    )
+    last = next(step for step in context.steps if step.id == loop.last_id)
+    declare, failure = "", ""
+    if last.status == "failed":
+        failure = f" The last of them failed with {error_text(last.error)}."
+    elif last.tool_name:
+        declare = f" If {loop.name} is meant to be called again and again, declare it with may_repeat=True."
     return SignatureMatch(
         signature="stuck_in_loop",
         statement=(
@@ -170,7 +171,10 @@ def stuck_in_loop(context: InvestigationContext, facts: FactSet) -> SignatureMat
             f"Make the agent stop, or do something else, when {loop.name} gets the same input again and "
             f"again.{declare}"
         ),
-        rationale=f"{loop.name} ran {loop.count} times with the same input, and the run called no new tool in between.",
+        rationale=(
+            f"{loop.name} ran {loop.count} times with the same input, and the run called no new tool in "
+            f"between.{failure}"
+        ),
     )
 
 
