@@ -185,7 +185,7 @@ Effort is in working days. "J" tasks are Jayden's (backend, SDK, demo); "A" task
 |---|---|---|---|---|---|
 | J9 | Contract change: presence, leases, take control, hand off, request control, intervention evidence kind | 0.25 | A8 | Review it | 0.25 |
 | J10 | Presence heartbeat and participant list | 0.5 | A9 | Presence avatars, names marked as not verified | 0.75 |
-| J11 | Controller lease (30 s, renewed by heartbeat), take-over after it expires, hand-off, request and approve. Replaces single-claim | 1.0 | A10 | Take, hand-off and request flows, lease countdown | 1.25 |
+| J11 | Controller lease (30 s, renewed by heartbeat), take-over after it expires, hand-off, request and approve, give up. Replaces single-claim | 1.0 | A10 | Take, hand-off, request and give-up flows, lease countdown | 1.25 |
 | J12 | Intervention facts in investigations | 0.5 | A11 | Intervention facts in the evidence view | 0.5 |
 | | **M2 total** | **2.25** | | | **2.75** |
 
@@ -251,20 +251,25 @@ code and `docs/API.md` describe it: take it out here.
 page opens, every 10 s while it is visible, and at once when it becomes visible again, whether it streams or polls.
 
 **Who has control (J11, A10).** A controller link gives the right to have control. One person at a time has it:
-`RunControl.controller`. Only they can pause, resume, instruct and hand off. A run can have several controller links, and
-several people can join with each, so `controller_link_exists` and `controller_link_claimed` go away, and
-`ShareLink.claimed_by` is the first of several.
+`RunControl.controller`. Only they can pause, resume, instruct, hand off and give up control. A run can have several
+controller links, and several people can join with each, so `controller_link_exists` and `controller_link_claimed` go
+away, and `ShareLink.claimed_by` is the first of several.
 
 - **Getting it** adds a `ControlChange` row with one of these reasons:
-  - `joined`: they joined, or rejoined, with a controller link while nobody had control.
+  - `joined`: they joined with a controller link while nobody had control, and got a new seat by it. A browser that
+    already had a seat on that link gets none by joining again: it has to ask ("Take control"). Otherwise somebody who
+    gave up control would get it straight back by opening their link again.
   - `taken`: they asked for it while nobody had it, or while the controller was away.
   - `handed_off`: the controller gave it to them.
+- **Giving it up** adds a `ControlChange` row with the reason `released`: `controller` is null and `previous_controller`
+  is the person who gave it up. Afterwards nobody has control. Open requests are not granted by themselves: the next
+  person who asks or newly joins gets it.
 - **Names are not verified.** Control goes to a participant id, never to a name: "Sam" is whoever typed that name. So a
   page compares ids to find out whether its own person has control.
 - **Being away does not end control.** The controller keeps it, and can go on using it when they come back, until somebody
   else takes it. `lease_remaining_ms` counts down the 30 s until others may.
 - **Losing it without a successor.** `controller` becomes null when the controller's link is revoked or expires, or when
-  their browser joins another link. Then the next person who asks gets it.
+  their browser joins another link. Then the next person who asks or newly joins gets it.
 - **Asking.** A request ends when that person gets control, when their link ends, when their browser joins another link or
   when the run ends. It changes nothing by itself: the controller hands control over, or ignores it. There is no
   "decline". Asking again changes nothing while the controller is here.
@@ -274,20 +279,28 @@ several people can join with each, so `controller_link_exists` and `controller_l
 - **The run doesn't notice.** A change of control leaves the control state, and every intervention already sent, as they
   are. A new controller can resume what somebody else paused. The SDK is not told. It is not an intervention either, so by
   itself it doesn't take the run out of the baseline.
-- **What is recorded.** Every time somebody gets control. Asking for it and losing it without a successor leave no row;
-  `previous_controller` is then null in the next one.
-- **`control_revision`** also goes up when somebody gets, loses or asks for control. When the controller's or a requester's
-  link expires, `RunControl` changes without a write, and an open stream reports it with its next frame, at most 15 s
-  later.
+- **What is recorded.** Every time somebody gets control, and every time somebody gives it up (`released`). Asking for it
+  leaves no row, and neither does losing it without a successor in any other way. After such a loss, and after a
+  `released` row, `previous_controller` is null in the next one. So `ControlChange.controller` becomes
+  `ParticipantRef | null`, and `ControlChangeReason` gets `released`: J11 changes both types.
+- **`control_revision`** also goes up when somebody gets, gives up, loses or asks for control. When the controller's or a
+  requester's link expires, `RunControl` changes without a write, and an open stream reports it with its next frame, at
+  most 15 s later.
 - **After the run has ended,** `controller` stays whoever had control last, as long as their link is active, and
   `control_requests` is empty.
 - **A page without heartbeats** can lose control 30 s after its last POST once a second person holds a controller link. So
   the page needs A9 and A10 before anybody adds one.
+- **"Give up control" on the page (A10).** A button for the controller only. If the run is paused, say before they confirm
+  that nobody can resume it until somebody takes control. If the answer is lost and the page sends it again, the second
+  try gets `409 not_in_control`: refetch `/share/control` and show no error. Afterwards everybody with a controller link
+  sees that nobody has control, and a "Take control" button. Build it last, in J11 and in A10, so that it can't hold up
+  taking control, handing it over or asking for it.
 
 | Endpoint | Body or query | Answer |
 |---|---|---|
 | `POST /share/control/request` 🎟️ | none | `200 RunControl`. Takes control if nobody has it or whoever has it is away. Otherwise it asks for it. The answer shows which: you are the `controller`, or you are in `control_requests`. If you already have control, nothing changes. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. |
 | `POST /share/control/hand-off` 🎟️ | `{participant_id}` | `200 RunControl`, with that person as the `controller`. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. You don't have control: `409 not_in_control`. Nobody with that id joined this run: `404 not_found`. That person can't have control, because they are a viewer, their link has ended or their browser has joined another link: `409 conflict`. Handing it to yourself changes nothing. |
+| `POST /share/control/release` 🎟️ | none | `200 RunControl`, with `controller` null. Viewer: `403 forbidden`. Run over: `409 execution_already_terminal`. You don't have control: `409 not_in_control`, with `details.controller`. |
 | `GET /share/control/changes` 🎟️ | `limit`, `offset` | `Page<ControlChange>`, sorted by `ordinal` |
 | `GET /executions/{execution_id}/control/changes` | `limit`, `offset` | The same for the dashboard; empty for ordinary runs |
 
