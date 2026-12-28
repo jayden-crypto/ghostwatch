@@ -1,4 +1,4 @@
-# Backend progress — updated 2026-12-28
+# Backend progress — updated 2026-12-29
 
 ## Status (v1, on `main`): every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
 
@@ -213,6 +213,20 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **Seen in the real dashboard:** the time axis stretches past the end of the run, and the late steps are shown. Nothing marks them as late (RA4). Their timestamps can't tell: steps carry the agent's clock and the timeout the server's. What counts is that their events come after `execution.timed_out` in the log. A shared page that is open at the timeout has stopped listening, so it shows late events only after a reload.
   - **An outage, through the real SDK:** `test_what_an_agent_did_during_an_outage_survives_its_timeout` kills the backend under a controllable run that then ends and is timed out. Everything it did is stored afterwards.
   - **Open:** an agent that never reports an end gets no second investigation, although its late steps are stored.
+
+## Night of 2026-12-29 on `multiplayer-night` (Jayden's side)
+Everything here goes to `multiplayer` with the one PR from the night branch. Merged into it, each reviewed by Adit's side: #101, #102, #103, #105, #106, #107, #110. Left for Jayden and Adit to decide: #109 and #111. Adit's #96, #99, #100, #104 and #108 are tested on a real backend and wait for Jayden's approval.
+- **`gw.flush` tried only once (#101).** A backend restart just as an agent ended lost the run's end. It now tries again until its time is up.
+- **RJ12 (#102):** the fake services say what they booked and can lose a booking. No scenario uses that yet; RJ10 and RJ11 will.
+- **Link labels** get the same check as names (#103).
+- **Text that Postgres can't store (#105)**, such as a NUL in a tool's output, lost the whole run. It's replaced now. v1 has this too.
+- **Any value in the SDK (#106):** an output that contains itself raised into the agent, a token count that isn't JSON stopped all sending, and an unknown log level cost the whole run. v1 has this too.
+- **Two untrue confirmed causes (#107):** an error that the agent had got over, and a call that a pause had refused. The price: a run that completes another step after the failure and then raises an error of its own, without `from`, gets "insufficient evidence".
+- **Impossible addresses (#110)** answer with a 4xx instead of a 500, on the share gateway too.
+- **M1 of the reliability plan, measured** with the bench, long cases included (night branch at 3171206, macOS, 428 s, 78 agents): all six points of its "Done when" list hold. Every loop kind that goes on long enough is flagged live. The two kinds that the trial had missed are flagged by a ceiling, a baseline or the default of 500 steps. The second and third bad run are flagged like the first in 16 of 16 loops. Of 14 normal agents only the 3 with undeclared polling or chat tools get a high flag. The bench didn't cover the two cases of #107.
+- **RJ10, RJ11, RJ13 and RJ17 wait** for an agreement on the words in `docs/RELIABILITY_WORDS_PROPOSAL.md` (#109). It also suggests sizes.
+- **Demo script for the shared run:** `docs/SHARED_RUN_DEMO_SCRIPT.md` (#111), a draft. It still needs a rehearsal by both people through the tunnel.
+- **Found and left as it is:** `missing_key_in_upstream_output` says that the tool's output "no longer has" the key, without knowing whether it ever did, and it also matches a `KeyError` on some other dict. Investigating a healthy run says "insufficient evidence", which sounds like a problem. Durations are 32-bit milliseconds (24.8 days at most). All three are from v1.
 
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
