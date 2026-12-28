@@ -1,5 +1,6 @@
 """The SDK against the real API over HTTP: what an instrumented agent does becomes a correct trace."""
 
+import logging
 import time
 
 import ghostwatch as gw
@@ -191,3 +192,35 @@ def test_the_running_app_times_out_an_execution_that_goes_quiet(live_api: str) -
     assert [(anomaly.type, anomaly.severity) for anomaly in trace.anomalies] == [("stale_execution", "high")]
     assert trace.execution.error.type == "TimeoutError"
     assert trace.event_count == 1
+
+
+def test_a_slow_agent_learns_that_its_run_was_timed_out(
+    live_api: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Its step does finish, but only after the timeout. The report is lost, and the agent's log says so."""
+    init_sdk(live_api)
+    with httpx2.Client(base_url=live_api) as http, caplog.at_level(logging.WARNING, logger="ghostwatch"):
+        with gw.execution(config={"timeout_ms": 300}) as run:
+            with run.step("slow but healthy"):
+                assert gw.flush() is True
+                deadline = time.monotonic() + 10
+                while http.get(f"/executions/{run.id}").json()["status"] == "running":
+                    assert time.monotonic() < deadline
+                    time.sleep(0.05)
+            assert gw.flush() is True  # the step's end, alone in its batch
+            run.log("still here")
+        assert gw.flush() is True
+
+        trace = validate(Trace, http.get(f"/executions/{run.id}/trace").content)
+        events = http.get(f"/executions/{run.id}/events").json()["items"]
+        investigation = f"/investigations/{run.id}"
+        while http.get(investigation).json().get("status") != "completed":
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        root_cause = http.get(investigation).json()["report"]["root_cause"]
+    assert (trace.execution.status, [step.status for step in trace.steps]) == ("timed_out", ["running"])
+    assert [event["type"] for event in events] == ["step.started", "execution.timed_out", "log"]
+    assert root_cause["statement"] == "Step 1 slow but healthy had not finished when the execution timed out."
+    warnings = [record.getMessage() for record in caplog.records if record.name == "ghostwatch"]
+    assert len(warnings) == 1
+    assert "dropped 1 event(s)" in warnings[0] and "seq 2 is the timeout's own" in warnings[0]

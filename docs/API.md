@@ -77,7 +77,7 @@ curl -s "http://localhost:8000/api/v1/executions/exe_000000000000000000000000000
 | 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
 | 403 | `forbidden` | A viewer called an endpoint that is for the controller |
 | 404 | `not_found` | Unknown id, or unknown route |
-| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; a controller link or an intervention for one |
+| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; any event on the `seq` that the run's timeout took; a controller link or an intervention for one |
 | 409 | `controller_link_exists` | The run already has an active controller link |
 | 409 | `controller_link_claimed` | Somebody else has already joined through this controller link |
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
@@ -467,6 +467,10 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
 - `step.completed` or `step.failed` for a step that was never started in this execution, or has already
   ended, is a `422`. A step id can be started once.
 - After a terminal event, a new non-`log` event is a `409 execution_already_terminal`.
+- When Ghostwatch times a run out, its `execution.timed_out` event takes the next free `seq`. An agent that was only
+  slow uses that `seq` for its own next event. That event is refused with the same `409`, even if it is a `log`, and
+  is not stored. `details.rejected_seq` says which one it was. Later `log` events are stored.
+- The SDK then drops what was refused, logs one warning, and goes on sending only log lines.
 - A terminal event sets `ended_at`, `duration_ms` (from the client's timestamps, never negative), token
   totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or raised an
   anomaly of `high` severity or above. Steps still running at that point are left running: that is evidence.

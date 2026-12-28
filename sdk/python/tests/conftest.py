@@ -29,6 +29,7 @@ class StubApi:
         self.polls = 0
         self.outage: int | None = None  # answer every request with this status instead
         self.hang_s = 0.0  # wait this long before answering a poll
+        self.timed_out_at: int | None = None  # the run was timed out, and this seq is the timeout's own
         self._failures: list[int] = []
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -152,6 +153,16 @@ class StubApi:
             if path.endswith("/events") and self._failures:
                 status = self._failures.pop(0)
                 return status, stub_error(status)
+            if path.endswith("/events") and self.timed_out_at is not None:
+                for event in body["events"]:
+                    if event["seq"] == self.timed_out_at or event["type"] != "log":
+                        return 409, {
+                            "error": {
+                                "code": "execution_already_terminal",
+                                "message": "timed out",
+                                "details": {"execution_status": "timed_out", "rejected_seq": event["seq"]},
+                            }
+                        }
             self.requests.append((path, body, authorization))
             if path.startswith("/replays/") and path.endswith("/claim"):
                 replay = self.replays.get(path.split("/")[2])

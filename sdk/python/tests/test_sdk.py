@@ -319,6 +319,33 @@ def test_a_rejected_batch_stops_recording_that_run_only(
     assert any("stub failure 422" in record.message for record in caplog.records)
 
 
+@pytest.mark.parametrize("first", ["step", "log"])
+def test_a_run_that_ghostwatch_timed_out_keeps_its_log_lines(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture, first: str
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="ghostwatch"):
+        with gw.execution() as run:
+            with run.step("slow"):
+                assert gw.flush() is True
+                sdk.timed_out_at = 2  # the next seq after step.started
+                if first == "log":
+                    run.log("takes the timeout's seq")
+            run.log("one")
+            assert gw.flush() is True
+            with run.step("later"):
+                run.log("two")
+            assert gw.flush() is True
+        assert gw.flush() is True  # nothing is left waiting, the end of the run included
+    logs = [event["payload"]["message"] for event in sdk.events() if event["type"] == "log"]
+    assert logs == ["one", "two"]
+    assert types(sdk.events()) == ["step.started", "log", "log"]
+    dropped = 1 if first == "step" else 2
+    assert [record.message for record in caplog.records] == [
+        f"Ghostwatch: dropped {dropped} event(s) of a run and records only its log lines from now on: "
+        f"HTTP 409 from /executions/{run.id}/events: timed out"
+    ]
+
+
 def test_events_are_sent_in_the_background_once_a_batch_is_full(api: StubApi) -> None:
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=60, batch_size=4)
     with gw.execution() as run:

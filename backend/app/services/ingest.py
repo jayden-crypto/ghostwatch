@@ -71,14 +71,25 @@ def _new_events_in_seq_order(
 
     A seq repeated inside the batch keeps its first occurrence. Duplicates are dropped before any
     other rule runs, so a retried batch is always safe to resend, even after the execution ended.
+
+    The sweeper's `execution.timed_out` takes the next free seq, and an agent that was only slow uses
+    that seq too. Its event is not a duplicate, and calling it one would lose it without a word.
     """
-    stored = set(
-        session.scalars(
-            select(Event.seq).where(
-                Event.execution_id == execution_id, Event.seq.in_({event.seq for event in events})
-            )
+    rows = session.execute(
+        select(Event.seq, Event.type).where(
+            Event.execution_id == execution_id, Event.seq.in_({event.seq for event in events})
         )
     )
+    stored: dict[int, str] = {seq: event_type for seq, event_type in rows}
+    for event in sorted(events, key=lambda event: event.seq):
+        if stored.get(event.seq) == "execution.timed_out" and event.type != "execution.timed_out":
+            raise ApiError(
+                409,
+                "execution_already_terminal",
+                f"Execution {execution_id} was timed out before this event arrived, and seq {event.seq} is "
+                "the timeout's own; the event was not stored.",
+                {"execution_status": "timed_out", "rejected_seq": event.seq},
+            )
     first_by_seq: dict[int, tuple[int, schemas.IngestEvent]] = {}
     for index, event in enumerate(events):
         if event.seq not in stored:

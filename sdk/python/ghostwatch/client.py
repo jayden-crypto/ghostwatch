@@ -3,7 +3,9 @@
 Every network call happens on a daemon thread (or inside an explicit, time-bounded `flush`). When
 Ghostwatch is unreachable the events of a run are retried a few times and then dropped with a
 warning. The events of a controllable run are retried for as long as the process lives, because they
-are the evidence of what a paused run did during an outage. Nothing here raises into the host program.
+are the evidence of what a paused run did during an outage. When Ghostwatch has timed a run out that is
+still going, it takes only log lines from it: the rest is dropped with a warning. Nothing here raises
+into the host program.
 """
 
 from __future__ import annotations
@@ -29,6 +31,14 @@ class _Rejected(Exception):
     """The server understood the request and refused it (4xx): retrying cannot help."""
 
 
+class _AlreadyEnded(_Rejected):
+    """The run has ended in Ghostwatch, for example by a timeout. From then on it only takes log events."""
+
+    def __init__(self, message: str, rejected_seq: int | None) -> None:
+        super().__init__(message)
+        self.rejected_seq = rejected_seq
+
+
 class _Unavailable(Exception):
     """Network failure, timeout or 5xx: worth retrying."""
 
@@ -39,6 +49,7 @@ class _RunState:
         self.pending: deque[dict[str, Any]] = deque()
         self.closed = False  # the terminal event has been queued
         self.dead = False  # given up on: further events are dropped
+        self.logs_only = False  # Ghostwatch ended the run before the agent did
         self.failures = 0
         self.next_attempt = 0.0
         self.create_now = False  # create the execution even if no event is waiting
@@ -82,7 +93,7 @@ class Transport:
     def enqueue(self, run: Any, event: dict[str, Any], *, terminal: bool = False) -> None:
         with self._buffer_lock:
             state = self._state_of(run)
-            if state.dead:
+            if state.dead or (state.logs_only and event["type"] != "log"):
                 # Keep the state until the run ends, so its later events are still recognised and dropped.
                 state.closed = state.closed or terminal
                 return
@@ -169,7 +180,11 @@ class Transport:
                     batch = list(state.pending)[:MAX_EVENTS_PER_REQUEST]
                 if not batch:
                     break
-                self._post(f"/executions/{state.run.id}/events", {"events": batch}, deadline)
+                try:
+                    self._post(f"/executions/{state.run.id}/events", {"events": batch}, deadline)
+                except _AlreadyEnded as exc:
+                    self._keep_only_logs(state, exc)
+                    continue
                 with self._buffer_lock:
                     for _ in batch:
                         state.pending.popleft()
@@ -189,6 +204,21 @@ class Transport:
                     logger.warning(
                         "Ghostwatch is unreachable (%s); the agent continues, events will be retried", exc
                     )
+
+    def _keep_only_logs(self, state: _RunState, refusal: _AlreadyEnded) -> None:
+        """Drop what Ghostwatch no longer takes. Raises the refusal again if that leaves nothing to drop."""
+        with self._buffer_lock:
+            logs = [e for e in state.pending if e["type"] == "log" and e["seq"] != refusal.rejected_seq]
+            dropped = len(state.pending) - len(logs)
+            if not dropped:
+                raise refusal
+            state.pending = deque(logs)
+            state.logs_only = True
+        logger.warning(
+            "Ghostwatch: dropped %d event(s) of a run and records only its log lines from now on: %s",
+            dropped,
+            refusal,
+        )
 
     def _give_up(self, state: _RunState, reason: str) -> None:
         """Caller holds the buffer lock."""
@@ -227,19 +257,23 @@ class Transport:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
-            detail = _error_message(exc)
+            error = _error_body(exc)
+            message = f"HTTP {exc.code} from {path}: {error.get('message') or 'no error body'}"
             if exc.code >= 500 or exc.code == 429:
-                raise _Unavailable(f"HTTP {exc.code} from {path}: {detail}") from None
-            raise _Rejected(f"HTTP {exc.code} from {path}: {detail}") from None
+                raise _Unavailable(message) from None
+            if error.get("code") == "execution_already_terminal":
+                raise _AlreadyEnded(message, (error.get("details") or {}).get("rejected_seq")) from None
+            raise _Rejected(message) from None
         except (OSError, ValueError) as exc:  # connection refused, DNS, timeout, bad JSON
             raise _Unavailable(f"{type(exc).__name__}: {exc}") from None
 
 
-def _error_message(exc: urllib.error.HTTPError) -> str:
+def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
+    """`error` of the response: `code`, `message` and `details`. Something else may have answered instead."""
     try:
-        return json.loads(exc.read())["error"]["message"]
+        return dict(json.loads(exc.read())["error"])
     except Exception:
-        return exc.reason if isinstance(exc.reason, str) else "no error body"
+        return {"message": exc.reason if isinstance(exc.reason, str) else None}
 
 
 class NullTransport:

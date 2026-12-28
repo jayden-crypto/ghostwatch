@@ -1220,7 +1220,7 @@
         "failing_step_id": "stp_00000000000000000000000000006802",
         "root_cause": {
           "status": "confirmed",
-          "statement": "The execution timed out while Step 2 fetch_tickets was running; that step never finished.",
+          "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
           "hypothesis_id": "H1",
           "signature": "timeout_in_step"
         },
@@ -1384,7 +1384,7 @@
         "hypotheses": [
           {
             "id": "H1",
-            "statement": "The execution timed out while Step 2 fetch_tickets was running; that step never finished.",
+            "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
             "confidence": "high",
             "reasoning": "Signature timeout_in_step: the execution's status is timed_out and a step that had started has no completion or failure event.",
             "supporting_fact_ids": [
@@ -1397,8 +1397,8 @@
         "recommendations": [
           {
             "id": "R1",
-            "action": "Put a timeout around fetch_tickets and have it fail with an error instead of hanging.",
-            "rationale": "fetch_tickets is where the run stopped making progress.",
+            "action": "If fetch_tickets can take this long, raise the run's config.timeout_ms. If not, give it a timeout of its own, so that it fails with an error.",
+            "rationale": "fetch_tickets had started and reported nothing more by then. That does not show whether it was stuck or only slow.",
             "hypothesis_id": "H1"
           }
         ],
@@ -1689,7 +1689,7 @@
         "failing_step_id": "stp_00000000000000000000000000006602",
         "root_cause": {
           "status": "confirmed",
-          "statement": "The execution timed out while Step 2 fetch_tickets was running; that step never finished.",
+          "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
           "hypothesis_id": "H1",
           "signature": "timeout_in_step"
         },
@@ -1811,7 +1811,7 @@
         "hypotheses": [
           {
             "id": "H1",
-            "statement": "The execution timed out while Step 2 fetch_tickets was running; that step never finished.",
+            "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
             "confidence": "high",
             "reasoning": "Signature timeout_in_step: the execution's status is timed_out and a step that had started has no completion or failure event.",
             "supporting_fact_ids": [
@@ -1824,8 +1824,8 @@
         "recommendations": [
           {
             "id": "R1",
-            "action": "Put a timeout around fetch_tickets and have it fail with an error instead of hanging.",
-            "rationale": "fetch_tickets is where the run stopped making progress.",
+            "action": "If fetch_tickets can take this long, raise the run's config.timeout_ms. If not, give it a timeout of its own, so that it fails with an error.",
+            "rationale": "fetch_tickets had started and reported nothing more by then. That does not show whether it was stuck or only slow.",
             "hypothesis_id": "H1"
           }
         ],
@@ -1852,7 +1852,7 @@
         "failing_step_id": "stp_00000000000000000000000000006502",
         "root_cause": {
           "status": "confirmed",
-          "statement": "The execution timed out while Step 2 fetch_tickets was running; that step never finished.",
+          "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
           "hypothesis_id": "H1",
           "signature": "timeout_in_step"
         },
@@ -1974,7 +1974,7 @@
         "hypotheses": [
           {
             "id": "H1",
-            "statement": "The execution timed out while Step 2 fetch_tickets was running; that step never finished.",
+            "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
             "confidence": "high",
             "reasoning": "Signature timeout_in_step: the execution's status is timed_out and a step that had started has no completion or failure event.",
             "supporting_fact_ids": [
@@ -1987,8 +1987,8 @@
         "recommendations": [
           {
             "id": "R1",
-            "action": "Put a timeout around fetch_tickets and have it fail with an error instead of hanging.",
-            "rationale": "fetch_tickets is where the run stopped making progress.",
+            "action": "If fetch_tickets can take this long, raise the run's config.timeout_ms. If not, give it a timeout of its own, so that it fails with an error.",
+            "rationale": "fetch_tickets had started and reported nothing more by then. That does not show whether it was stuck or only slow.",
             "hypothesis_id": "H1"
           }
         ],
