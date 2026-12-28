@@ -130,6 +130,8 @@ The key is the one in `.env`. Run the agent: its runs are on the dashboard's Exe
 
 Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `demo/agents/` has four complete agents.
 
+What is left to send goes out when the program ends, and when a child process of `multiprocessing` ends. If a process is killed, what it recorded in about the last half second is lost. That includes the workers of `with multiprocessing.Pool() as pool:`, which Python kills at the end of the block, so call `gw.flush()` at the end of their task.
+
 Ghostwatch never stops your agent when something is wrong with the recording. It says so in a warning on stderr instead:
 
 | Warning says | Do this |

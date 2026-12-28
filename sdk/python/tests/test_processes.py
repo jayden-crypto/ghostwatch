@@ -95,6 +95,37 @@ def test_a_forked_child_records_its_own_run_and_only_that(api: StubApi, tmp_path
     assert sorted(inputs(api)) == ["in the child", "in the parent"]
 
 
+@pytest.mark.parametrize(
+    ("method", "who_starts_the_sdk"),
+    [("fork", "parent"), ("fork", "child"), ("spawn", "child"), ("forkserver", "child")],
+)
+def test_a_child_sends_its_run_before_it_ends(
+    api: StubApi, tmp_path: Path, method: str, who_starts_the_sdk: str
+) -> None:
+    """`multiprocessing` ends most of its children without the functions that `atexit` keeps."""
+    if method not in multiprocessing.get_all_start_methods():
+        pytest.skip(f"this system has no {method}")
+    printed = run_agent(
+        api,
+        tmp_path,
+        f"""
+        def child(who_starts_the_sdk):
+            if who_starts_the_sdk == "child":
+                init(flush_interval=60)
+            with gw.execution(input="child"):
+                pay("in the child")
+
+        def main():
+            if {who_starts_the_sdk!r} == "parent":
+                init(flush_interval=60)
+            finish(in_child(child, {who_starts_the_sdk!r}, method={method!r}))
+        """,
+    )
+    assert printed == ["PAID in the child", "CHILD 0"]
+    assert [created["input"] for created in api.posts("/executions")] == ["child"]
+    assert api.events()[-1]["type"] == "execution.completed"
+
+
 @forks
 def test_a_forked_child_does_not_write_into_its_parents_run(api: StubApi, tmp_path: Path) -> None:
     printed = run_agent(
