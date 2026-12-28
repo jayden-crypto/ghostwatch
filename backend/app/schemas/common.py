@@ -60,6 +60,15 @@ def storable(value: Any, level: int = 0) -> Any:
     return {storable(key): storable(item, level + 1) for key, item in value.items()}
 
 
+def _is_storable(value: str) -> str:
+    if storable(value) != value:
+        raise ValueError("must not contain a NUL character or half of a surrogate pair")
+    return value
+
+
+Typed = Annotated[str, AfterValidator(_is_storable)]  # typed in by a person, who can be told to change it
+
+
 class IngestedModel(ContractModel):
     """The body of a request with which an agent reports something."""
 

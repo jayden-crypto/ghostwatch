@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import StringConstraints
 
-from app.schemas.common import AgentId, ContractModel, Json, Timestamp
+from app.schemas.common import AgentId, ContractModel, IngestedModel, Json, Timestamp
 from app.schemas.enums import AgentHealth
 from app.schemas.executions import ExecutionSummary
 
@@ -36,7 +36,7 @@ class Agent(ContractModel):
     stats: AgentStats
 
 
-class AgentUpsert(ContractModel):
+class AgentUpsert(IngestedModel):
     """Body of POST /agents. Fields left out of an update keep their stored value."""
 
     name: Name
