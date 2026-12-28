@@ -53,6 +53,8 @@ def run_of_this_call() -> Execution | None:
         return run
     with _open_runs_lock:
         runs = list(_open_runs)
+    # In a forked process, the parent's run is open as well. One that was opened here comes first.
+    runs = [run for run in runs if not run._in_child] or runs
     if any(run.thread_id == threading.get_ident() for run in runs):
         return None
     if len(runs) > 1:

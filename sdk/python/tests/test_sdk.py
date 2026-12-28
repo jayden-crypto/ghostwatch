@@ -783,6 +783,26 @@ def test_a_cancelled_async_tool_is_not_recorded_as_completed(sdk: StubApi) -> No
     assert failed["payload"]["error"]["type"] == "CancelledError"
 
 
+def test_a_decorator_that_hides_an_async_tool_is_named(
+    sdk: StubApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    def other_decorator(function: Any) -> Any:
+        return lambda amount: function(amount)
+
+    @gw.tool(name="refund")
+    @other_decorator
+    async def refund(amount: int) -> int:
+        return amount
+
+    async def agent() -> list[int]:
+        with gw.execution():
+            return [await refund(1), await refund(2)]
+
+    assert asyncio.run(agent()) == [1, 2]
+    (record,) = caplog.records
+    assert "refund returned something to be awaited" in record.message
+
+
 def test_a_decorated_async_function_is_still_one_and_works_outside_a_run() -> None:
     assert inspect.iscoroutinefunction(pay)
     assert not inspect.iscoroutinefunction(web_search)

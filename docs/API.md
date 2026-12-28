@@ -40,6 +40,7 @@ cd backend && uv run uvicorn app.share_gateway:app --port 8002
 | Pagination | `limit` (default 50, max 200) and `offset` (default 0, max 2147483647). Lists return `{items, total, limit, offset}`; `total` counts all matches |
 | Sorting | `sort=field` or `sort=-field` (descending). Unknown values sort last in both directions |
 | Large payloads | Any `input`, `output` or `metadata` over 64 KB is stored as `{"_truncated": true, "original_bytes": <int>, "preview": "<first 2000 chars>"}`. Error messages, stack traces and log messages over 64 KB stay strings, cut to 64 KB with a `[truncated: N bytes in total]` note |
+| Numbers | A `seq`, `attempt` or token count from 2147483647 on is a `422`. Infinity and NaN, which JSON doesn't have but some programs send, are stored as text |
 | Text | Postgres can't store a NUL character or half of a surrogate pair. In what an agent reports, each is stored as the replacement character, U+FFFD. In what a person types, it is a `422` |
 | Deep nesting | What an agent nests more than 100 levels deep in one request is stored as the text `[cut off: nested too deeply]` from there on |
 | Unknown ids | An id in a path that matches nothing is a `404`, whatever it looks like |
@@ -1859,7 +1860,8 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
   context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
 - **Async agents:** decorated `async def` functions work like the others: they are recorded, held and blocked when they
   are awaited. A held run holds its event loop, so nothing else on that loop goes on either. A function that returns a
-  generator is recorded as soon as it has returned it, not while the agent reads from it.
+  generator is recorded as soon as it has returned it, not while the agent reads from it. The same goes for an
+  `async def` with another decorator between it and `@gw.tool`, so put `@gw.tool` directly on it. The SDK warns once.
 - **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
   Open an execution in the child to see what it does. A process started in another way knows nothing of the run.
 
