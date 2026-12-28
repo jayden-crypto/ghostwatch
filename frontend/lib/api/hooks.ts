@@ -55,6 +55,7 @@ export const keys = {
   control: (id: ID) => ["executions", "control", id] as const,
   interventions: (id: ID, params: PageParams = {}) => ["executions", "interventions", id, params] as const,
   presence: (id: ID) => ["executions", "presence", id] as const,
+  controlChanges: (id: ID) => ["executions", "control-changes", id] as const,
   statsOverview: (window: StatsWindow) => ["stats", "overview", window] as const,
   statsTimeseries: (params: TimeseriesParams = {}) => ["stats", "timeseries", params] as const,
   anomalies: (params: AnomalyListParams = {}) => ["anomalies", "list", params] as const,
@@ -205,6 +206,16 @@ export const useInterventions = (executionId: ID, params: PageParams, options: {
     // Fetched once more when the run ends, like useControl.
     queryKey: [...keys.interventions(executionId, params), options.running ? "live" : "final"],
     queryFn: () => api.listInterventions(executionId, params),
+    placeholderData: keepPreviousData,
+    enabled: options.enabled,
+    refetchInterval: options.running ? TRACE_POLL_MS : false,
+  });
+
+/** Who got control of a shared run and who gave it up, polled and fetched once more at the end like useInterventions. */
+export const useControlChanges = (executionId: ID, options: { enabled: boolean; running: boolean }) =>
+  useQuery({
+    queryKey: [...keys.controlChanges(executionId), options.running ? "live" : "final"],
+    queryFn: () => api.listControlChanges(executionId, { limit: 200 }),
     placeholderData: keepPreviousData,
     enabled: options.enabled,
     refetchInterval: options.running ? TRACE_POLL_MS : false,

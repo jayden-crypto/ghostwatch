@@ -23,26 +23,18 @@ export interface CreateRefusal {
   detail: string;
   /** The code and HTTP status, when the API answered. */
   code: string | null;
-  /** For controller_link_exists: the link that is in the way. */
-  linkId: string | null;
 }
 
 export function createRefusalOf(error: unknown): CreateRefusal {
   const code = isApiError(error) ? `${error.code} · HTTP ${error.status}` : null;
   const detail = errorMessage(error);
-  if (!isApiError(error)) return { title: "The link could not be created", detail, code, linkId: null };
+  if (!isApiError(error)) return { title: "The link could not be created", detail, code };
   switch (error.code) {
-    case "controller_link_exists": {
-      const details = error.details;
-      const linkId =
-        typeof details === "object" && details !== null && !Array.isArray(details) && typeof details.link_id === "string" ? details.link_id : null;
-      return { title: "This run already has a controller link", detail, code, linkId };
-    }
     case "run_not_controllable":
-      return { title: "This run can't be controlled, so it can only have viewer links", detail, code, linkId: null };
+      return { title: "This run can't be controlled, so it can only have viewer links", detail, code };
     case "execution_already_terminal":
-      return { title: "The run has ended, so it can't get a controller link", detail, code, linkId: null };
+      return { title: "The run has ended, so it can't get a controller link", detail, code };
     default:
-      return { title: "The link could not be created", detail, code, linkId: null };
+      return { title: "The link could not be created", detail, code };
   }
 }

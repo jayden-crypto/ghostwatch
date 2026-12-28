@@ -121,10 +121,6 @@ export const ERROR_CODES = [
   "internal_error",
   "llm_unavailable",
   "forbidden",
-  /** The backend no longer returns this one: a run can have several controller links. Only the mock still does (A10). */
-  "controller_link_exists",
-  /** Nor this one: several people can join through each. Only the mock still does (A10). */
-  "controller_link_claimed",
   "run_not_controllable",
   "invalid_control_transition",
   /** A controller link, but somebody else has control; details.controller is who has it, or null. */

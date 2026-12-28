@@ -75,7 +75,7 @@ describe("LiveEntry", () => {
     expect(await screen.findByRole("textbox", { name: "Your name" })).toHaveValue("Dana");
     const note = screen.getByRole("note");
     expect(note).toHaveTextContent("You have a controller seat in this browser, as Dana.");
-    expect(note).toHaveTextContent("joining it gives up that seat, and you can't get it back");
+    expect(note).toHaveTextContent("joining it gives up that seat, and control of the run if you have it");
     expect(note).toHaveTextContent("you stay Dana: a new name isn't used");
   });
 
@@ -99,7 +99,6 @@ describe("LiveEntry", () => {
 
   it.each([
     [new ApiError("unauthorized", "Bad link.", 401), /doesn't work any more/],
-    [new ApiError("controller_link_claimed", "Claimed.", 409), /already joined with this controller link/],
     [new ApiError("network_error", "Could not reach the share server. Check your connection."), /Could not reach the share server/],
   ])("explains a failed join (%s) and keeps the fragment", async (error, message) => {
     share.session.mockImplementation(noSeat);

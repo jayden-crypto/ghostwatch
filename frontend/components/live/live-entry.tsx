@@ -36,11 +36,6 @@ function joinErrorMessage(error: unknown): { field: string | null; form: string 
         field: null,
         form: "This link doesn't work any more. It may be mistyped, expired or revoked. Ask whoever shared it for a new one.",
       };
-    case "controller_link_claimed":
-      return {
-        field: null,
-        form: "Somebody has already joined with this controller link. Ask whoever shared it for a viewer link or a new controller link.",
-      };
     case "validation_error": {
       const details = Array.isArray(error.details) ? error.details : [];
       for (const detail of details) {
@@ -223,8 +218,8 @@ function JoinForm({
 
 /**
  * This browser already has a seat. One browser holds one seat (contract §13, Cookie): joining a
- * different link gives the old one up, and a controller seat can't be had back. The same link keeps
- * the seat and its first name. Which of the two this is, the page can't tell before the join.
+ * different link gives the old one up, and with it control of the run, if it had it. The same link keeps
+ * the seat, its first name and its control. Which of the two this is, the page can't tell before the join.
  */
 function EarlierSeat({ session }: { session: ShareSession }) {
   const name = <span className="text-fg">{session.participant.display_name}</span>;
@@ -240,7 +235,7 @@ function EarlierSeat({ session }: { session: ShareSession }) {
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-timed-out" aria-hidden />
           <span>
             You have a controller seat in this browser, as {name}. If this is a different link, joining it gives up that
-            seat, and you can{"'"}t get it back.
+            seat, and control of the run if you have it.
           </span>
         </p>
         <p className="mt-2 pl-6">{sameLink}</p>

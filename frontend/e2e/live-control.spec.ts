@@ -38,3 +38,26 @@ test("the dashboard marks a tool the pause blocked, not as an ordinary failure",
   await expect(row.getByTitle("Blocked by a pause")).toBeVisible();
   await expect(row.getByTitle("Failed", { exact: true })).toHaveCount(0);
 });
+
+test("the person in control can give it up, and then take it back", async ({ page }) => {
+  await page.goto("/live");
+  const control = page.getByRole("region", { name: "Run control" });
+  await expect(control).toContainText("You have control.");
+  // The mock run is held, so giving up control warns first.
+  await expect(page.getByTestId("control-note")).toContainText(/^Paused right before/);
+  await control.getByRole("button", { name: "Give up control" }).click();
+  const warning = control.getByRole("alert");
+  await expect(warning).toContainText("nobody can resume it until somebody takes control");
+  await warning.getByRole("button", { name: "Give up control" }).click();
+
+  await expect(control).toContainText("Nobody has control. You can take it.");
+  await expect(control.getByRole("button", { name: "Resume" })).toHaveCount(0);
+  await control.getByRole("button", { name: "Take control" }).click();
+  await expect(control).toContainText("You have control.");
+  await expect(control.getByRole("button", { name: "Resume" })).toBeEnabled();
+
+  // "Who did what" lists both changes.
+  const changes = page.getByTestId("control-change");
+  await expect(changes.filter({ hasText: "gave up control" })).toHaveCount(1);
+  await expect(changes.filter({ hasText: "took control, which nobody had" })).toHaveCount(1);
+});

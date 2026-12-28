@@ -33,6 +33,8 @@ const share = {
   control: vi.fn<ShareApi["control"]>(),
   interventions: vi.fn<ShareApi["interventions"]>(),
   createIntervention: vi.fn<ShareApi["createIntervention"]>(),
+  requestControl: vi.fn<ShareApi["requestControl"]>(),
+  controlChanges: vi.fn<ShareApi["controlChanges"]>(),
 };
 vi.mock("@/lib/api/share-client", () => ({ shareApi: share }));
 const { LiveRun, REFETCH_GAP_MS } = await import("@/components/live/live-run");
@@ -69,6 +71,8 @@ beforeEach(() => {
   share.control.mockReset().mockResolvedValue(CONTROL);
   share.interventions.mockReset().mockResolvedValue(fixtures["share.interventions"]);
   share.createIntervention.mockReset();
+  share.requestControl.mockReset();
+  share.controlChanges.mockReset().mockResolvedValue(fixtures["share.control_changes"]);
   share.openStream.mockReset().mockImplementation((handlers) => {
     streams.push(handlers);
     return { close() {} };
@@ -253,3 +257,95 @@ describe("LiveRun", () => {
     });
   }, 12_000);
 });
+describe("LiveRun, who has control", () => {
+  const KIM = { ...SESSION.participant, id: "ptc_00000000000000000000000000000011", display_name: "Kim" };
+  const UNDER_KIM: RunControl = { ...CONTROL, controller: KIM };
+  const region = () => screen.getByRole("region", { name: "Run control" });
+
+  it("doesn't use a heartbeat answer from before the controller it shows", async () => {
+    let giveControl!: (control: RunControl) => void;
+    share.control.mockImplementation(() => new Promise((resolve) => (giveControl = resolve)));
+    // The first answer comes while nobody is known to have control; the next one never comes.
+    share.heartbeat.mockResolvedValueOnce({ ...HERE, lease_remaining_ms: 0 }).mockImplementation(() => new Promise(() => {}));
+    show();
+    await screen.findByTestId("people-here");
+    await act(async () => giveControl(UNDER_KIM));
+    expect(await screen.findByRole("button", { name: "Ask for control" })).toBeVisible();
+    expect(region()).not.toHaveTextContent(/away/);
+    expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(share.heartbeat).toHaveBeenCalledTimes(2); // asked again once Kim was known
+  });
+
+  it("asks once more when the count reaches 0, and offers to take only after that answer says 0", async () => {
+    share.control.mockResolvedValue(UNDER_KIM);
+    let left = 1_000;
+    share.heartbeat.mockImplementation(async () => ({ ...HERE, lease_remaining_ms: left }));
+    show();
+    await vi.waitFor(() => expect(region()).toHaveTextContent("Kim (name not verified) may be away. You can take control in 0:01."));
+    const before = share.heartbeat.mock.calls.length;
+    left = 0;
+    expect(await screen.findByRole("button", { name: "Take control" }, { timeout: 3_000 })).toBeVisible();
+    expect(region()).toHaveTextContent("Kim (name not verified) is away. You can take control.");
+    expect(share.heartbeat.mock.calls.length).toBe(before + 1);
+  });
+
+  it("asks who is here as soon as somebody asks for control, and offers the hand-off until it knows", async () => {
+    const LEE = { ...SESSION.participant, id: "ptc_00000000000000000000000000000012", display_name: "Lee" };
+    show();
+    await screen.findByTestId("people-here");
+    await frame({ event: "hello", data: hint() });
+    await wait(REFETCH_GAP_MS + 50);
+    let answer!: (presence: Presence) => void;
+    share.heartbeat.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const sent = share.heartbeat.mock.calls.length;
+    // Lee joined and asked after this page's last heartbeat, which says only "you and Sam".
+    share.control.mockResolvedValue({ ...CONTROL, control_requests: [{ participant: LEE, requested_at: "2026-11-15T17:00:00.000Z" }] });
+    await frame({ event: "changed", data: hint({ control_revision: 1 }) });
+    expect(await screen.findByRole("button", { name: "Hand off to Lee" })).toBeEnabled();
+    expect(region()).not.toHaveTextContent("aren't here");
+    expect(share.heartbeat).toHaveBeenCalledTimes(sent + 1);
+    await act(async () => answer(HERE));
+    expect(region()).toHaveTextContent("They aren't here right now");
+    expect(screen.queryByRole("button", { name: "Hand off to Lee" })).toBeNull();
+  });
+
+  it("doesn't call somebody away by a heartbeat sent before this page saw their request", async () => {
+    const LEE = { ...SESSION.participant, id: "ptc_00000000000000000000000000000012", display_name: "Lee" };
+    show();
+    await screen.findByTestId("people-here");
+    await frame({ event: "hello", data: hint() });
+    await wait(REFETCH_GAP_MS + 50);
+    const answers: ((presence: Presence) => void)[] = [];
+    share.heartbeat.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(answers).toHaveLength(1);
+    share.control.mockResolvedValue({ ...CONTROL, control_requests: [{ participant: LEE, requested_at: "2026-11-15T17:00:00.000Z" }] });
+    await frame({ event: "changed", data: hint({ control_revision: 1 }) });
+    expect(await screen.findByRole("button", { name: "Hand off to Lee" })).toBeEnabled();
+    expect(answers).toHaveLength(2);
+    // The older heartbeat answers after the request showed up, but it was sent before.
+    await act(async () => answers[0](HERE));
+    expect(screen.getByRole("button", { name: "Hand off to Lee" })).toBeEnabled();
+    expect(region()).not.toHaveTextContent("aren't here");
+    await act(async () => answers[1](HERE));
+    expect(region()).toHaveTextContent("They aren't here right now");
+  });
+
+  it("asks who is here again when a request is answered with somebody else in control", async () => {
+    share.control.mockResolvedValue(UNDER_KIM);
+    share.heartbeat.mockResolvedValue({ ...HERE, lease_remaining_ms: 0 });
+    show();
+    const take = await screen.findByRole("button", { name: "Take control" });
+    // Kim came back just before the click: the gateway records a request instead.
+    const asked = { ...UNDER_KIM, control_requests: [{ participant: SESSION.participant, requested_at: "2026-11-15T17:00:00.000Z" }] };
+    share.requestControl.mockResolvedValue(asked);
+    share.control.mockResolvedValue(asked);
+    share.heartbeat.mockResolvedValue({ ...HERE, lease_remaining_ms: 28_000 });
+    const sent = share.heartbeat.mock.calls.length;
+    await act(async () => take.click());
+    await vi.waitFor(() => expect(region()).toHaveTextContent("You asked for control. Kim (name not verified) can hand it to you."));
+    expect(share.heartbeat.mock.calls.length).toBeGreaterThan(sent);
+    expect(region()).not.toHaveTextContent("is away");
+  });
+});
+
