@@ -6,6 +6,7 @@ import json
 import socket
 import threading
 import time
+import urllib.parse
 import uuid
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -84,7 +85,10 @@ class StubApi:
                 }
             if path.startswith("/replays?"):
                 pending = [r["claim"]["replay"] for r in self.replays.values() if r["status"] == "pending"]
-                return 200, {"items": pending, "total": len(pending), "limit": 50, "offset": 0}
+                query = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
+                limit, offset = int(query["limit"]), int(query.get("offset", 0))
+                page = pending[offset : offset + limit]
+                return 200, {"items": page, "total": len(pending), "limit": limit, "offset": offset}
             for replay in self.replays.values():
                 original = replay["claim"]["bundle"]["original_execution"]
                 if path == f"/executions/{original['id']}":
