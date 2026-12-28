@@ -33,6 +33,7 @@ import { ControlTab } from "./control-tab";
 
 import { AnomalyStrip, evidenceStepIds } from "./anomaly-strip";
 import { RawEvents } from "./raw-events";
+import { PresenceRow } from "./presence-row";
 import { INSPECTOR_TABS, StepInspector, type InspectorTab } from "./step-inspector";
 import { TraceHeader } from "./trace-header";
 import { Waterfall } from "./waterfall";
@@ -211,6 +212,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <TraceHeader execution={execution} live={running} />
+      <PresenceRow executionId={executionId} running={running} control={control.data} />
       <AnomalyStrip anomalies={anomalies} activeId={activeAnomaly?.id ?? null} onActiveChange={(id) => setParams({ anomaly: id })} />
 
       <div role="tablist" aria-label="Execution views" className="flex shrink-0 items-center gap-5 border-b border-line-subtle px-6">

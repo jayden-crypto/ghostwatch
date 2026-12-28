@@ -6,7 +6,8 @@
  *
  * Only what is confirmed is shown: the state comes from `/share/control`, and nothing changes on screen
  * until it says so. `pause_requested` is not paused yet; the agent stops at its next checkpoint.
- * Taking control, handing it over and presence are M2 and not built yet.
+ * Who is here is shown above it (components/control/people-here). Taking control and handing it over
+ * are M2 (A10) and not built yet.
  */
 import { useEffect, useState, type FormEvent } from "react";
 

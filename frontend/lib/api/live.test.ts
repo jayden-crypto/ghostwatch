@@ -63,12 +63,14 @@ describe("live adapter", () => {
     await api.revokeShareLink("exe_1", "shr_1");
     await api.getControl("exe_1");
     await api.listInterventions("exe_1", { offset: 50 });
+    await api.getPresence("exe_1");
     expect(fetcher.mock.calls.map(([url, init]) => [init?.method, url, init?.body])).toEqual([
       ["POST", `${BASE}/executions/exe_1/share-links`, '{"role":"viewer","label":"Team"}'],
       ["GET", `${BASE}/executions/exe_1/share-links?limit=20`, undefined],
       ["DELETE", `${BASE}/executions/exe_1/share-links/shr_1`, undefined],
       ["GET", `${BASE}/executions/exe_1/control`, undefined],
       ["GET", `${BASE}/executions/exe_1/interventions?offset=50`, undefined],
+      ["GET", `${BASE}/executions/exe_1/presence`, undefined],
     ]);
   });
 

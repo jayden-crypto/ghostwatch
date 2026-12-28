@@ -45,13 +45,17 @@ describe("live share adapter", () => {
     await api.interventions({ limit: 20 });
     await api.createIntervention({ action: "pause", client_request_id: "req-1" });
     await api.hint();
+    await api.heartbeat();
     expect(fetcher.mock.calls.map(([url, init]) => [init?.method, url, init?.body])).toEqual([
       ["GET", `${BASE}/session`, undefined],
       ["GET", `${BASE}/events?after_seq=4&limit=100`, undefined],
       ["GET", `${BASE}/interventions?limit=20`, undefined],
       ["POST", `${BASE}/interventions`, '{"action":"pause","client_request_id":"req-1"}'],
       ["GET", `${BASE}/hint`, undefined],
+      ["POST", `${BASE}/heartbeat`, undefined],
     ]);
+    // A POST without a body says nothing about its content type.
+    expect(new Headers(fetcher.mock.calls.at(-1)![1]?.headers).has("Content-Type")).toBe(false);
     for (const [, init] of fetcher.mock.calls) {
       expect(init?.credentials).toBe("same-origin");
       expect(init?.signal).toBeInstanceOf(AbortSignal);
