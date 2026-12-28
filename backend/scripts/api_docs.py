@@ -772,7 +772,8 @@ What runs during a replay depends on `mode`:
     `side_effects=False`. Any other tool is blocked: its step fails with error type
     `SandboxRecordingMissing`. A tool that does not declare `side_effects` counts as having them.
   - The first execution the agent opens is the replay. A tool that may have side effects is also blocked outside
-    it, and in every thread, until the agent's handler has returned. Don't leave a thread running after that.
+    it, in every thread, and in processes the agent starts, until the agent's handler has returned. Don't leave a
+    thread running after that.
 - **`live`**: every tool runs for real. It is refused unless the request says `authorize_side_effects: true`.
 
 Every step of a replay's execution carries `metadata.replay_source`:
@@ -967,7 +968,10 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
   context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
 - **Async agents:** decorated `async def` functions work like the others: they are recorded, held and blocked when they
   are awaited. A held run holds its event loop, so nothing else on that loop goes on either. A function that returns a
-  generator is recorded as soon as it has returned it, not while the agent reads from it.
+  generator is recorded as soon as it has returned it, not while the agent reads from it. The same goes for an
+  `async def` with another decorator between it and `@gw.tool`, so put `@gw.tool` directly on it. The SDK warns once.
+- **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
+  Open an execution in the child to see what it does. A process started in another way knows nothing of the run.
 
 ## Share API
 

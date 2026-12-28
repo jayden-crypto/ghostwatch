@@ -23,6 +23,15 @@ _current_step: contextvars.ContextVar[Step | None] = contextvars.ContextVar("gho
 _open_runs: list[Execution] = []  # those inside their `with` block, of every thread
 _open_runs_lock = threading.Lock()
 
+
+def after_fork_in_child() -> None:
+    """Only the forking thread lives on here, and a lock that another one held is locked for good."""
+    global _open_runs_lock
+    _open_runs_lock = threading.Lock()
+    for run in _open_runs:
+        run.continue_in_child()
+
+
 LOG_LEVELS = ("debug", "info", "warning", "error")
 OTHER_LOG_LEVELS = {"warn": "warning", "critical": "error", "fatal": "error"}  # as other libraries call them
 STEP_TYPES = ("input", "llm_call", "tool_call", "retrieval", "reasoning", "output", "custom")
@@ -44,6 +53,8 @@ def run_of_this_call() -> Execution | None:
         return run
     with _open_runs_lock:
         runs = list(_open_runs)
+    # In a forked process, the parent's run is open as well. One that was opened here comes first.
+    runs = [run for run in runs if not run._in_child] or runs
     if any(run.thread_id == threading.get_ident() for run in runs):
         return None
     if len(runs) > 1:
@@ -281,6 +292,7 @@ class Execution:
         self._consecutive_failures: dict[str, int] = {}
         self._started_at: datetime | None = None
         self.thread_id: int | None = None  # the thread that opened it
+        self._in_child = False  # this is a copy in a forked process: the parent goes on recording the run
         self._token: contextvars.Token[Execution | None] | None = None
 
     def step(
@@ -400,8 +412,23 @@ class Execution:
             return None
         return self._control.blocked(step.tool_name or step.name, reason)
 
+    def continue_in_child(self) -> None:
+        """Pauses and a sandbox replay go on covering this process, but both would number their events alike."""
+        self._in_child = True
+        self._lock = threading.Lock()
+        if self.replay is not None:
+            self.replay.unlock_in_child()
+        if self._control is not None:
+            self._control.restart_in_child()
+
     def _emit(self, type: str, payload: dict[str, Any], *, terminal: bool = False) -> None:
         """Queue one event. Recording must never break the agent, so every failure is swallowed."""
+        if self._in_child:
+            self._sdk.warn_once(
+                "a forked process can't record in its parent's run; what it does there is missing from the "
+                "trace. Open an execution of its own in it"
+            )
+            return
         try:
             with self._lock:
                 self._seq += 1

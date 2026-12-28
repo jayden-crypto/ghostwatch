@@ -83,6 +83,11 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
                         raise recorded_exception(recording["error"], function)
                     call.result = recording["output"]
                 yield call
+                if source == EXECUTED and inspect.isawaitable(call.result):
+                    run._sdk.warn_once(
+                        f"{name} returned something to be awaited, so what comes of it is not recorded. Put the "
+                        "Ghostwatch decorator directly on the `async def`, below any other decorator"
+                    )
                 step.output = call.result
                 usage = call.result.get("usage") if isinstance(call.result, dict) else None
                 if not is_tool and isinstance(usage, dict) and source == EXECUTED:
