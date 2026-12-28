@@ -33,6 +33,8 @@ docker compose up -d
 cd backend && uv run alembic upgrade head && uv run uvicorn app.main:app
 ```
 
+The last command is also the one to repeat after you update the code: it brings the database up to date first.
+
 The API is at `http://localhost:8000/api/v1` and its live OpenAPI page at `http://localhost:8000/docs`. [docs/API.md](docs/API.md) is the reference, with examples captured from a real seeded server.
 
 ## Demo
@@ -78,6 +80,125 @@ cd demo && uv run python replay.py request <execution_id>
 With `--fixed` the worker runs the agent with its parser fix and the outcome is `fixed`. Without it the agent runs as it shipped and the outcome is `same_failure`.
 
 A sandbox replay never runs a tool with side effects. Calls the original run made return their recorded outputs. A call it never made runs only if it is a model call or a tool declared free of side effects; any other tool is blocked.
+
+## Connect your own agent
+
+The SDK needs Python 3.10 or later and has no dependencies. It is not on PyPI, so install it from this repository into your agent's environment:
+
+```bash
+uv add --editable /path/to/ghostwatch/sdk/python
+```
+
+or, without uv, `pip install -e /path/to/ghostwatch/sdk/python`. Then wrap one run of the agent, and the functions it calls:
+
+```python
+import ghostwatch as gw
+
+gw.init(agent=gw.Agent(slug="price-checker", name="Price checker"))
+
+
+@gw.tool(side_effects=False)  # it only reads
+def find_price(item: str) -> dict:
+    return {"item": item, "price": {"chair": 40, "lamp": 15}[item]}
+
+
+@gw.tool  # it changes something; that is what Ghostwatch assumes unless you say otherwise
+def save_price(item: str, price: int) -> None:
+    print(f"saved {item}: {price}")
+
+
+for item in ["chair", "lamp", "table"]:
+    try:
+        with gw.execution(input={"item": item}) as run:
+            found = find_price(item)
+            save_price(item, found["price"])
+            run.output = found
+    except KeyError:
+        print(f"no price for {item}")
+```
+
+The SDK reads the address and the key from the agent's environment. It does not read `.env`:
+
+```bash
+export GHOSTWATCH_API_URL=http://localhost:8000/api/v1
+```
+```bash
+export GHOSTWATCH_API_KEY=change-me-local-ingest-key
+```
+
+The key is the one in `.env`. Run the agent: its runs are on the dashboard's Executions page, or at `http://localhost:8000/api/v1/executions`. The third one fails, and a failed run is investigated by itself: open it to see the report. For any other finished run, press Investigate there.
+
+Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `demo/agents/` has four complete agents.
+
+Ghostwatch never stops your agent when something is wrong with the recording. It says so in a warning on stderr instead:
+
+| Warning says | Do this |
+|---|---|
+| `unreachable at http://...` | Start the backend, or correct `GHOSTWATCH_API_URL` |
+| `HTTP 404 from http://...` | The address must end in `/api/v1` |
+| `HTTP 401` or `no API key configured` | Set `GHOSTWATCH_API_KEY` to the value in the backend's `.env` |
+| `HTTP 500` | Is Postgres running (`docker compose up -d`), and is the database up to date (`cd backend && uv run alembic upgrade head`)? The backend's own output has the details |
+
+## Share and control a run
+
+Other people can watch a run live in their browser, and pause it, resume it or send it instructions. Two kinds of link exist: a viewer link only watches, a controller link also steers. One person at a time has control; others can ask for it. People type a name to join, and nobody checks it.
+
+To try it with a ready-made agent, stop the dashboard if it is running and start everything with one command. It uses a database of its own and builds the dashboard first:
+
+```bash
+cd backend && uv run python -m scripts.share_stack
+```
+
+Then start the agent in another terminal. It prints both links and waits for you:
+
+```bash
+cd demo && uv run python share_demo.py
+```
+
+### With your own agent
+
+Say `controllable=True`, and read the instructions wherever the agent can act on them:
+
+```python
+with gw.execution(input={"items": items}, controllable=True) as run:
+    for item in items:
+        price = find_price(item)["price"]
+        with run.step("read_instructions"):
+            for text in run.instructions():
+                ...  # what people have sent since the last call; acting on it is up to the agent
+        try:
+            save_price(item, price)
+        except gw.SideEffectBlocked as blocked:
+            ...  # the run was paused and nobody resumed it, so this call did not happen; blocked.reason says more
+```
+
+A pause takes effect before the next step; a call that is already running is not interrupted. After a resume, the step that was held runs first, and only then can the agent read what people wrote during the pause. That is why the example reads the instructions in a step of its own, right before the tool that matters. If the pause lands on `save_price` itself, the instruction comes too late for that one call.
+
+A pause holds the agent for ten minutes at most (`max_pause_s`). Then it goes on, but tools with side effects stay blocked until somebody resumes the run. The same happens when Ghostwatch can't be reached for 30 seconds during a pause (`unreachable_s`). The details are in [docs/API.md](docs/API.md#run-control-in-the-sdk).
+
+People who open a link never reach the backend or the dashboard, only two small servers that serve the share page and nothing else. Put the page's address in `.env`, so that links are complete, and restart the backend:
+
+```bash
+SHARE_PUBLIC_ORIGIN=http://localhost:3001
+```
+
+Add two lines to `frontend/.env.local`, next to the two for live mode:
+
+```bash
+SHARE_PUBLIC_ORIGIN=http://localhost:3001
+SHARE_GATEWAY_URL=http://127.0.0.1:8002
+```
+
+Then start both, each in its own terminal, after `npm run build`:
+
+```bash
+cd backend && uv run uvicorn app.share_gateway:app --port 8002
+```
+```bash
+cd frontend && npm run start:share
+```
+
+Start your agent, open its run in the dashboard while it is running, and press Share. A link lasts 24 hours and can be revoked in the same dialog. These links work on this computer only. `share_stack --tunnel` puts the share page on the internet through Tailscale Funnel: anybody who has a link can then see everything the run records, so share only what they may see.
 
 ## Dashboard
 

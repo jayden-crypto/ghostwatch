@@ -187,7 +187,10 @@ def last_execution() -> Execution | None:
 
 
 def flush(timeout: float = 5.0) -> bool:
-    """Send everything recorded so far, waiting at most `timeout` seconds. True if nothing is left."""
+    """Send everything recorded so far, waiting at most `timeout` seconds.
+
+    True if nothing is waiting any more. What Ghostwatch refuses is dropped with a warning, not kept.
+    """
     try:
         return _sdk.transport.flush(timeout)
     except Exception:
