@@ -309,16 +309,16 @@ def test_a_run_exists_before_its_first_event(sdk: StubApi) -> None:
     assert len(sdk.posts("/executions")) == 1
 
 
-def test_an_outage_before_the_first_event_costs_nothing(sdk: StubApi) -> None:
-    sdk.outage = 503
+def test_an_outage_before_the_first_event_costs_nothing(api: StubApi, quick_retries: None) -> None:
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    api.outage = 503
     with gw.execution() as run:
-        for _ in range(MAX_ATTEMPTS * 2):
-            gw.flush(timeout=0.5)
-        sdk.outage = None
+        assert wait_for(lambda: gw._sdk.transport._states[0].failures > MAX_ATTEMPTS)
+        api.outage = None
         with run.step("after loading"):
             pass
     assert gw.flush() is True
-    assert [event["seq"] for event in sdk.events()] == [1, 2, 3]
+    assert [event["seq"] for event in api.events()] == [1, 2, 3]
 
 
 def test_server_errors_are_retried_and_order_is_kept(sdk: StubApi) -> None:
@@ -328,14 +328,46 @@ def test_server_errors_are_retried_and_order_is_kept(sdk: StubApi) -> None:
         for index in range(3):
             with run.step(f"step-{index}"):
                 pass
-    assert gw.flush() is False  # first attempt hits a 503
-    assert gw.flush() is False  # so does the second
+    assert gw.flush(timeout=0.4) is False  # first attempt hits a 503
+    assert gw.flush(timeout=0.4) is False  # so does the second
     assert sdk.events() == []
     assert gw.flush() is True
     assert [event["seq"] for event in sdk.events()] == list(range(1, 8))
     assert len(sdk.posts("/executions")) == 1  # the execution was created once, not once per attempt
     assert gw.flush() is True
     assert len(sdk.events()) == 7  # and nothing is sent twice
+
+
+def test_flush_tries_again_until_its_time_is_up(sdk: StubApi) -> None:
+    """Otherwise a server that restarts just as the agent ends would never hear how the run ended."""
+    with gw.execution() as run:
+        with run.step("only"):
+            pass
+        wait_until_open(run)
+        sdk.fail_next(2, 503)
+    assert gw.flush(timeout=5) is True
+    assert types(sdk.events()) == ["step.started", "step.completed", "execution.completed"]
+
+
+def test_an_ordinary_run_is_not_given_up_on_during_a_flush(api: StubApi, quick_retries: None) -> None:
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    with gw.execution() as run:
+        wait_until_open(run)
+        api.outage = 503
+    back = threading.Timer(0.5, lambda: setattr(api, "outage", None))  # time for some 20 tries
+    back.start()
+    assert gw.flush(timeout=5) is True
+    back.join()
+    assert types(api.events()) == ["execution.completed"]
+
+
+def test_flush_ends_early_when_there_is_no_time_for_another_try(sdk: StubApi) -> None:
+    with gw.execution():
+        pass
+    sdk.outage = 503
+    started = time.monotonic()
+    assert gw.flush(timeout=0.4) is False
+    assert time.monotonic() - started < 0.4
 
 
 def test_a_rejected_batch_stops_recording_that_run_only(

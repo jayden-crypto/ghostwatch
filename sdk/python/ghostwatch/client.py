@@ -23,8 +23,9 @@ logger = logging.getLogger("ghostwatch")
 
 MAX_EVENTS_PER_REQUEST = 500  # API limit per batch
 MAX_PENDING_PER_RUN = 10_000
-MAX_ATTEMPTS = 5  # to send a run's events; then the run is given up on, unless it is controllable
-MAX_RETRY_DELAY = 5.0  # seconds
+MAX_ATTEMPTS = 5  # to send a run's events in the background; then the run is given up on, unless controllable
+FIRST_RETRY_DELAY = 0.5  # seconds; it doubles from one try to the next
+MAX_RETRY_DELAY = 5.0
 
 
 class _Rejected(Exception):
@@ -51,7 +52,7 @@ class _RunState:
         self.dead = False  # given up on: further events are dropped
         self.logs_only = False  # Ghostwatch ended the run before the agent did
         self.failures = 0  # in a row
-        self.failed_sends = 0  # those of them with events waiting
+        self.failed_sends = 0  # those of them with events waiting, without the ones during a flush
         self.next_attempt = 0.0
         self.create_now = False  # create the execution even if no event is waiting
 
@@ -118,15 +119,25 @@ class Transport:
         return state
 
     def flush(self, timeout: float = 5.0) -> bool:
-        """Send everything that is waiting. Returns True if nothing is left, False on timeout or failure."""
+        """Send everything that is waiting, trying again while Ghostwatch is unreachable and `timeout` allows.
+
+        Returns True if nothing is left. An agent often ends right after this, so there may be no later try.
+        """
         deadline = time.monotonic() + timeout
         if not self._drain_lock.acquire(timeout=timeout):
             return False
-        try:
-            self._drain(force=True, deadline=deadline)
+        try:  # and keeps it between two tries, so that the background thread doesn't give a run up meanwhile
+            delay = FIRST_RETRY_DELAY
+            while True:
+                self._drain(force=True, deadline=deadline)
+                with self._buffer_lock:
+                    unreachable = any(state.pending and state.failures for state in self._states)
+                if not unreachable or time.monotonic() + delay >= deadline:
+                    return self.pending_count() == 0
+                time.sleep(delay)
+                delay = min(delay * 2, MAX_RETRY_DELAY)
         finally:
             self._drain_lock.release()
-        return self.pending_count() == 0
 
     def pending_count(self) -> int:
         with self._buffer_lock:
@@ -195,13 +206,13 @@ class Transport:
                 self._give_up(state, str(exc))
         except _Unavailable as exc:
             state.failures += 1
-            if state.pending:
+            if state.pending and deadline is None:  # a flush ends by itself, so its tries don't count
                 state.failed_sends += 1
             if state.failed_sends >= MAX_ATTEMPTS and not state.run.controllable:
                 with self._buffer_lock:
                     self._give_up(state, f"{exc} ({MAX_ATTEMPTS} attempts)")
             else:
-                delay = 0.5 * 2 ** min(state.failures - 1, MAX_ATTEMPTS)
+                delay = FIRST_RETRY_DELAY * 2 ** min(state.failures - 1, MAX_ATTEMPTS)
                 state.next_attempt = time.monotonic() + min(delay, MAX_RETRY_DELAY)
                 if state.failures == 1:
                     logger.warning(
