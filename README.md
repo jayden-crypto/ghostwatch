@@ -130,6 +130,10 @@ The key is the one in `.env`. Run the agent: its runs are on the dashboard's Exe
 
 Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `demo/agents/` has four complete agents.
 
+`gw.init` counts for the whole program: every run belongs to the agent that was named last, in all threads. Agents that work at the same time need a process each.
+
+Inputs and outputs are recorded as they are. Nothing is blanked out, so a key or password that a tool takes as an argument is stored, and shown to everybody who can open the run.
+
 Ghostwatch never stops your agent when something is wrong with the recording. It says so in a warning on stderr instead:
 
 | Warning says | Do this |
