@@ -33,7 +33,7 @@ Observability and reliability for AI agents: every step an agent takes is record
 event, suspicious runs are flagged by deterministic rules, and failures are investigated from the
 recorded evidence.
 
-`contract/API_CONTRACT.md` is the source of truth for every shape here; `docs/API.md` has worked examples.
+This page is generated from the running code, so it is right about every shape; `docs/API.md` has worked examples.
 
 **Conventions.** JSON keys are snake_case. Ids are opaque prefixed strings (`exe_` + 32 hex).
 Timestamps are ISO 8601 UTC with milliseconds and a `Z`. Durations are integer milliseconds. A field

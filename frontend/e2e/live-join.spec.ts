@@ -11,7 +11,7 @@ import type { ShareLinkCreated } from "../lib/api/types";
  */
 const expect = baseExpect.configure({ timeout: 15_000 });
 const viewer = JSON.parse(
-  readFileSync(join(__dirname, "..", "..", "contract", "fixtures", "share_links.create.viewer.json"), "utf8"),
+  readFileSync(join(__dirname, "..", "mocks", "sample-data", "share_links.create.viewer.json"), "utf8"),
 ) as ShareLinkCreated;
 
 test("joins with a viewer link, then drops the token from the address", async ({ page }) => {

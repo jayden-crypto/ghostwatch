@@ -1,4 +1,4 @@
-"""The generated OpenAPI document covers the contract and documents errors in the contract's envelope."""
+"""The generated OpenAPI document: which endpoints exist, which need the key, and how errors are documented."""
 
 import re
 from collections.abc import Iterator
@@ -11,34 +11,62 @@ from app.config import REPO_ROOT
 from app.main import create_app
 from app.share_gateway import create_share_app
 
-CONTRACT = (REPO_ROOT / "contract" / "API_CONTRACT.md").read_text(encoding="utf-8")
-# Contract endpoints that are not built yet: v1.4, multiplayer M2. Until the next contract version these
-# sets may only shrink.
+# Every endpoint of the main API. This list is written by hand and not taken from the app on purpose: a new
+# route fails these tests until somebody has decided here whether it needs the ingestion key.
+NEEDS_KEY: set[tuple[str, str]] = {
+    ("POST", "/agents"),
+    ("POST", "/executions"),
+    ("POST", "/executions/{execution_id}/events"),
+    ("GET", "/executions/{execution_id}/commands"),
+    ("POST", "/replays/{replay_id}/claim"),
+}
+NO_KEY: set[tuple[str, str]] = {
+    ("GET", "/agents"),
+    ("GET", "/agents/{agent_id}"),
+    ("GET", "/anomalies"),
+    ("GET", "/anomalies/{anomaly_id}"),
+    ("PATCH", "/anomalies/{anomaly_id}"),
+    ("GET", "/executions"),
+    ("GET", "/executions/{execution_id}"),
+    ("GET", "/executions/{execution_id}/control"),
+    ("GET", "/executions/{execution_id}/events"),
+    ("GET", "/executions/{execution_id}/interventions"),
+    ("GET", "/executions/{execution_id}/presence"),
+    ("POST", "/executions/{execution_id}/replay"),
+    ("GET", "/executions/{execution_id}/share-links"),
+    ("POST", "/executions/{execution_id}/share-links"),
+    ("DELETE", "/executions/{execution_id}/share-links/{link_id}"),
+    ("GET", "/executions/{execution_id}/trace"),
+    ("GET", "/health"),
+    ("GET", "/investigations"),
+    ("GET", "/investigations/{execution_id}"),
+    ("POST", "/investigations/{execution_id}"),
+    ("GET", "/replays"),
+    ("GET", "/replays/{replay_id}"),
+    ("GET", "/stats/overview"),
+    ("GET", "/stats/timeseries"),
+}
+# Everything the share gateway serves, which is all that people outside this machine can reach. Joining takes
+# the link's token, everything else the cookie. That they do is tested in test_share.py.
+SHARE: set[tuple[str, str]] = {
+    ("POST", "/share/join"),
+    ("GET", "/share/session"),
+    ("GET", "/share/trace"),
+    ("GET", "/share/events"),
+    ("GET", "/share/control"),
+    ("POST", "/share/heartbeat"),
+    ("GET", "/share/interventions"),
+    ("POST", "/share/interventions"),
+    ("GET", "/share/hint"),
+    ("GET", "/share/stream"),
+}
+# Planned for multiplayer M2 (docs/MULTIPLAYER_PLAN.md, section 10) and not built. docs/API.md has to say so.
 NOT_IMPLEMENTED: set[tuple[str, str]] = {
     ("GET", "/executions/{execution_id}/control/changes"),
-}
-SHARE_NOT_IMPLEMENTED: set[tuple[str, str]] = {
     ("POST", "/share/control/request"),
     ("POST", "/share/control/hand-off"),
     ("GET", "/share/control/changes"),
 }
-ROW = re.compile(r"^\| (GET|POST|PATCH|PUT|DELETE)( 🔑| 🎟️)? \| `(/[^`?]*)", re.MULTILINE)
-
-
-def contract_endpoints(share: bool = False) -> dict[tuple[str, str], bool]:
-    """(method, path) -> whether the contract marks it 🔑, read from the contract's endpoint tables.
-
-    With `share`, the share API's endpoints instead, and whether they are marked 🎟️.
-    """
-    mark = " 🎟️" if share else " 🔑"
-    endpoints: dict[tuple[str, str], bool] = {}
-    for method, credential, path in ROW.findall(CONTRACT):
-        if path.startswith("/share/") is not share:
-            continue
-        # The first row for an endpoint is its definition; a later mention (the worker's use of
-        # GET /replays, "works with or without the key") does not change it.
-        endpoints.setdefault((method, path), credential == mark)
-    return endpoints
 
 
 @pytest.fixture(scope="module")
@@ -52,30 +80,16 @@ def operations(spec: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]
             yield method.upper(), path.removeprefix("/api/v1"), operation
 
 
-def test_the_contract_tables_were_parsed() -> None:
-    endpoints = contract_endpoints()
-    assert len(endpoints) == 30
-    assert endpoints[("POST", "/executions/{execution_id}/events")] is True
-    assert endpoints[("GET", "/stats/timeseries")] is False
-    assert sum(endpoints.values()) == 5  # agents, executions, events, commands, replay claim
-
-
-def test_every_contract_endpoint_is_implemented_or_listed_as_not_implemented(spec: dict[str, Any]) -> None:
-    implemented = {(method, path) for method, path, _ in operations(spec)}
-    contract = set(contract_endpoints())
-    assert implemented | NOT_IMPLEMENTED == contract
-    assert not implemented & NOT_IMPLEMENTED, "implemented endpoints must be removed from NOT_IMPLEMENTED"
+def test_the_main_api_serves_exactly_the_listed_endpoints(spec: dict[str, Any]) -> None:
+    served = {(method, path) for method, path, _ in operations(spec)}
+    assert served == NEEDS_KEY | NO_KEY
+    assert not NEEDS_KEY & NO_KEY
     assert all(path.startswith("/api/v1/") for path in spec["paths"])
 
 
 def test_the_share_gateway_serves_exactly_the_share_api() -> None:
-    contract = contract_endpoints(share=True)
-    assert len(contract) == 13
     served = {(method, path) for method, path, _ in operations(create_share_app().openapi())}
-    assert served | SHARE_NOT_IMPLEMENTED == set(contract)
-    assert not served & SHARE_NOT_IMPLEMENTED, "implemented endpoints must be removed from the set"
-    # Joining takes the link's token, everything else the cookie. That they do is tested in test_share.py.
-    assert [endpoint for endpoint, cookie in contract.items() if not cookie] == [("POST", "/share/join")]
+    assert served == SHARE
 
 
 def test_every_operation_is_described(spec: dict[str, Any]) -> None:
@@ -89,7 +103,7 @@ def test_every_operation_is_described(spec: dict[str, Any]) -> None:
         assert success and all("$ref" in r["content"]["application/json"]["schema"] for r in success), where
 
 
-def test_errors_are_documented_in_the_contract_envelope(spec: dict[str, Any]) -> None:
+def test_errors_are_documented_in_the_error_envelope(spec: dict[str, Any]) -> None:
     assert "HTTPValidationError" not in spec["components"]["schemas"]
     assert "ValidationError" not in spec["components"]["schemas"]
     envelope = {"$ref": "#/components/schemas/ErrorEnvelope"}
@@ -117,10 +131,9 @@ def test_ingestion_endpoints_require_the_key_and_read_endpoints_do_not(spec: dic
             "description": "The ingestion key (`GHOSTWATCH_API_KEY`). Required by the endpoints an SDK writes to.",
         }
     }
-    marked = contract_endpoints()
     for method, path, operation in operations(spec):
         secured = operation.get("security") == [{"IngestionKey": []}]
-        assert secured == marked[(method, path)], f"{method} {path}"
+        assert secured == ((method, path) in NEEDS_KEY), f"{method} {path}"
         assert ("401" in operation["responses"]) == secured, f"{method} {path}"
 
 
@@ -129,7 +142,7 @@ def test_docs_pages_are_served() -> None:
     assert client.get("/docs").status_code == 200
     document = client.get("/openapi.json").json()
     assert document["info"]["title"] == "Ghostwatch API"
-    assert "contract/API_CONTRACT.md" in document["info"]["description"]
+    assert "docs/API.md" in document["info"]["description"]
 
 
 def test_the_api_key_must_not_be_empty() -> None:
@@ -144,10 +157,13 @@ def test_the_api_key_must_not_be_empty() -> None:
 def test_docs_api_md_covers_every_endpoint(spec: dict[str, Any]) -> None:
     """docs/API.md is generated by scripts/api_docs.py; it must not fall behind the routes."""
     document = (REPO_ROOT / "docs" / "API.md").read_text(encoding="utf-8")
-    missing = NOT_IMPLEMENTED | SHARE_NOT_IMPLEMENTED
     not_implemented = document.split("## Not implemented")[1]
-    for method, path in contract_endpoints() | contract_endpoints(share=True):
+    for method, path in NEEDS_KEY | NO_KEY | SHARE | NOT_IMPLEMENTED:
         has_section = re.search(rf"^### `{method} {re.escape(path)}[`?]", document, re.MULTILINE) is not None
-        assert has_section == ((method, path) not in missing), f"docs/API.md: section for {method} {path}"
-        assert (f"`{method} {path}`" in not_implemented) == ((method, path) in missing), f"{method} {path}"
+        assert has_section == ((method, path) not in NOT_IMPLEMENTED), (
+            f"docs/API.md: section for {method} {path}"
+        )
+        assert (f"`{method} {path}`" in not_implemented) == ((method, path) in NOT_IMPLEMENTED), (
+            f"{method} {path}"
+        )
     assert "{{" not in document

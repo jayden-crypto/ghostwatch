@@ -1,9 +1,10 @@
 /**
- * Mirror of contract/API_CONTRACT.md v1.2. Section numbers refer to that file.
+ * What the backend sends and accepts, written by hand after `backend/app/schemas/`.
  *
  * Keys are snake_case exactly as they cross the wire: nothing here is renamed or converted.
  * Every listed key is always present; "absent" is `null`, never a missing key.
- * If this file and the contract disagree, this file is wrong.
+ * If this file and the backend disagree, this file is wrong. Nothing checks that automatically.
+ * Section numbers (§) here and in other comments refer to the old API contract (CONTRIBUTING.md, "Changing the API").
  */
 
 // ── §1 Enums ────────────────────────────────────────────────────────────────

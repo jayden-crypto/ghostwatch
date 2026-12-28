@@ -50,7 +50,7 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
 
-  # Owned by Adit. Everything runs in mock mode on the contract fixtures, so it needs no backend.
+  # Owned by Adit. Everything runs in mock mode on frontend/mocks/sample-data, so it needs no backend.
   frontend:
     name: frontend
     runs-on: ubuntu-latest

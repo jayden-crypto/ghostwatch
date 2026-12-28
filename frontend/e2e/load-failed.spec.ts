@@ -11,7 +11,7 @@ import type { Agent } from "../lib/api/types";
  * `?_rsc=` request. Nothing reloads by itself.
  */
 const agent = JSON.parse(
-  readFileSync(join(__dirname, "..", "..", "contract", "fixtures", "agents.get.research-assistant.json"), "utf8"),
+  readFileSync(join(__dirname, "..", "mocks", "sample-data", "agents.get.research-assistant.json"), "utf8"),
 ) as Agent;
 // Finding the page's own scripts loads two pages first, and a server that has just started serves scripts
 // slowly (seen on 2026-12-26: up to 25 s for both), so these tests get more time than the default 30 s.

@@ -11,7 +11,7 @@ import type { Agent, Investigation, Replay, Trace } from "../lib/api/types";
  * streams in would stay empty there and never fetch its data until shown. Animation frames are switched
  * off before any page script runs.
  */
-const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "..", "contract", "fixtures", `${name}.json`), "utf8")) as T;
+const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "mocks", "sample-data", `${name}.json`), "utf8")) as T;
 
 const investigation = fixture<Investigation>("investigations.get.confirmed");
 const trace = fixture<Trace>(`executions.trace.${investigation.execution_id}`);

@@ -2,7 +2,7 @@
  * Which type in lib/api/types.ts each fixture file must match.
  *
  * Fixtures are named `<resource>.<operation>[.<variant>].json`; the pair picks the type and the
- * variant is free text. These are the same pairs as `backend/tests/fixture_map.py`.
+ * variant is free text.
  */
 const TYPES: Record<string, string> = {
   "agents.list": "Page<T.Agent>",

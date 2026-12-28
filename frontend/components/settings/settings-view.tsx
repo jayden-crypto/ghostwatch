@@ -63,7 +63,7 @@ function DataSource({ mode, baseUrl }: { mode: ApiMode; baseUrl: string }) {
           label="Mode"
           note={
             mode === "mock"
-              ? "Everything in this dashboard comes from the contract fixtures in contract/fixtures, served by an in-memory adapter in the browser. No request is sent to a backend."
+              ? "Everything in this dashboard comes from the sample data in frontend/mocks/sample-data, served by an in-memory adapter in the browser. No request is sent to a backend."
               : "Everything in this dashboard is read from the API below."
           }
         >

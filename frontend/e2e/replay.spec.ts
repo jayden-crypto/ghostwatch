@@ -9,7 +9,7 @@ import type { Replay } from "../lib/api/types";
  * The replay part of the demo in mock mode: from the failed run to its replays, to the comparison
  * that says the fix worked; then a new sandbox replay, which waits for a worker.
  */
-const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "..", "contract", "fixtures", `${name}.json`), "utf8")) as T;
+const fixture = <T>(name: string): T => JSON.parse(readFileSync(join(__dirname, "..", "mocks", "sample-data", `${name}.json`), "utf8")) as T;
 
 const fixed = fixture<Replay>("replays.get.fixed");
 const comparison = fixed.comparison!;

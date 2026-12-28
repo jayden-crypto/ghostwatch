@@ -1,5 +1,5 @@
 /**
- * Checks every file in contract/fixtures/ against lib/api/types.ts and against each other.
+ * Checks every file in mocks/sample-data/ against lib/api/types.ts and against each other.
  *
  *   npm run validate-fixtures
  *
@@ -10,7 +10,7 @@
  *    must fail, which proves the check can fail.
  * 2. Formats the type system cannot express: ids, timestamps.
  * 3. Consistency across files: every id resolves, lists agree with traces.
- * 4. Coverage: every enum value of the contract appears, plus the special cases the UI must handle.
+ * 4. Coverage: every enum value in types.ts appears, plus the special cases the UI must handle.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -50,7 +50,7 @@ import {
 import { typeFor } from "./fixture-types";
 
 const FRONTEND = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const FIXTURES = resolve(FRONTEND, "../contract/fixtures");
+const FIXTURES = join(FRONTEND, "mocks/sample-data");
 const CHECK_DIR = join(FRONTEND, ".fixture-check");
 
 type Node = null | boolean | number | string | Node[] | { [k: string]: Node };
@@ -312,7 +312,7 @@ for (const [name, values, found] of coverage) {
   if (missing.length) fail(`coverage: no fixture exercises ${name} = ${missing.join(", ")}`);
   // null is how the contract says "absent"; it is not a value of the enum.
   const unknown = [...found].filter((value) => value !== null && !values.includes(String(value)));
-  if (unknown.length) fail(`coverage: ${name} has values outside the contract: ${unknown.map(String).join(", ")}`);
+  if (unknown.length) fail(`coverage: ${name} has values that types.ts doesn't define: ${unknown.map(String).join(", ")}`);
 }
 
 const has = (roots: Node[], test: (node: { [k: string]: Node }) => boolean): boolean => {
