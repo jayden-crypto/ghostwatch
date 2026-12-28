@@ -268,6 +268,7 @@ class Transport:
                 with self._buffer_lock:
                     for _ in batch:
                         state.pending.popleft()
+                state.failed_sends = 0  # some got through, so it is worth trying the rest
             state.failures = state.failed_sends = 0
         except _Rejected as exc:
             with self._buffer_lock:
