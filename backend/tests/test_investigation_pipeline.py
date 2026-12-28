@@ -158,6 +158,11 @@ def test_failing_step_is_the_step_the_execution_error_escaped_from() -> None:
 
     assert failing(context("failed", steps, error=inner_error)).name == "inner"
     assert failing(context("failed", steps, error={"type": "Other", "message": "x"})).name == "cleanup"
+    # The agent went on after it: with another step, or in the step around it.
+    other = {"type": "Other", "message": "x"}
+    assert failing(context("failed", [*steps, step(5, "next")], error=other)) is None
+    caught = [step(1, "outer"), step(2, "inner", "failed", error=inner_error, parent_step_id=steps[0].id)]
+    assert failing(context("failed", caught, error=other)) is None
     assert failing(context("failed", [step(1, "fine")], error=KEY_ERROR)) is None
     assert failing(context("completed", steps)) is None
     running = [step(1, "a"), step(2, "b", "running"), step(3, "c", "running")]
