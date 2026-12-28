@@ -36,6 +36,7 @@ class ReplayWorker:
         self.api_key = api_key or os.environ.get("GHOSTWATCH_API_KEY", "")
         self.timeout = timeout
         self._agents: dict[str, tuple[Any, Callable[[Any], Any]]] = {}
+        self._slugs: dict[str, str] = {}  # execution id -> its agent, so that a poll asks only about new ones
 
     def register(self, agent: Any, handler: Callable[[Any], Any]) -> None:
         """`handler(input)` runs the agent for one execution input. `agent` is its `gw.Agent`."""
@@ -48,15 +49,15 @@ class ReplayWorker:
                 self.run_once()
             except OSError as exc:  # Ghostwatch unreachable: keep polling, never crash the worker
                 logger.warning("Replay worker could not reach Ghostwatch: %s", exc)
+            except Exception as exc:  # half an answer, or a page from a proxy
+                logger.warning("Replay worker could not go on: %s: %s", type(exc).__name__, exc)
             time.sleep(poll_interval)
 
     def run_once(self) -> list[str]:
         """Claim and run every pending replay of a registered agent. Returns the ids of the replays run."""
         ran = []
-        pending = self._request("GET", "/replays?status=pending&sort=requested_at&limit=50")["items"]
-        for replay in pending:
-            original = self._request("GET", f"/executions/{replay['original_execution_id']}")
-            slug = self._request("GET", f"/agents/{original['agent_id']}")["slug"]
+        for replay in self._pending():
+            slug = self._slug(replay["original_execution_id"])
             if slug not in self._agents:
                 continue  # another worker has this agent's code
             try:
@@ -68,6 +69,23 @@ class ReplayWorker:
             self._run(claim, *self._agents[slug])
             ran.append(replay["id"])
         return ran
+
+    def _pending(self) -> list[dict[str, Any]]:
+        """All of them: those of an agent that no worker runs stay pending, and would hide the later ones."""
+        pending: list[dict[str, Any]] = []
+        while True:
+            page = self._request(
+                "GET", f"/replays?status=pending&sort=requested_at&limit=50&offset={len(pending)}"
+            )
+            pending += page["items"]
+            if not page["items"] or len(pending) >= page["total"]:
+                return pending
+
+    def _slug(self, execution_id: str) -> str:
+        if execution_id not in self._slugs:
+            original = self._request("GET", f"/executions/{execution_id}")
+            self._slugs[execution_id] = self._request("GET", f"/agents/{original['agent_id']}")["slug"]
+        return self._slugs[execution_id]
 
     def _run(self, claim: dict[str, Any], agent: Any, handler: Callable[[Any], Any]) -> None:
         import ghostwatch as gw
@@ -83,7 +101,8 @@ class ReplayWorker:
                     with gw.execution(input=None, tags=["replay"]):
                         raise ReplayNotPossible(problem)
                 handler(session.original["input"])
-            except Exception as exc:  # the agent failing is a result of the replay, not of the worker
+            # The agent failing, or ending itself, is a result of the replay, not of the worker.
+            except (Exception, SystemExit) as exc:
                 logger.info("Replay %s: the agent raised %s: %s", session.replay_id, type(exc).__name__, exc)
         if not session.started:
             logger.warning(
