@@ -147,15 +147,21 @@ def timeout_in_step(context: InvestigationContext, facts: FactSet) -> SignatureM
         return None
     return SignatureMatch(
         signature="timeout_in_step",
-        statement=f"The execution timed out while {step_label(step)} was running; that step never finished.",
+        statement=f"{step_label(step)} had not finished when the execution timed out.",
         reasoning=(
             "Signature timeout_in_step: the execution's status is timed_out and a step that had started "
             "has no completion or failure event."
         ),
         supporting_fact_ids=facts.cite("failing_step", "anomaly:stale_execution"),
         step_ids=[step.id],
-        action=f"Put a timeout around {step.name} and have it fail with an error instead of hanging.",
-        rationale=f"{step.name} is where the run stopped making progress.",
+        action=(
+            f"If {step.name} can take this long, raise the run's config.timeout_ms. If not, give it a "
+            "timeout of its own, so that it fails with an error."
+        ),
+        rationale=(
+            f"{step.name} had started and reported nothing more by then. That does not show whether it was "
+            "stuck or only slow."
+        ),
     )
 
 

@@ -84,6 +84,39 @@ def test_a_stale_execution_is_timed_out_through_an_event(
     assert post_events(db_client, auth, execution.id, [ev.log(2, 200)]).json()["duplicates"] == 1
 
 
+def test_what_a_slow_agent_reports_after_its_timeout_is_refused_and_not_called_a_duplicate(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    """The timeout takes seq 2, which the agent's SDK uses for its own next event."""
+    execution = running(db_session, idle_ms=0)
+    step = new_step_id()
+    started = ev.step_started(1, step, 100)
+    post_events(db_client, auth, execution.id, [started])
+    execution.last_event_at = NOW - timedelta(minutes=6)
+    db_session.flush()
+    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
+
+    completed, log = ev.step_completed(2, step, 400000), ev.log(2, 400000)
+    for batch in (
+        [completed],
+        [log],
+        [completed, ev.log(3, 400100)],
+        [ev.log(3, 400100), started, completed],
+    ):
+        refused = post_events(db_client, auth, execution.id, batch)
+        assert refused.status_code == 409
+        error = refused.json()["error"]
+        assert error["code"] == "execution_already_terminal"
+        assert error["details"] == {"execution_status": "timed_out", "rejected_seq": 2}
+    stored = select(Event.seq, Event.type).where(Event.execution_id == execution.id).order_by(Event.seq)
+    assert db_session.execute(stored).all() == [(1, "step.started"), (2, "execution.timed_out")]
+
+    # A resend is still a duplicate, also of a timeout, and later log lines are still stored.
+    timeout = {"seq": 2, "type": "execution.timed_out", "timestamp": ev.at(600000), "payload": {}}
+    assert post_events(db_client, auth, execution.id, [started, timeout]).json()["duplicates"] == 2
+    assert post_events(db_client, auth, execution.id, [ev.log(3, 400100)]).json()["accepted"] == 1
+
+
 @pytest.mark.parametrize(
     ("idle_ms", "timeout_ms", "stale"),
     [
