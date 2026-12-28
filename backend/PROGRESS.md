@@ -157,6 +157,12 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **For A11:** nothing in the API's types changes; the evidence has the kind, the id and the status.
   - With J11 (#88) merged in, 685 backend and 68 SDK tests pass (macOS). The new tests fail when the name isn't escaped, when `<` isn't, or when the first ten are taken instead of the last ten.
 
+- **Names can't scramble the text around them** (`feature/jayden-mp-safe-names`, 2026-12-28; from Adit's review of #89). `POST /share/join` answers `422` for a name with a line break, a control character or a character that changes the text direction. One such character could make "(name not verified)" show backwards.
+  - **Still allowed:** other invisible characters, because some emoji and names in some languages need them. Adit had suggested refusing them all.
+  - **Not covered:** names that are already stored, and a name in a right-to-left script, which can still move the punctuation next to it. The page solves both by wrapping each name in `<bdi>`: Adit does that in A11.
+  - **The dashboard's mock** still accepts such names. The join page already shows the backend's message at the name field.
+  - 703 backend and 68 SDK tests pass (macOS).
+
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
 - **The rest of M2:** the rules are in `docs/MULTIPLAYER_PLAN.md`, section 10 (from #66, 396f105, with both sides' types and the forwarder's paths). The backend's parts are all built: presence (J10), handing over control (J11) and interventions in investigations (J12), see above. Left are the page's parts (A10, A11) and the rehearsal (J14).
