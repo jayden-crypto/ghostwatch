@@ -128,7 +128,7 @@ export GHOSTWATCH_API_KEY=change-me-local-ingest-key
 
 The key is the one in `.env`. Run the agent: its runs are on the dashboard's Executions page, or at `http://localhost:8000/api/v1/executions`. The third one fails, and a failed run is investigated by itself: open it to see the report. For any other finished run, press Investigate there.
 
-Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `demo/agents/` has three complete agents.
+Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `demo/agents/` has four complete agents.
 
 Ghostwatch never stops your agent when something is wrong with the recording. It says so in a warning on stderr instead:
 
@@ -162,15 +162,19 @@ Say `controllable=True`, and read the instructions wherever the agent can act on
 ```python
 with gw.execution(input={"items": items}, controllable=True) as run:
     for item in items:
-        for text in run.instructions():
-            ...  # what people have sent since the last call; acting on it is up to the agent
+        price = find_price(item)["price"]
+        with run.step("read_instructions"):
+            for text in run.instructions():
+                ...  # what people have sent since the last call; acting on it is up to the agent
         try:
-            save_price(item, find_price(item)["price"])
-        except gw.SideEffectBlocked:
-            ...  # nobody resumed the run in time, so this call did not happen
+            save_price(item, price)
+        except gw.SideEffectBlocked as blocked:
+            ...  # the run was paused and nobody resumed it, so this call did not happen; blocked.reason says more
 ```
 
-A pause takes effect before the next step; a call that is already running is not interrupted. A pause holds the agent for ten minutes at most (`max_pause_s`). Then it goes on, but tools with side effects stay blocked until somebody resumes the run. The details are in [docs/API.md](docs/API.md#run-control-in-the-sdk).
+A pause takes effect before the next step; a call that is already running is not interrupted. After a resume, the step that was held runs first, and only then can the agent read what people wrote during the pause. That is why the example reads the instructions in a step of its own, right before the tool that matters. If the pause lands on `save_price` itself, the instruction comes too late for that one call.
+
+A pause holds the agent for ten minutes at most (`max_pause_s`). Then it goes on, but tools with side effects stay blocked until somebody resumes the run. The same happens when Ghostwatch can't be reached for 30 seconds during a pause (`unreachable_s`). The details are in [docs/API.md](docs/API.md#run-control-in-the-sdk).
 
 People who open a link never reach the backend or the dashboard, only two small servers that serve the share page and nothing else. Put the page's address in `.env`, so that links are complete, and restart the backend:
 
