@@ -4,7 +4,6 @@
 events of a batch inside the same transaction that stores them, so they can never disagree.
 """
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -314,24 +313,21 @@ def _merged_metadata(started: dict[str, Any], completed: dict[str, Any]) -> dict
     return truncate_json({**started, **completed})
 
 
-def _severe_types(session: Session, execution_id: str, *, statuses: Sequence[str] | None = None) -> set[str]:
-    """The types of the execution's anomalies of high severity or above, if given only in these statuses."""
+def _has_severe_anomaly(session: Session, execution: Execution) -> bool:
     severe = [severity for severity, rank in SEVERITY_RANK.items() if rank >= SEVERITY_RANK["high"]]
-    types = select(Anomaly.type).where(Anomaly.execution_id == execution_id, Anomaly.severity.in_(severe))
-    if statuses is not None:
-        types = types.where(Anomaly.status.in_(statuses))
-    return set(session.scalars(types))
+    query = select(Anomaly.id).where(Anomaly.execution_id == execution.id, Anomaly.severity.in_(severe))
+    return session.scalar(query.limit(1)) is not None
 
 
-def _investigated_before(session: Session, execution: Execution, types: set[str]) -> bool:
-    """Whether the agent's last investigation was about a run with all of these, which nobody has settled yet.
+def _investigated_before(session: Session, execution: Execution) -> bool:
+    """Whether the agent's last investigation was about a run with the same problems, and nobody has settled them.
 
     An agent with a lasting problem or change raises the same anomalies in every run. Another report would
     say the same, and with a paid model it costs money.
     """
     last = session.scalar(
-        select(Investigation.execution_id)
-        .join(Execution, Execution.id == Investigation.execution_id)
+        select(Execution)
+        .join(Investigation, Investigation.execution_id == Execution.id)
         .where(
             Execution.agent_id == execution.agent_id,
             Execution.id != execution.id,
@@ -340,7 +336,7 @@ def _investigated_before(session: Session, execution: Execution, types: set[str]
         .order_by(Investigation.created_at.desc(), Investigation.id.desc())
         .limit(1)
     )
-    return last is not None and types <= _severe_types(session, last, statuses=("open", "acknowledged"))
+    return last is not None and not anomaly_engine.has_new_problem(session, execution, last)
 
 
 def _finalize(
@@ -385,9 +381,7 @@ def _finalize(
     trigger = None
     if execution.status in ("failed", "timed_out"):
         trigger = "auto_failure"
-    elif (severe := _severe_types(session, execution.id)) and not _investigated_before(
-        session, execution, severe
-    ):
+    elif _has_severe_anomaly(session, execution) and not _investigated_before(session, execution):
         trigger = "auto_anomaly"
     investigation_id = investigation_engine.queue(session, execution, trigger).id if trigger else None
 

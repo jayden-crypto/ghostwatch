@@ -24,6 +24,7 @@ from tests.factories import (
     make_participant,
     make_share_link,
 )
+from tests.test_repeat_investigations import Runs, call, step_events
 
 NOW = T0 + timedelta(minutes=10)
 
@@ -326,3 +327,30 @@ def test_steps_after_the_timeout_do_not_change_what_the_run_was_repeating(
     late = [events[-1], ev.step_started(27, other, 700_000, input={"q": 2}, **call)]
     assert post_events(db_client, auth, run.id, late).status_code == 202
     assert report_on(db_session, run).root_cause == first.root_cause
+
+
+@pytest.mark.parametrize(
+    ("before", "late"),
+    [
+        (call("a", 3, fails=True), call("b", 3, fails=True)),
+        (call("a", 12, input_={"q": 1}), call("b", 12, input_={"q": 1})),
+    ],
+    ids=["failing tool", "repeated step"],
+)
+@pytest.mark.parametrize("ends", [False, True])
+def test_a_problem_that_only_came_after_the_timeout_is_new_in_the_next_run(
+    db_client: TestClient, db_session: Session, auth: dict, before: list[dict], late: list[dict], ends: bool
+) -> None:
+    """The anomalies of the run that was timed out don't know of it, so nobody has been told."""
+    agent = make_agent(db_session)
+    run = make_execution(db_session, agent, started_at=T0)
+    post_events(db_client, auth, run.id, step_events(before))
+    time_out(db_session, run)
+    events = step_events(late, first_seq=len(before) * 2 + 1)
+    if ends:
+        events.append(ev.execution_completed(len(before) * 2 + len(events) + 1, 100))
+    assert post_events(db_client, auth, run.id, events).json()["accepted"] == len(events)
+
+    runs = Runs(db_client, db_session, auth, agent)
+    assert not runs.investigated(before)
+    assert runs.investigated(late)

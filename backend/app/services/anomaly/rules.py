@@ -29,6 +29,9 @@ class AnomalyDraft:
     explanation: str
     evidence: list[dict[str, Any]]
     version: int = 1  # goes up when the rule's definition changes
+    # The names of everything it is about, also what the title and the evidence have no room for. It is not
+    # stored. It tells the same problem in the next run from a new one (engine.has_new_problem).
+    about: frozenset[str] = frozenset()
 
     @property
     def rule_id(self) -> str:
@@ -261,6 +264,11 @@ def token_spike(rule_input: RuleInput) -> AnomalyDraft | None:
     )
 
 
+def _others(what: str, names: Sequence[str]) -> str:
+    """The end of an explanation that describes only one of several tools or steps. Empty if it is the only one."""
+    return f" {what}: {', '.join(names)}." if names else ""
+
+
 def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
     failed_steps = [
         step
@@ -270,6 +278,11 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
     counts = Counter(step.tool_name for step in failed_steps)
 
     within = sorted(tool for tool, count in counts.items() if count >= t.TOOL_FAILURES_IN_ONE_EXECUTION)
+    streak = rule_input.recent_runs[: t.TOOL_FAILURE_CONSECUTIVE_EXECUTIONS]
+    common: list[str] = []
+    if len(streak) == t.TOOL_FAILURE_CONSECUTIVE_EXECUTIONS:
+        common = sorted(frozenset.intersection(*(run.failed_tools for run in streak)))
+    about = frozenset(within + common)
     if within:
         tool = within[0]
         steps = [step for step in failed_steps if step.tool_name == tool]
@@ -281,14 +294,16 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
             explanation=(
                 f"Tool {tool} has {len(steps)} failed steps in this execution. Rule fires at "
                 f"{t.TOOL_FAILURES_IN_ONE_EXECUTION} or more failed steps of the same tool in one execution."
+                + _others("Other tools that failed that often", within[1:])
+                + _others(
+                    f"Tools whose last call failed in {len(streak)} executions in a row",
+                    [name for name in common if name not in within],
+                )
             ),
             evidence=[_failed_step_evidence(step) for step in steps[: t.MAX_EVIDENCE_ITEMS]],
+            about=about,
         )
 
-    streak = rule_input.recent_runs[: t.TOOL_FAILURE_CONSECUTIVE_EXECUTIONS]
-    if len(streak) < t.TOOL_FAILURE_CONSECUTIVE_EXECUTIONS:
-        return None
-    common = sorted(frozenset.intersection(*(run.failed_tools for run in streak)))
     if not common:
         return None
     tool = common[0]
@@ -301,7 +316,7 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
             f"In each of the last {len(streak)} executions of {rule_input.agent_slug}, including this one, the "
             f"last call of tool {tool} failed. Rule fires when that happens with the same tool in the agent's "
             f"last {t.TOOL_FAILURE_CONSECUTIVE_EXECUTIONS} executions. A failed call does not count if a later "
-            "call of the tool worked."
+            "call of the tool worked." + _others("Other tools this is true for", common[1:])
         ),
         evidence=[
             *[_failed_step_evidence(step) for step in failed_steps if step.tool_name == tool][
@@ -318,6 +333,7 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
                 for run in streak[1:]
             ],
         ],
+        about=about,
     )
 
 
@@ -470,6 +486,9 @@ def ghost_completion(rule_input: RuleInput) -> AnomalyDraft | None:
             "step, or no steps at all."
         ),
         evidence=evidence[: t.MAX_EVIDENCE_ITEMS],
+        about=frozenset(
+            [*missing, *(step.name for step in running), *([] if steps else ["no steps at all"])]
+        ),
     )
 
 
@@ -629,6 +648,7 @@ def unexpected_pattern(rule_input: RuleInput) -> AnomalyDraft | None:
         ),
         evidence=evidence[: t.MAX_EVIDENCE_ITEMS],
         version=3,
+        about=frozenset(alarming),  # the rest is no reason for an investigation
     )
 
 
@@ -647,6 +667,7 @@ def repeated_step(rule_input: RuleInput) -> AnomalyDraft | None:
             f"{repeat.first_ordinal} to step {repeat.last_ordinal}, and the run made no new tool call in "
             f"between. Rule fires at {t.REPEATED_STEP_LIMIT} or more. Tools declared with may_repeat and "
             "calls blocked by a pause are not counted."
+            + _others("Other steps repeated that often", sorted(repeat.looping - {repeat.name}))
         ),
         evidence=[
             _evidence(
@@ -672,6 +693,7 @@ def repeated_step(rule_input: RuleInput) -> AnomalyDraft | None:
                 observed=repeat.last_ordinal,
             ),
         ],
+        about=repeat.looping,
     )
 
 
@@ -726,6 +748,7 @@ def run_limit_exceeded(rule_input: RuleInput) -> AnomalyDraft | None:
             )
             for name in exceeded
         ],
+        about=frozenset(exceeded),
     )
 
 
@@ -742,6 +765,10 @@ RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     run_limit_exceeded,
 )
 BASELINE_RULES = frozenset({"duration_spike", "token_spike", "unexpected_pattern"})
+# What these find is about the run as a whole, so their drafts have no `about`.
+ABOUT_THE_RUN = frozenset(
+    {"duration_spike", "token_spike", "excessive_retries", "repeated_timeouts", "stale_execution"}
+)
 # The rules that also run while the execution is still going, by the type they raise. Steps, tokens, tools and
 # time only add up, so more events cannot take back what these find. What can change is the baseline, when an
 # earlier run ends in the meantime: a finding then keeps the numbers it was raised with (engine._store).

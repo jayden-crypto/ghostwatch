@@ -17,6 +17,7 @@ from sqlalchemy import Text, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Step
+from app.services.anomaly import thresholds
 from app.services.anomaly.blocked import was_blocked
 from app.services.evidence import json_excerpt
 
@@ -43,6 +44,9 @@ class Repeat:
     last_id: str
     last_ordinal: int
     input_excerpt: str | None = None
+    looping: frozenset[str] = (
+        frozenset()
+    )  # every step repeated often enough for the rule (`longest_repeat` only)
 
 
 @dataclass
@@ -79,6 +83,7 @@ def _repeats(calls: Iterable[StepCall]) -> tuple[Repeat | None, Repeat | None]:
     known_tool_calls: set[tuple] = set()
     stretches: dict[tuple, _Stretch] = {}  # since the last new tool call
     longest: Repeat | None = None
+    looping: set[str] = set()
     last_ordinal = 0
     for call in calls:
         if call.left_out:
@@ -101,11 +106,16 @@ def _repeats(calls: Iterable[StepCall]) -> tuple[Repeat | None, Repeat | None]:
             stretch = stretches[key] = _Stretch(call, call, latest_ordinal=call.ordinal)
         stretch.last = call
         stretch.count += 1
+        if stretch.count >= thresholds.REPEATED_STEP_LIMIT:
+            looping.add(call.name)
         if longest is None or stretch.count > longest.count:
             longest = _as_repeat(stretch)
     going_on = [s for s in stretches.values() if last_ordinal - s.latest_ordinal < s.widest_gap]
     at_end = max(going_on, key=lambda stretch: stretch.count, default=None)
-    return longest, _as_repeat(at_end) if at_end is not None else None
+    return (
+        longest and replace(longest, looping=frozenset(looping)),
+        _as_repeat(at_end) if at_end is not None else None,
+    )
 
 
 def _as_repeat(stretch: _Stretch) -> Repeat:
@@ -113,9 +123,15 @@ def _as_repeat(stretch: _Stretch) -> Repeat:
     return Repeat(last.name, stretch.count, first.id, first.ordinal, last.id, last.ordinal)
 
 
-def load_repeat(session: Session, execution_id: str) -> Repeat | None:
-    """`longest_repeat` of a stored execution."""
-    return _load(session, execution_id, longest_repeat)
+def load_repeat(
+    session: Session,
+    execution_id: str,
+    *,
+    started_late: Collection[str] = (),
+    ended_late: Collection[str] = (),
+) -> Repeat | None:
+    """`longest_repeat` of a stored execution. The ids are of steps that started or ended after its timeout."""
+    return _load(session, execution_id, longest_repeat, started_late, ended_late)
 
 
 def load_repeat_at_end(
@@ -125,7 +141,7 @@ def load_repeat_at_end(
     started_late: Collection[str] = (),
     ended_late: Collection[str] = (),
 ) -> Repeat | None:
-    """`repeat_at_end` of a stored execution. The ids are of steps that started or ended after its timeout."""
+    """`repeat_at_end` of a stored execution. The ids are as for `load_repeat`."""
     return _load(session, execution_id, repeat_at_end, started_late, ended_late)
 
 
