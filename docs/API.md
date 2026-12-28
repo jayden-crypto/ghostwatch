@@ -852,8 +852,9 @@ Eight deterministic rules run when an execution ends: `duration_spike`, `token_s
 - `duration_spike` leaves out the time a run was paused and, for runs that people can join, the time before the first
   step, when they are still joining. The baseline leaves out that wait too.
 - `rule_id` names the version of the rule. `duration_spike` is at `.v3` and `stale_execution` at `.v2`, because of runs
-  that people can join and pause. An agent without such runs gets the same results as with `.v1`. The other rules are
-  at `.v1`.
+  that people can join and pause. An agent without such runs gets the same results as with `.v1`.
+  `repeated_tool_failure` is at `.v2`: across executions, it no longer counts a failure after which the tool worked. The
+  other rules are at `.v1`.
 - Agent-level anomalies (`repeated_timeouts`, and `repeated_tool_failure` across executions) carry the id of
   the execution that completed the pattern.
 

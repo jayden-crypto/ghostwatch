@@ -213,6 +213,7 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
         steps = [step for step in failed_steps if step.tool_name == tool]
         return AnomalyDraft(
             type="repeated_tool_failure",
+            version=2,
             severity="high",
             title=f"Tool {tool} failed {len(steps)} times in one execution"[:80],
             explanation=(
@@ -231,12 +232,14 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
     tool = common[0]
     return AnomalyDraft(
         type="repeated_tool_failure",
+        version=2,
         severity="high",
         title=f"Tool {tool} failed in {len(streak)} executions in a row"[:80],
         explanation=(
-            f"The last {len(streak)} executions of {rule_input.agent_slug}, including this one, each have a "
-            f"failed step of tool {tool}. Rule fires when the agent's last "
-            f"{t.TOOL_FAILURE_CONSECUTIVE_EXECUTIONS} executions all failed on a step with the same tool."
+            f"In each of the last {len(streak)} executions of {rule_input.agent_slug}, including this one, the "
+            f"last call of tool {tool} failed. Rule fires when that happens with the same tool in the agent's "
+            f"last {t.TOOL_FAILURE_CONSECUTIVE_EXECUTIONS} executions. A failed call does not count if a later "
+            "call of the tool worked."
         ),
         evidence=[
             *[_failed_step_evidence(step) for step in failed_steps if step.tool_name == tool][
@@ -245,7 +248,7 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
             *[
                 _evidence(
                     "execution",
-                    f"Earlier execution with a failed {tool} step",
+                    f"Earlier execution whose last {tool} call failed",
                     ref_id=run.execution_id,
                     field="status",
                     observed=run.status,

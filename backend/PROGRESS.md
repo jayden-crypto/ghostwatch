@@ -172,6 +172,7 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - A loop of 330 s was not flagged at all (`--minutes`).
   - 1 of 11 normal agents got a high flag: the one that needs one retry per run (RJ3). The Refund Desk with `qwen3.5:4b` (one run, 8 requests, 40 steps) got none.
   - These are agents we wrote ourselves. The numbers compare one version with the next. They are not rates to quote.
+- **RJ3, recovered failures** (`repeated_tool_failure.v2`): across executions, only a tool's last call in a run counts, so a retry that worked is no failure. In the bench, `one_retry` went from 5 of 7 runs flagged to 0, no normal agent has a high flag any more, and what is caught of the misbehaving agents' first runs stayed the same.
 
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.

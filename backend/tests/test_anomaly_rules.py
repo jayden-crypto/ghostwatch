@@ -61,7 +61,7 @@ def earlier(number: int, status: str = "completed", failed_tools: tuple[str, ...
 
 
 # Rules whose definition changed for runs that people can join and pause (contract v1.3 and v1.4).
-VERSIONS = {"duration_spike": 3, "stale_execution": 2}
+VERSIONS = {"duration_spike": 3, "repeated_tool_failure": 2, "stale_execution": 2}
 
 
 def assert_well_formed(draft: AnomalyDraft, anomaly_type: str, severity: str) -> None:
@@ -206,6 +206,11 @@ def test_repeated_tool_failure_across_the_last_three_executions() -> None:
     draft = rules.repeated_tool_failure(rule_input(execution("failed"), [failed_tool_step(1)], recent=recent))
     assert_well_formed(draft, "repeated_tool_failure", "high")
     assert draft.title == "Tool retrieve_kb failed in 3 executions in a row"
+    assert draft.explanation == (
+        "In each of the last 3 executions of research-assistant, including this one, the last call of tool "
+        "retrieve_kb failed. Rule fires when that happens with the same tool in the agent's last 3 executions. "
+        "A failed call does not count if a later call of the tool worked."
+    )
     assert [item["kind"] for item in draft.evidence] == ["step", "execution", "execution"]
     assert [item["ref_id"] for item in draft.evidence[1:]] == [recent[0].execution_id, recent[1].execution_id]
 

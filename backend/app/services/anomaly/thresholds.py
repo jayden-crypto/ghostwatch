@@ -18,8 +18,8 @@ TOKEN_SPIKE_MEDIAN_FACTOR = 2
 TOKEN_SPIKE_P95_FACTOR = 1
 TOKEN_SPIKE_HIGH_MEDIAN_FACTOR = 4
 
-# repeated_tool_failure: >= 3 failed steps of one tool in an execution, or the agent's last 3
-# executions each failed on a step of the same tool.
+# repeated_tool_failure: >= 3 failed steps of one tool in an execution, or in each of the agent's last 3
+# executions the last call of the same tool failed. So across executions a retry that worked clears the tool.
 TOOL_FAILURES_IN_ONE_EXECUTION = 3
 TOOL_FAILURE_CONSECUTIVE_EXECUTIONS = 3
 

@@ -129,6 +129,26 @@ def test_recent_runs_are_terminal_non_replay_runs_newest_first_starting_with_thi
     assert [run.status for run in recent[2:]] == ["completed"] * 8
 
 
+@pytest.mark.parametrize(
+    ("calls", "gave_up"),
+    [
+        (["failed", "completed"], False),  # a retry that worked
+        (["completed", "failed"], True),
+        (["failed", "completed", "failed"], True),
+        (["failed", "running"], False),  # nobody knows yet how the last call ends
+    ],
+)
+def test_a_tool_counts_as_failed_in_a_run_only_if_its_last_call_failed(
+    db_session: Session, agent: Agent, calls: list[str], gave_up: bool
+) -> None:
+    run = make_execution(db_session, agent, status="completed", started_at=T0)
+    for ordinal, status in enumerate(calls, start=1):
+        make_step(db_session, run, ordinal, status=status, tool_name="retrieve_kb")
+    make_step(db_session, run, len(calls) + 1, status="completed", tool_name="web_search")
+    (recent,) = load_recent_runs(db_session, run)
+    assert recent.failed_tools == ({"retrieve_kb"} if gave_up else set())
+
+
 def test_a_slow_run_is_flagged_when_it_finishes(
     db_client: TestClient, db_session: Session, auth: dict, agent: Agent
 ) -> None:
@@ -374,6 +394,28 @@ def test_repeated_tool_failure_across_three_executions(
         "Tool web_search failed in 3 executions in a row",
     )
     assert [item["ref_id"] for item in anomaly.evidence] == [step, earlier[0].id, earlier[1].id]
+
+
+def test_an_agent_that_recovers_from_a_failure_in_every_run_is_not_flagged(
+    db_client: TestClient, db_session: Session, auth: dict, agent: Agent
+) -> None:
+    for index in range(4):
+        run = make_execution(db_session, agent, started_at=T0 + index * HOUR)
+        first, retry = new_step_id(), new_step_id()
+        call = {"name": "web_search", "step_type": "tool_call", "tool_name": "web_search"}
+        finish_run(
+            db_client,
+            auth,
+            run,
+            [
+                ev.step_started(1, first, 10, **call),
+                ev.step_failed(2, first, 20, error={"type": "HTTPError", "message": "503"}),
+                ev.step_started(3, retry, 30, attempt=2, **call),
+                ev.step_completed(4, retry, 40),
+                ev.execution_completed(5, 50),
+            ],
+        )
+        assert anomalies_of(db_session, run.id) == {}
 
 
 def test_replays_are_evaluated_but_never_become_history(

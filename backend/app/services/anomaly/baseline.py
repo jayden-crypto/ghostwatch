@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from sqlalchemy import exists, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.models import Event, Execution, Intervention, RunControl, Step
@@ -91,7 +92,7 @@ class RecentRun:
 
     execution_id: str
     status: str
-    failed_tools: frozenset[str]
+    failed_tools: frozenset[str]  # whose last call in the run failed; a retry that worked clears a tool
 
 
 def _history(execution: Execution):
@@ -177,10 +178,13 @@ def load_recent_runs(session: Session, execution: Execution) -> list[RecentRun]:
     ).all()
     runs = [execution, *others]
     failed: dict[str, set[str]] = {run.id: set() for run in runs}
-    for execution_id, tool_name in session.execute(
-        select(Step.execution_id, Step.tool_name).where(
-            Step.execution_id.in_(list(failed)), Step.status == "failed", Step.tool_name.is_not(None)
-        )
-    ):
-        failed[execution_id].add(tool_name)
+    last_calls = (
+        select(Step.execution_id, Step.tool_name, Step.status)
+        .where(Step.execution_id.in_(list(failed)), Step.tool_name.is_not(None))
+        .ext(distinct_on(Step.execution_id, Step.tool_name))
+        .order_by(Step.execution_id, Step.tool_name, Step.ordinal.desc())
+    )
+    for execution_id, tool_name, status in session.execute(last_calls):
+        if status == "failed":
+            failed[execution_id].add(tool_name)
     return [RecentRun(run.id, run.status, frozenset(failed[run.id])) for run in runs]
