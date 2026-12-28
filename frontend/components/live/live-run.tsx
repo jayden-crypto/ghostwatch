@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AuditTimeline } from "@/components/control/audit-timeline";
 import { PeopleHere } from "@/components/control/people-here";
+import { PersonName } from "@/components/control/person-name";
 import { ControlStateBadge, StatusBadge } from "@/components/data/badges";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorState } from "@/components/data/states";
@@ -208,8 +209,7 @@ export function LiveRun({ session }: { session: ShareSession }) {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
         <p>
-          You joined as <span className="text-fg">{session.participant.display_name}</span>{" "}
-          <span className="text-fg-subtle">(name not verified)</span>, with a {session.participant.role} link.
+          You joined as <PersonName person={session.participant} />, with a {session.participant.role} link.
         </p>
         <span className="ml-auto">
           <SyncBadge mode={signedOut ? "revoked" : mode} />

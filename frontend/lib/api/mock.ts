@@ -358,12 +358,13 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
         const existing = latestInvestigation(executionId);
         if (existing?.status === "completed" && !body.force) return existing;
         // The mock cannot investigate: it can only replay a report the fixtures already hold.
-        const manual = fixtures["investigations.get.manual_result"];
+        const manual = [fixtures["investigations.get.manual_result"], fixtures["investigations.get.intervened"]].find(
+          (investigation) => investigation.execution_id === executionId,
+        );
         const result =
           existing ??
-          (manual.execution_id === executionId
-            ? manual
-            : fail("bad_request", `Mock mode has no investigation report for execution ${executionId}, so it cannot start one.`));
+          manual ??
+          fail("bad_request", `Mock mode has no investigation report for execution ${executionId}, so it cannot start one.`);
         // It starts now and, in this mock, takes COMPLETED_MS; the report itself is the recorded one.
         const created = now();
         inFlight.set(executionId, {

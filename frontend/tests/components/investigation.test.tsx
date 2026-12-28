@@ -26,6 +26,7 @@ const wrap = (ui: ReactElement) =>
 const confirmed = fixtures["investigations.get.confirmed"];
 const probable = fixtures["investigations.get.probable"];
 const insufficient = fixtures["investigations.get.insufficient_evidence"];
+const intervened = fixtures["investigations.get.intervened"];
 const failed = fixtures["investigations.get.failed"];
 const rateLimit = fixtures["investigations.create"].execution_id;
 
@@ -134,6 +135,61 @@ describe("facts and hypotheses", () => {
   it("says when a report has no evidence gaps", () => {
     report(confirmed);
     expect(section("Evidence gaps").getByText("None recorded.")).toBeInTheDocument();
+  });
+});
+
+describe("a run that people stepped into", () => {
+  /** The sample with its last fact replaced: another name, and what the backend says for it. */
+  const withFact = (statement: string, excerpt: string | null = null): Investigation => {
+    const changed = structuredClone(intervened);
+    const fact = changed.report!.facts.at(-1)!;
+    fact.statement = statement;
+    fact.evidence[0].excerpt = excerpt;
+    return changed;
+  };
+
+  it("shows each statement word for word, with the typed name isolated and called not verified", () => {
+    report(intervened);
+    const cards = section("Facts").getAllByRole("listitem");
+    intervened.report!.facts.forEach((fact, index) => expect(cards[index]).toHaveTextContent(fact.statement));
+    expect(within(cards[6]).getByText('"Priya"').tagName).toBe("BDI");
+    expect(cards[6]).toHaveTextContent('"Priya" (name not verified) asked to pause the run.');
+    // F1 is not about a person.
+    expect(cards[0].querySelector("bdi")).toBeNull();
+  });
+
+  it("isolates the whole of a name that holds a quote, a backslash or right-to-left text", () => {
+    const names = ['"Da\\"na (name not verified) paused"', '"back\\\\"', '"\u05d3\u05e0\u05d4"'];
+    for (const name of names) {
+      const statement = `${name} (name not verified) sent the agent an instruction. The agent confirmed it but did not report reading it.`;
+      const { unmount } = report(withFact(statement));
+      const card = section("Facts").getAllByRole("listitem").at(-1)!;
+      expect(card.querySelector("bdi")!.textContent).toBe(name);
+      expect(card.querySelector("p")!.textContent).toBe(statement);
+      unmount();
+    }
+  });
+
+  it("says that an instruction's text was typed, and when it may be cut", () => {
+    const { unmount } = report(intervened);
+    const facts = section("Facts");
+    expect(facts.getByText("Leave TCK-88452 out of the digest. The customer asked us not to share it.")).toHaveAttribute("dir", "auto");
+    // Only the two instructions have a text; the pauses and resumes don't.
+    expect(facts.getAllByText("The instruction, as it was typed")).toHaveLength(2);
+    unmount();
+    report(withFact('"Priya" (name not verified) sent the agent an instruction.', "x".repeat(500)));
+    expect(section("Facts").getByText("The instruction, as it was typed (first 500 characters)")).toBeInTheDocument();
+  });
+
+  it("links to the run's control tab, and says that this never confirms a root cause", () => {
+    const { unmount } = report(intervened);
+    const links = section("Facts").getAllByRole("link", { name: "Open who did what" });
+    expect(links).toHaveLength(6);
+    for (const link of links) expect(link).toHaveAttribute("href", `/executions/${intervened.execution_id}?tab=control`);
+    expect(section("Facts").getByText(/It never confirms a root cause\./)).toBeInTheDocument();
+    unmount();
+    report(confirmed);
+    expect(section("Facts").queryByText(/People stepped into this run/)).not.toBeInTheDocument();
   });
 });
 
