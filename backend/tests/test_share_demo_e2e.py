@@ -195,8 +195,9 @@ def test_no_refund_is_paid_while_a_pause_is_unresolved(
     assert trace.execution.status == "completed"
     blocked = [step for step in trace.steps if step.name == "issue_refund" and step.status == "failed"]
     assert [step.error.type for step in blocked] == ["SideEffectBlocked"] * 4
-    # To the rules these are four failed calls of one tool in a row, and they say so.
-    assert {anomaly.type for anomaly in trace.anomalies} == {"repeated_tool_failure", "excessive_retries"}
+    # The pause did its job: these are no failures of the tool, and no retries.
+    assert [step.attempt for step in blocked] == [1] * 4
+    assert trace.anomalies == []
 
 
 # -- with a local model --------------------------------------------------------------------------

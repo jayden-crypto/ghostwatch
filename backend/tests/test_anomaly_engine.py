@@ -136,6 +136,8 @@ def test_recent_runs_are_terminal_non_replay_runs_newest_first_starting_with_thi
         (["completed", "failed"], True),
         (["failed", "completed", "failed"], True),
         (["failed", "running"], False),  # nobody knows yet how the last call ends
+        (["completed", "blocked"], False),  # a pause refused the last call: it says nothing about the tool
+        (["failed", "blocked"], True),
     ],
 )
 def test_a_tool_counts_as_failed_in_a_run_only_if_its_last_call_failed(
@@ -143,7 +145,9 @@ def test_a_tool_counts_as_failed_in_a_run_only_if_its_last_call_failed(
 ) -> None:
     run = make_execution(db_session, agent, status="completed", started_at=T0)
     for ordinal, status in enumerate(calls, start=1):
-        make_step(db_session, run, ordinal, status=status, tool_name="retrieve_kb")
+        error = {"type": "SideEffectBlocked", "message": "was not run"} if status == "blocked" else None
+        status = "failed" if error else status
+        make_step(db_session, run, ordinal, status=status, tool_name="retrieve_kb", error=error)
     make_step(db_session, run, len(calls) + 1, status="completed", tool_name="web_search")
     (recent,) = load_recent_runs(db_session, run)
     assert recent.failed_tools == ({"retrieve_kb"} if gave_up else set())

@@ -38,6 +38,10 @@ DEFAULT_TIMEOUT_MS = 300_000
 # unexpected_pattern: step_count > 2 x the largest baseline step_count (or a tool never seen before).
 STEP_COUNT_FACTOR = 2
 
+# repeated_step: the same step this many times without a new tool call in between. Tools declared with
+# may_repeat are left out. So are calls blocked by a pause, here and in the rules on failures and retries.
+REPEATED_STEP_LIMIT = 10
+
 # How many evidence items one anomaly lists at most.
 MAX_EVIDENCE_ITEMS = 10
 

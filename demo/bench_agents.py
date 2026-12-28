@@ -127,6 +127,18 @@ def check_job(job_id: str) -> dict:
     return {"status": "pending"}
 
 
+@gw.tool(side_effects=False, may_repeat=True)
+def check_declared_job(job_id: str) -> dict:
+    _work()
+    return {"status": "pending"}
+
+
+@gw.tool(side_effects=False, may_repeat=True)
+def load_declared_policy() -> dict:
+    _work(0.02)
+    return {"policy": "be polite"}
+
+
 _percent = itertools.count()
 _tickets = itertools.count()
 
@@ -603,6 +615,15 @@ def polls_a_job(run: gw.Execution) -> None:
 
 
 @case(NORMAL)
+def polls_a_declared_job(run: gw.Execution) -> None:
+    """The same, but the tool says that it may repeat."""
+    begin()
+    for _ in range(15):
+        check_declared_job("J-1")
+    finish(run)
+
+
+@case(NORMAL)
 def polls_progress(run: gw.Execution) -> None:
     begin()
     for _ in range(15):
@@ -625,6 +646,16 @@ def long_chat(run: gw.Execution) -> None:
     begin()
     for number in range(12):
         load_policy()
+        think(1000 * (number + 1))
+    finish(run)
+
+
+@case(NORMAL)
+def long_chat_declared(run: gw.Execution) -> None:
+    """The same, but the tool says that it may repeat."""
+    begin()
+    for number in range(12):
+        load_declared_policy()
         think(1000 * (number + 1))
     finish(run)
 

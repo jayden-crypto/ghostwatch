@@ -539,8 +539,9 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
   is not stored. `details.rejected_seq` says which one it was. Later `log` events are stored.
 - The SDK then drops what was refused, logs one warning, and goes on sending only log lines.
 - A terminal event sets `ended_at`, `duration_ms` (from the client's timestamps, never negative), token
-  totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or raised an
-  anomaly of `high` severity or above. Steps still running at that point are left running: that is evidence.
+  totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or has an
+  anomaly of `high` severity or above, including one raised while it was running. Steps still running at that
+  point are left running: that is evidence.
 
 {{ingest}}
 
@@ -594,14 +595,27 @@ counted in the overview but are not in the points.
 
 ## Anomalies
 
-Eight deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
+Nine deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
-`unexpected_pattern`. Their thresholds are constants in `backend/app/services/anomaly/thresholds.py`.
+`unexpected_pattern`, `repeated_step`. Their thresholds are constants in
+`backend/app/services/anomaly/thresholds.py`.
 
+- Three of them also run on every sweep (`SWEEPER_INTERVAL_SECONDS`, default 30) while the execution is still
+  `running`: `repeated_step`, `excessive_retries`, and `repeated_tool_failure` for failures inside that execution. What
+  they find stays true, whatever the run does next. An execution has at most one anomaly per type. One that was raised
+  early keeps its `id`, `status` and `detected_at`, and its other fields are updated when the execution ends. An
+  investigation starts at the end, not before.
+- `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
+  call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
+  meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with
+  `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out.
+- A call that a pause blocked (error type `SideEffectBlocked`) is a failed step in the trace, but its tool never ran. So
+  `repeated_tool_failure`, `excessive_retries` and `repeated_step` leave it out.
 - The baseline is the agent's last 20 completed executions that are not replays and that nobody has intervened in.
   Rules that need it are skipped below 5 runs.
 - `explanation` states the observed value, the baseline figures and the threshold formula.
 - Every `evidence` item points at a stored step or execution through `ref_id` and copies the value found there.
+  `metric` and `baseline` items have no `ref_id`: their number is computed from the stored steps and executions.
 - `stale_execution` is raised by a background sweeper: a running execution that sends no event for
   `config.timeout_ms` is timed out through an appended `execution.timed_out` event. While a run is being held by a
   pause, its SDK's command polls count as signs of life too.
@@ -609,8 +623,8 @@ Eight deterministic rules run when an execution ends: `duration_spike`, `token_s
   step, when they are still joining. The baseline leaves out that wait too.
 - `rule_id` names the version of the rule. `duration_spike` is at `.v3` and `stale_execution` at `.v2`, because of runs
   that people can join and pause. An agent without such runs gets the same results as with `.v1`.
-  `repeated_tool_failure` is at `.v2`: across executions, it no longer counts a failure after which the tool worked. The
-  other rules are at `.v1`.
+  `repeated_tool_failure` is at `.v3`: it no longer counts blocked calls or, across executions, a failure after which the
+  tool worked. `excessive_retries` is at `.v2`, because of blocked calls. The other rules are at `.v1`.
 - Agent-level anomalies (`repeated_timeouts`, and `repeated_tool_failure` across executions) carry the id of
   the execution that completed the pattern.
 

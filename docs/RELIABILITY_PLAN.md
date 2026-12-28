@@ -99,7 +99,7 @@ Later milestones add their own cases. We publish only numbers that this script p
 **RJ3. Recovered failures (built).** The "last 3 executions" half of `repeated_tool_failure` counts a tool only if its last call in
 that run failed. Three failures inside one run still count, recovered or not.
 
-**RJ4. Loops while they run.** Adapts the local trial (`contract/live-loops` a945f40 and
+**RJ4. Loops while they run (built).** Adapts the local trial (`contract/live-loops` a945f40 and
 `claude/rogue-agent-test-2d80e2` 6bc863c) to `multiplayer`. Since #81 it conflicts in `engine.py`, `rules.py`, `ingest.py`,
 `sweeper.py`, `tools.py` and `docs/API.md`, and it still edits the deleted contract. Changes to the trial:
 - What its contract text says about `repeated_step` moves to where the other rules are described: `thresholds.py` and
@@ -113,11 +113,14 @@ that run failed. Three failures inside one run still count, recovered or not.
   - `test_no_refund_is_paid_while_a_pause_is_unresolved` expects `repeated_tool_failure` and `excessive_retries` from four
     blocked refunds. It changes on purpose, in the same PR.
   - The pages already label these steps "Blocked by a pause", so they need no change.
-- `live.announce` is called after an anomaly is stored, or shared pages don't refetch.
+- **A step counts once it has ended.** While it runs, nobody knows whether a pause will block it.
+- Nothing is announced to shared pages: they don't show anomalies, and a stored anomaly moves none of the numbers that make
+  them refetch. A page that shows anomalies there needs such a number first.
 
 In the trial, 10 of 12 kinds of loop were flagged, 8 of them while they were running (with a sweep every second; the other 2
 runs were flagged at their end). With the default 30 s sweep, three endless loops were flagged 8, 17 and 29 s after
-their 10th repeat. 3 of 12 normal agents were flagged until their repeating tools declared `may_repeat=True`.
+their 10th repeat. 3 of 12 normal agents were flagged until their repeating tools declared `may_repeat=True`. The bench's numbers for the version
+that was built are in `backend/PROGRESS.md`.
 
 **RJ5. Ceilings while it runs.**
 - `config.limits` takes `max_steps`, `max_tokens` and `max_duration_ms`. Going over one raises `run_limit_exceeded`, high.

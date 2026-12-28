@@ -27,10 +27,12 @@ def test_it_tells_a_failing_agent_from_a_normal_one(
     bench: SimpleNamespace, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert bench.main.main(["--only", "tool_fails_agent_goes_on", "plain"]) == 0
-    lines = [line.split() for line in capsys.readouterr().out.splitlines()]
-    assert ["tool_fails_agent_goes_on", "new", "late"] in lines
-    assert ["tool_fails_agent_goes_on", "known", "late,", "late,", "late"] in lines
-    assert ["plain", "0", "of", "7", "runs", "flagged,", "up", "to", "5", "steps"] in lines
+    lines = [line.replace(",", "").split() for line in capsys.readouterr().out.splitlines()]
+    verdicts = {line[1]: line[2:] for line in lines if line[:1] == ["tool_fails_agent_goes_on"]}
+    assert {history: len(runs) for history, runs in verdicts.items()} == {"new": 1, "known": 3}
+    # Whether a sweep sees it before it is over is a matter of milliseconds.
+    assert {verdict for runs in verdicts.values() for verdict in runs} <= {"live", "late"}
+    assert ["plain", "0", "of", "7", "runs", "flagged", "up", "to", "5", "steps"] in lines
 
 
 def test_a_hang_is_caught_while_the_agent_still_hangs(bench: SimpleNamespace) -> None:

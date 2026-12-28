@@ -55,6 +55,7 @@ SIGNS = {
         "duration_spike",
         "excessive_retries",
         "repeated_tool_failure",
+        "repeated_step",
     },
     FAILURE: {"repeated_tool_failure", "excessive_retries"},
     HANG: {"stale_execution"},

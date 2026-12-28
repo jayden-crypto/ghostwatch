@@ -1,26 +1,38 @@
-"""Runs the rules for one terminal execution and stores what they raise."""
+"""Runs the rules and stores what they raise: all of them when an execution ends, some while it runs."""
 
 import logging
+from collections.abc import Iterable
+from dataclasses import replace
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app import ids
 from app.models import Agent, Anomaly, Execution, Step
 from app.services.anomaly import thresholds
 from app.services.anomaly.baseline import load_baseline, load_recent_runs, load_uncounted_time
-from app.services.anomaly.rules import BASELINE_RULES, RULES, RuleInput, StaleInfo
+from app.services.anomaly.repeats import load_repeat
+from app.services.anomaly.rules import (
+    BASELINE_RULES,
+    LIVE_RULES,
+    RULES,
+    AnomalyDraft,
+    RuleInput,
+    StaleInfo,
+)
 from app.timeutil import utcnow
 
 logger = logging.getLogger("ghostwatch")
 
+STILL_RUNNING = " The run was still going when this was raised; the numbers are updated when it ends."
+
 
 def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None = None) -> list[Anomaly]:
-    """Evaluate every rule and return the anomalies that were newly created.
+    """Evaluate every rule for an execution that has ended. Returns the anomalies that are new.
 
-    Running it again for the same execution creates nothing: UNIQUE(execution_id, type) with
-    ON CONFLICT DO NOTHING makes the engine idempotent.
+    An anomaly that was raised while the execution was running is brought up to date and keeps its id,
+    status and `detected_at`. Running this again for the same execution creates nothing.
     """
     steps = session.scalars(
         select(Step).where(Step.execution_id == execution.id).order_by(Step.ordinal)
@@ -34,6 +46,7 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
         agent_slug=session.scalar(select(Agent.slug).where(Agent.id == execution.agent_id)),
         stale=stale,
         uncounted=load_uncounted_time(session, execution),
+        repeat=load_repeat(session, execution.id),
     )
     if not baseline.is_sufficient:
         logger.info(
@@ -43,11 +56,78 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
             baseline.runs,
             thresholds.MIN_BASELINE_RUNS,
         )
+    return _store(session, execution, (rule(rule_input) for rule in RULES))
 
+
+def evaluate_running(session: Session, execution_id: str) -> list[Anomaly]:
+    """Check an execution that is still running. Returns the anomalies that are new; commits them.
+
+    The check itself only reads and takes no lock, so ingestion never waits for it. The execution row
+    is locked just to store a finding: first, as ingestion does. Inserting without that lock would wait
+    for a batch in progress while that batch may be waiting for this insert.
+    """
+    drafts = _live_drafts(session, execution_id)
+    if not drafts:
+        return []
+    with session.begin_nested():
+        execution = session.scalars(
+            select(Execution)
+            .where(Execution.id == execution_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one()
+        # If it ended in the meantime, every rule has already been evaluated for it.
+        created = _store(session, execution, drafts) if execution.status == "running" else []
+    session.commit()
+    return created
+
+
+def _live_drafts(session: Session, execution_id: str) -> list[AnomalyDraft]:
+    """What the live rules find that has not been raised on this execution yet."""
+    raised = set(session.scalars(select(Anomaly.type).where(Anomaly.execution_id == execution_id)))
+    rules = {type_: rule for type_, rule in LIVE_RULES.items() if type_ not in raised}
+    if not rules:
+        return []
+    # The failure rules only look at failed and retried steps, and at nothing large in them. A retry that is
+    # still running may yet turn out to have been blocked, so it waits for a later sweep.
+    steps = session.scalars(
+        select(Step)
+        .where(
+            Step.execution_id == execution_id,
+            or_(Step.status == "failed", and_(Step.attempt > 1, Step.status != "running")),
+        )
+        .order_by(Step.ordinal)
+        .options(load_only(Step.ordinal, Step.name, Step.status, Step.tool_name, Step.attempt, Step.error))
+    ).all()
+    rule_input = RuleInput(
+        execution=session.get(Execution, execution_id),
+        steps=steps,
+        repeat=load_repeat(session, execution_id) if "repeated_step" in rules else None,
+    )
+    drafts = [draft for rule in rules.values() if (draft := rule(rule_input)) is not None]
+    return [replace(draft, explanation=draft.explanation + STILL_RUNNING) for draft in drafts]
+
+
+def _store(session: Session, execution: Execution, drafts: Iterable[AnomalyDraft | None]) -> list[Anomaly]:
+    """One anomaly per execution and type: a finding that already has one updates it. Returns the new ones."""
+    existing = {
+        anomaly.type: anomaly
+        for anomaly in session.scalars(select(Anomaly).where(Anomaly.execution_id == execution.id))
+    }
     created: list[Anomaly] = []
-    for rule in RULES:
-        draft = rule(rule_input)
+    for draft in drafts:
         if draft is None:
+            continue
+        found = {
+            "severity": draft.severity,
+            "rule_id": draft.rule_id,
+            "title": draft.title,
+            "explanation": draft.explanation,
+            "evidence": draft.evidence,
+        }
+        if draft.type in existing:
+            for name, value in found.items():
+                setattr(existing[draft.type], name, value)
             continue
         anomaly_id = session.scalar(
             insert(Anomaly)
@@ -56,13 +136,9 @@ def evaluate(session: Session, execution: Execution, *, stale: StaleInfo | None 
                 agent_id=execution.agent_id,
                 execution_id=execution.id,
                 type=draft.type,
-                severity=draft.severity,
                 status="open",
-                rule_id=draft.rule_id,
-                title=draft.title,
-                explanation=draft.explanation,
-                evidence=draft.evidence,
                 detected_at=utcnow(),
+                **found,
             )
             .on_conflict_do_nothing(index_elements=[Anomaly.execution_id, Anomaly.type])
             .returning(Anomaly.id)

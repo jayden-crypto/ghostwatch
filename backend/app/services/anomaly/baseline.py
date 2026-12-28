@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.models import Event, Execution, Intervention, RunControl, Step
 from app.schemas.enums import TERMINAL_STATUSES
 from app.services.anomaly import thresholds
+from app.services.anomaly.blocked import was_blocked
 from app.services.executions import tokens_total
 from app.timeutil import milliseconds_between
 
@@ -92,7 +93,8 @@ class RecentRun:
 
     execution_id: str
     status: str
-    failed_tools: frozenset[str]  # whose last call in the run failed; a retry that worked clears a tool
+    # Tools whose last call in the run failed. A retry that worked clears a tool; a blocked call is no call.
+    failed_tools: frozenset[str]
 
 
 def _history(execution: Execution):
@@ -180,7 +182,7 @@ def load_recent_runs(session: Session, execution: Execution) -> list[RecentRun]:
     failed: dict[str, set[str]] = {run.id: set() for run in runs}
     last_calls = (
         select(Step.execution_id, Step.tool_name, Step.status)
-        .where(Step.execution_id.in_(list(failed)), Step.tool_name.is_not(None))
+        .where(Step.execution_id.in_(list(failed)), Step.tool_name.is_not(None), ~was_blocked)
         .ext(distinct_on(Step.execution_id, Step.tool_name))
         .order_by(Step.execution_id, Step.tool_name, Step.ordinal.desc())
     )

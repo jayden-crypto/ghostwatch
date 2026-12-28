@@ -1,0 +1,49 @@
+{
+  "items": [
+    {
+      "id": "anm_0000000000000000000000000000000f",
+      "type": "repeated_step",
+      "severity": "high",
+      "status": "open",
+      "agent_id": "agt_00000000000000000000000000000003",
+      "agent_name": "Support Triage",
+      "execution_id": "exe_0000000000000000000000000000004c",
+      "detected_at": "2026-11-14T18:05:04.088Z",
+      "rule_id": "repeated_step.v1",
+      "title": "retrieve_kb repeated 10 times with the same input",
+      "explanation": "Step retrieve_kb ran 10 times with the same input, from step 2 to step 11, and the run made no new tool call in between. Rule fires at 10 or more. Tools declared with may_repeat and calls blocked by a pause are not counted. The run was still going when this was raised; the numbers are updated when it ends.",
+      "evidence": [
+        {
+          "kind": "metric",
+          "label": "Times retrieve_kb ran with the same input",
+          "ref_id": null,
+          "field": "input",
+          "observed": 10,
+          "expected": "below 10",
+          "excerpt": "{\"query\":\"invoice pdf empty page\"}"
+        },
+        {
+          "kind": "step",
+          "label": "Step 2 retrieve_kb: the first of them",
+          "ref_id": "stp_00000000000000000000000000004c02",
+          "field": "ordinal",
+          "observed": 2,
+          "expected": null,
+          "excerpt": null
+        },
+        {
+          "kind": "step",
+          "label": "Step 11 retrieve_kb: the last of them",
+          "ref_id": "stp_00000000000000000000000000004c0b",
+          "field": "ordinal",
+          "observed": 11,
+          "expected": null,
+          "excerpt": null
+        }
+      ]
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

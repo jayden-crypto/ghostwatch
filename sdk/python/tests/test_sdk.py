@@ -499,3 +499,17 @@ def test_a_tool_that_does_not_declare_side_effects_is_treated_as_having_them(sdk
     gw.flush()
     started = [event["payload"] for event in sdk.events() if event["type"] == "step.started"]
     assert started[0]["metadata"] == {"side_effects": True}  # and an ordinary run carries no replay_source
+
+
+def test_a_tool_can_declare_that_it_may_repeat(sdk: StubApi) -> None:
+    @gw.tool(side_effects=False, may_repeat=True)
+    def check_job(job_id: str) -> str:
+        return "pending"
+
+    with gw.execution():
+        check_job("J-1")
+        web_search("not declared")
+    gw.flush()
+    started = [event["payload"] for event in sdk.events() if event["type"] == "step.started"]
+    assert started[0]["metadata"] == {"side_effects": False, "may_repeat": True}
+    assert started[1]["metadata"] == {"side_effects": False}

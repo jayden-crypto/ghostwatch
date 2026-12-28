@@ -61,7 +61,7 @@ def earlier(number: int, status: str = "completed", failed_tools: tuple[str, ...
 
 
 # Rules whose definition changed for runs that people can join and pause (contract v1.3 and v1.4).
-VERSIONS = {"duration_spike": 3, "repeated_tool_failure": 2, "stale_execution": 2}
+VERSIONS = {"duration_spike": 3, "excessive_retries": 2, "repeated_tool_failure": 3, "stale_execution": 2}
 
 
 def assert_well_formed(draft: AnomalyDraft, anomaly_type: str, severity: str) -> None:
@@ -267,6 +267,17 @@ def test_excessive_retries_non_firing_cases() -> None:
     assert rules.excessive_retries(rule_input(execution())) is None
 
 
+def test_calls_blocked_by_a_pause_are_neither_failures_nor_retries() -> None:
+    blocked = [failed_tool_step(ordinal, "issue_refund", attempt=ordinal) for ordinal in range(1, 6)]
+    for blocked_step in blocked:  # with the attempts that SDKs counted before they left these calls out
+        blocked_step.error = {"type": "SideEffectBlocked", "message": "was not run", "stacktrace": None}
+    for rule in (rules.repeated_tool_failure, rules.excessive_retries):
+        assert rule(rule_input(execution(), blocked, recent=[])) is None
+        real = [failed_tool_step(ordinal, "issue_refund", attempt=ordinal - 5) for ordinal in range(6, 9)]
+        draft = rule(rule_input(execution(), [*blocked, *real]))
+        assert {item["ref_id"] for item in draft.evidence} <= {failed.id for failed in real}
+
+
 # repeated_timeouts
 
 
@@ -456,4 +467,4 @@ def test_a_healthy_run_raises_nothing() -> None:
     assert [
         rule.__name__ for rule in rules.RULES if rule(rule_input(run, steps, recent=recent)) is not None
     ] == []
-    assert len(rules.RULES) == 8
+    assert len(rules.RULES) == 9

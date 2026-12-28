@@ -1,4 +1,4 @@
-"""The eight deterministic anomaly rules (contract §8).
+"""The nine deterministic anomaly rules.
 
 Each rule is a pure function of stored data. It returns a draft, or None when it does not fire.
 Explanations are templates that state the observed value, the baseline figures and the threshold
@@ -7,13 +7,15 @@ formula. Evidence items point at real rows and copy their values: nothing here i
 
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from app.models import Execution, Step
 from app.services.anomaly import thresholds as t
 from app.services.anomaly.baseline import NOTHING_UNCOUNTED, Baseline, RecentRun, UncountedTime
+from app.services.anomaly.blocked import is_blocked
+from app.services.anomaly.repeats import Repeat
 from app.services.evidence import evidence_item as _evidence
 from app.services.executions import tokens_total
 from app.timeutil import format_timestamp
@@ -46,13 +48,16 @@ class StaleInfo:
 
 @dataclass(frozen=True)
 class RuleInput:
+    """Everything a rule may look at. A run that is still going is checked without the agent's history."""
+
     execution: Execution
     steps: Sequence[Step]
-    baseline: Baseline
-    recent_runs: Sequence[RecentRun]  # newest first; the first one is this execution
-    agent_slug: str
+    baseline: Baseline = field(default_factory=Baseline)
+    recent_runs: Sequence[RecentRun] = ()  # newest first; the first one is this execution
+    agent_slug: str = ""
     stale: StaleInfo | None = None
     uncounted: UncountedTime = NOTHING_UNCOUNTED
+    repeat: Repeat | None = None
 
 
 def _number(value: float) -> str:
@@ -204,7 +209,11 @@ def token_spike(rule_input: RuleInput) -> AnomalyDraft | None:
 
 
 def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
-    failed_steps = [step for step in rule_input.steps if step.status == "failed" and step.tool_name]
+    failed_steps = [
+        step
+        for step in rule_input.steps
+        if step.status == "failed" and step.tool_name and not is_blocked(step)
+    ]
     counts = Counter(step.tool_name for step in failed_steps)
 
     within = sorted(tool for tool, count in counts.items() if count >= t.TOOL_FAILURES_IN_ONE_EXECUTION)
@@ -213,7 +222,7 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
         steps = [step for step in failed_steps if step.tool_name == tool]
         return AnomalyDraft(
             type="repeated_tool_failure",
-            version=2,
+            version=3,
             severity="high",
             title=f"Tool {tool} failed {len(steps)} times in one execution"[:80],
             explanation=(
@@ -232,7 +241,7 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
     tool = common[0]
     return AnomalyDraft(
         type="repeated_tool_failure",
-        version=2,
+        version=3,
         severity="high",
         title=f"Tool {tool} failed in {len(streak)} executions in a row"[:80],
         explanation=(
@@ -260,13 +269,14 @@ def repeated_tool_failure(rule_input: RuleInput) -> AnomalyDraft | None:
 
 
 def excessive_retries(rule_input: RuleInput) -> AnomalyDraft | None:
-    retried = [step for step in rule_input.steps if step.attempt > 1]
+    retried = [step for step in rule_input.steps if step.attempt > 1 and not is_blocked(step)]
     highest = max((step.attempt for step in retried), default=1)
-    total = sum(step.attempt - 1 for step in rule_input.steps)
+    total = sum(step.attempt - 1 for step in retried)
     if highest < t.RETRY_ATTEMPT_LIMIT and total < t.RETRY_TOTAL_LIMIT:
         return None
     return AnomalyDraft(
         type="excessive_retries",
+        version=2,
         severity="medium",
         title=f"{_plural(len(retried), 'retried step')}, highest attempt {highest}",
         explanation=(
@@ -515,6 +525,49 @@ def unexpected_pattern(rule_input: RuleInput) -> AnomalyDraft | None:
     )
 
 
+def repeated_step(rule_input: RuleInput) -> AnomalyDraft | None:
+    """The agent does the same thing again and again and nothing new in between."""
+    repeat = rule_input.repeat
+    if repeat is None or repeat.count < t.REPEATED_STEP_LIMIT:
+        return None
+    title = f"{repeat.name} repeated {repeat.count} times with the same input"
+    return AnomalyDraft(
+        type="repeated_step",
+        severity="high",
+        title=title if len(title) <= 80 else f"One step repeated {repeat.count} times with the same input",
+        explanation=(
+            f"Step {repeat.name} ran {repeat.count} times with the same input, from step "
+            f"{repeat.first_ordinal} to step {repeat.last_ordinal}, and the run made no new tool call in "
+            f"between. Rule fires at {t.REPEATED_STEP_LIMIT} or more. Tools declared with may_repeat and "
+            "calls blocked by a pause are not counted."
+        ),
+        evidence=[
+            _evidence(
+                "metric",
+                f"Times {repeat.name} ran with the same input",
+                field="input",
+                observed=repeat.count,
+                expected=f"below {t.REPEATED_STEP_LIMIT}",
+                excerpt=repeat.input_excerpt,
+            ),
+            _evidence(
+                "step",
+                f"Step {repeat.first_ordinal} {repeat.name}: the first of them",
+                ref_id=repeat.first_id,
+                field="ordinal",
+                observed=repeat.first_ordinal,
+            ),
+            _evidence(
+                "step",
+                f"Step {repeat.last_ordinal} {repeat.name}: the last of them",
+                ref_id=repeat.last_id,
+                field="ordinal",
+                observed=repeat.last_ordinal,
+            ),
+        ],
+    )
+
+
 RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     duration_spike,
     token_spike,
@@ -524,5 +577,15 @@ RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     ghost_completion,
     stale_execution,
     unexpected_pattern,
+    repeated_step,
 )
 BASELINE_RULES = frozenset({"duration_spike", "token_spike", "unexpected_pattern"})
+# The rules that also run while the execution is still going, by the type they raise. Only a finding
+# that more events cannot take back belongs here. The agent's history can: a run that started earlier
+# may end in the meantime and change the baseline. Without it, repeated_tool_failure only looks inside
+# the execution itself.
+LIVE_RULES: dict[str, Callable[[RuleInput], AnomalyDraft | None]] = {
+    "repeated_tool_failure": repeated_tool_failure,
+    "excessive_retries": excessive_retries,
+    "repeated_step": repeated_step,
+}

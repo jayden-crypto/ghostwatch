@@ -38,6 +38,7 @@ export const ANOMALY_TYPES = [
   "ghost_completion",
   "stale_execution",
   "unexpected_pattern",
+  "repeated_step",
 ] as const;
 export type AnomalyType = (typeof ANOMALY_TYPES)[number];
 

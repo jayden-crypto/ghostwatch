@@ -58,6 +58,9 @@ Every live check below was run by Jayden's Claude session on macOS against a scr
    - **Attempts badge:** `lib/trace/tree.ts` now takes the highest `attempt` among same-name steps under one parent, so four separate `look_up_order` calls show no badge, and a real retry still shows 1/3, 2/3, 3/3 (`26c72c3`, found by Jayden in the PR 71 review).
 3. Jayden's 2026-11-17 case, where the trace request had already returned 200 and the page stayed on its skeleton, is still unexplained.
 
+## Reliability (`docs/RELIABILITY_PLAN.md`, the RA tasks)
+- **From Jayden's side with RJ4 (2026-12-28):** the anomaly type `repeated_step` is in `types.ts` and `lib/enums.ts`, with an example in the sample data (`anomalies.list.while_running.json` and the trace of `exe_…4c`, a run that is flagged while it is still running). No page was changed: the trace page already shows an anomaly on a running run.
+
 ## Waiting on backend (endpoint → why)
 Per `backend/PROGRESS.md` on `origin/jayden/backend` (cd7261e) every contract endpoint is implemented, including replays (B12, B13), cost (B14) and `PATCH /anomalies/{id}`.
 - Nothing is missing on the backend side. The live pass needs a running backend: Docker Desktop here, or a URL to Jayden's.

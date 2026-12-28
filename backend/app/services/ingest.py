@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app import ids
 from app.errors import ApiError, not_found
-from app.models import Event, Execution, RunControl, Step
+from app.models import Anomaly, Event, Execution, RunControl, Step
 from app.schemas import events as schemas
 from app.services import control as control_service
 from app.services import live, pricing
@@ -322,13 +322,15 @@ def _finalize(
         ).all()
     )
 
-    raised = anomaly_engine.evaluate(session, execution, stale=stale)
+    anomaly_engine.evaluate(session, execution, stale=stale)
 
     # Contract §5 rule 5: investigate every failure, and every run with an anomaly of high severity or above.
+    # That includes one the sweeper raised while the run was still going.
+    severities = session.scalars(select(Anomaly.severity).where(Anomaly.execution_id == execution.id)).all()
     trigger = None
     if execution.status in ("failed", "timed_out"):
         trigger = "auto_failure"
-    elif any(SEVERITY_RANK[anomaly.severity] >= SEVERITY_RANK["high"] for anomaly in raised):
+    elif any(SEVERITY_RANK[severity] >= SEVERITY_RANK["high"] for severity in severities):
         trigger = "auto_anomaly"
     investigation_id = investigation_engine.queue(session, execution, trigger).id if trigger else None
 
