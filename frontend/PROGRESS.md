@@ -66,6 +66,9 @@ Every live check below was run by Jayden's Claude session on macOS against a scr
 - **From Jayden's side with RJ5 (2026-12-28):** the anomaly type `run_limit_exceeded` and `config.limits` are in `types.ts`, the type's label is in `lib/enums.ts`, and the same recorded run shows both.
 - **From Jayden's side with RJ7 (2026-12-28):** the anomaly status `expected`. An anomaly card has a new button, "Mark as expected", for open and acknowledged anomalies, and an expected one can be reopened. While the run is still running the API answers `409`, and the card shows its message. The agent page sorts expected anomalies after acknowledged ones, and the empty anomalies page no longer says that eight rules run only at the end. Example: `anomalies.list.expected.json` and the trace of `exe_…4d`. Looked at by eye at 1440 px (dev server, real backend): refused with the reason while the run was going, accepted after it had ended.
 
+## Small fixes on `multiplayer-night`
+- **Refused link labels** (`feature/adit-mp-label-refusal`, follows PR 103): the share dialog says why a label was refused, not only "Request validation failed." `fieldProblem` in `lib/api/errors.ts` reads the reason from a `422`; the join page uses it too. The mock refuses the same characters in names and labels as the API.
+
 ## Waiting on backend (endpoint → why)
 Per `backend/PROGRESS.md` on `origin/jayden/backend` (cd7261e) every contract endpoint is implemented, including replays (B12, B13), cost (B14) and `PATCH /anomalies/{id}`.
 - Nothing is missing on the backend side. The live pass needs a running backend: Docker Desktop here, or a URL to Jayden's.

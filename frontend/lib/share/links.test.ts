@@ -24,4 +24,15 @@ describe("createRefusalOf", () => {
     expect(createRefusalOf(new ApiError("execution_already_terminal", "Ended.", 409)).title).toMatch(/has ended/);
     expect(createRefusalOf(new ApiError("internal_error", "Boom.", 500))).toMatchObject({ title: "The link could not be created", code: "internal_error · HTTP 500" });
   });
+
+  it("says what is wrong with the label, and keeps the general message when another field is refused", () => {
+    const refused = (field: string) =>
+      createRefusalOf(new ApiError("validation_error", "Request validation failed.", 422, [{ loc: ["body", field], msg: "Not like that." }]));
+    expect(refused("label")).toEqual({
+      title: "The link could not be created",
+      detail: "Not like that.",
+      code: "validation_error · HTTP 422",
+    });
+    expect(refused("expires_in_ms").detail).toBe("Request validation failed.");
+  });
 });
