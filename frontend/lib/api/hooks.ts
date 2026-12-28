@@ -46,6 +46,7 @@ export const keys = {
   events: (id: ID, params: EventListParams = {}) => ["executions", "events", id, params] as const,
   control: (id: ID) => ["executions", "control", id] as const,
   interventions: (id: ID, params: PageParams = {}) => ["executions", "interventions", id, params] as const,
+  presence: (id: ID) => ["executions", "presence", id] as const,
   statsOverview: (window: StatsWindow) => ["stats", "overview", window] as const,
   statsTimeseries: (params: TimeseriesParams = {}) => ["stats", "timeseries", params] as const,
   anomalies: (params: AnomalyListParams = {}) => ["anomalies", "list", params] as const,
@@ -138,6 +139,24 @@ export const useInterventions = (executionId: ID, params: PageParams, options: {
     enabled: options.enabled,
     refetchInterval: options.running ? TRACE_POLL_MS : false,
   });
+
+/** How often the dashboard asks who is on a running run: as often as a share page says it is there. */
+export const PRESENCE_POLL_MS = 10_000;
+
+/**
+ * Who is on the run, asked only while it is running. No placeholder: a list that could not be refreshed
+ * is never shown as if it were current, so the caller shows the row only while this has fresh data
+ * (`isPresenceFresh`). A hidden tab stops polling, and comes back with what it had.
+ */
+export const usePresence = (executionId: ID, running: boolean) =>
+  useQuery({
+    queryKey: keys.presence(executionId),
+    queryFn: () => api.getPresence(executionId),
+    enabled: running,
+    refetchInterval: running ? PRESENCE_POLL_MS : false,
+  });
+
+export const isPresenceFresh = (dataUpdatedAt: number, now: number) => now - dataUpdatedAt <= PRESENCE_POLL_MS * 2;
 
 export const useStatsOverview = (window: StatsWindow, live: Live = {}) =>
   useQuery({ queryKey: keys.statsOverview(window), queryFn: () => api.statsOverview(window), placeholderData: keepPreviousData, ...poll(live) });

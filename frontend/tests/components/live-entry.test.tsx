@@ -19,6 +19,7 @@ const share = {
   join: vi.fn<ShareApi["join"]>(),
   trace: vi.fn<ShareApi["trace"]>(() => new Promise(() => {})),
   hint: vi.fn<ShareApi["hint"]>(() => new Promise(() => {})),
+  heartbeat: vi.fn<ShareApi["heartbeat"]>(() => new Promise(() => {})),
   openStream: vi.fn<ShareApi["openStream"]>(() => ({ close() {} })),
 };
 vi.mock("@/lib/api/share-client", () => ({ shareApi: share }));

@@ -4,7 +4,7 @@ import { fixtures } from "@/mocks/fixtures";
 
 import { ApiError } from "./errors";
 import { createMockWorld, type MockState } from "./mock";
-import { COALESCE_MS, MAX_PAUSE_MS, PING_MS, SDK_POLL_MS, type StreamMode } from "./mock-share";
+import { COALESCE_MS, HERE_FOR_MS, MAX_PAUSE_MS, PING_MS, SDK_POLL_MS, type StreamMode } from "./mock-share";
 import type { StreamMessage } from "./types";
 
 const RUNNING = fixtures["control.get"].execution_id; // controllable, running, a pause requested
@@ -223,6 +223,46 @@ describe("share requests", () => {
   it("fails every request in the error state", async () => {
     const { share } = setup({ state: "error" });
     expect((await failure(share.session())).code).toBe("internal_error");
+  });
+});
+
+describe("presence", () => {
+  it("counts the controller here from a heartbeat, for HERE_FOR_MS", async () => {
+    const { api, share } = setup();
+    // The seeded seat has never been seen.
+    expect(await ok(api.getPresence(RUNNING))).toEqual({ execution_id: RUNNING, people: [], lease_remaining_ms: 0 });
+    expect(await ok(share.heartbeat())).toEqual({ execution_id: RUNNING, people: [DANA], lease_remaining_ms: HERE_FOR_MS });
+    await wait(10_000);
+    expect(await ok(api.getPresence(RUNNING))).toMatchObject({ people: [DANA], lease_remaining_ms: HERE_FOR_MS - 10_000 });
+    await wait(HERE_FOR_MS - 10_000);
+    expect(await ok(api.getPresence(RUNNING))).toMatchObject({ people: [], lease_remaining_ms: 0 });
+  });
+
+  it("takes any POST as a sign of life, also one that is refused", async () => {
+    const { api, share } = setup();
+    await ok(share.heartbeat());
+    await wait(25_000);
+    expect((await failure(share.createIntervention({ action: "instruct", text: "", client_request_id: ticket() }))).code).toBe("validation_error");
+    await wait(10_000);
+    expect(await ok(api.getPresence(RUNNING))).toMatchObject({ people: [DANA], lease_remaining_ms: HERE_FOR_MS - 10_000 });
+  });
+
+  it("lists people in join order, and drops a seat at once when its browser joins another link", async () => {
+    const { api, share } = setup();
+    await ok(share.heartbeat());
+    const sam = (await ok(share.join(VIEWER_TOKEN, { display_name: "Sam" }))).participant;
+    // This browser is Sam now. Dana's seat has left, so the controller is away.
+    expect(await ok(share.heartbeat())).toEqual({ execution_id: RUNNING, people: [sam], lease_remaining_ms: 0 });
+    await ok(api.revokeShareLink(RUNNING, fixtures["share_links.create.viewer"].link.id));
+    expect((await ok(api.getPresence(RUNNING))).people).toEqual([]);
+    expect((await failure(share.heartbeat())).code).toBe("unauthorized");
+  });
+
+  it("reports no lease once the run has ended, or for a run nobody has joined", async () => {
+    const { api } = setup();
+    expect(await ok(api.getPresence(FINISHED))).toEqual({ execution_id: FINISHED, people: [], lease_remaining_ms: null });
+    expect(await ok(api.getPresence(ORDINARY))).toEqual({ execution_id: ORDINARY, people: [], lease_remaining_ms: null });
+    expect((await failure(api.getPresence("exe_missing"))).code).toBe("not_found");
   });
 });
 

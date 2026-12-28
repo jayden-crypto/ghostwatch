@@ -444,6 +444,12 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
         executionOrFail(executionId);
         return shareWorld.dashboard.interventions(executionId, params);
       }),
+
+    getPresence: (executionId) =>
+      respond(() => {
+        executionOrFail(executionId);
+        return shareWorld.dashboard.presence(executionId);
+      }),
   };
 
   return { api, share: shareWorld.share };

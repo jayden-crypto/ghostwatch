@@ -23,6 +23,7 @@ import type {
   InvestigationListParams,
   Page,
   PageParams,
+  Presence,
   Replay,
   ReplayCreateBody,
   ReplayListParams,
@@ -86,6 +87,8 @@ export interface GhostwatchApi {
   getControl(executionId: ID): Promise<RunControl>;
   /** GET /executions/{execution_id}/interventions */
   listInterventions(executionId: ID, params?: PageParams): Promise<Page<Intervention>>;
+  /** GET /executions/{execution_id}/presence */
+  getPresence(executionId: ID): Promise<Presence>;
 }
 
 let adapter: Promise<GhostwatchApi> | undefined;
