@@ -143,8 +143,7 @@ did it. The names are what people typed, so it says 'not verified'."
 
 **On screen:** "Who did what" lists the join, the pause, the instruction with its text, the handover and the resume.
 
-**Don't press "Investigate" here.** Nothing went wrong in this run, and the report would say "Insufficient evidence to determine a
-root cause", which sounds like a problem.
+**"Investigate" isn't part of this demo.** Nothing went wrong in this run, so the report only says "No problem found".
 
 ## If something goes wrong
 
