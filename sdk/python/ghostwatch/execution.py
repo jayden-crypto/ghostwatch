@@ -8,7 +8,7 @@ import operator
 import threading
 import traceback
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from types import TracebackType
 from typing import Any
@@ -110,7 +110,7 @@ class _Copier:
             return json.loads(json.dumps(value, allow_nan=False))  # NaN and infinity are not JSON
         except Exception:  # not JSON, contains itself, nested too deeply, or changed by another thread
             pass
-        if not isinstance(value, (dict, list, tuple, set, frozenset)):
+        if not is_a(value, (dict, list, tuple, set, frozenset)):
             return _shown(value, repr)
         kind = type(value).__name__
         if level >= MAX_NESTING:
@@ -135,6 +135,14 @@ class _Copier:
         return copy
 
 
+def is_a(value: Any, kind: type | tuple[type, ...]) -> bool:
+    """`isinstance`, also for an object that loads what it stands for when it is looked at, and fails."""
+    try:
+        return isinstance(value, kind)
+    except Exception:
+        return False
+
+
 def _shown(value: Any, how: Callable[[Any], str]) -> str:
     """`str` or `repr` of anything, also of an object whose own method for that is broken."""
     try:
@@ -145,7 +153,21 @@ def _shown(value: Any, how: Callable[[Any], str]) -> str:
 
 def _text(value: Any) -> str:
     """What an API field for text takes. The agent may have passed an enum or a model object."""
-    return value if isinstance(value, str) else _shown(value, str)
+    return value if is_a(value, str) else _shown(value, str)
+
+
+def _named(value: Any) -> dict[str, Any]:
+    """What an API field for named values takes. Something else than a dict is kept as one of them."""
+    if value is None:
+        return {}
+    return value if is_a(value, dict) else {"value": value}
+
+
+def _tags(value: Any) -> list[str]:
+    """One tag instead of a list of them is a likely mistake, and no reason to lose the run."""
+    if is_a(value, Iterable) and not is_a(value, str):
+        return [_text(tag) for tag in value]
+    return [] if value is None or (is_a(value, str) and not value) else [_text(value)]
 
 
 def _whole_number(value: Any, *, least: int) -> int | None:
@@ -195,7 +217,7 @@ class Step:
         self.tokens_input: int | None = None
         self.tokens_output: int | None = None
         self.metadata: dict[str, Any] = {}
-        self._start_metadata = metadata or {}
+        self._start_metadata = _named(metadata)
         self._execution = execution
         self._token: contextvars.Token[Step | None] | None = None
 
@@ -215,7 +237,7 @@ class Step:
                 "tool_name": None if self.tool_name is None else _text(self.tool_name),
                 "model": None if self.model is None else _text(self.model),
                 "attempt": self.attempt,
-                "metadata": to_json(self._metadata_at_start()),
+                "metadata": _named(to_json(self._metadata_at_start())),
             },
         )
         if blocked is not None:
@@ -247,10 +269,7 @@ class Step:
         return metadata
 
     def _metadata_at_end(self) -> dict[str, Any]:
-        if self.metadata is None:
-            return {}
-        metadata = to_json(self.metadata)
-        return metadata if isinstance(metadata, dict) else {"value": metadata}
+        return _named(to_json(self.metadata))
 
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
@@ -295,8 +314,8 @@ class Execution:
             raise ValueError("max_pause_s and unreachable_s must be positive")
         self.id: str | None = None  # assigned in the background once Ghostwatch has created it
         self.input = input
-        self.config = config or {}
-        self.tags = tags or []
+        self.config = {} if config is None else config
+        self.tags = [] if tags is None else tags
         self.replay_of = replay_of
         self.replay_id = replay_id
         self.replay: ReplaySession | None = None  # set when this execution is the run of a replay
@@ -357,8 +376,8 @@ class Execution:
     def create_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "input": to_send(self.input),
-            "config": to_json(self.config),
-            "tags": [_text(tag) for tag in self.tags],
+            "config": _named(to_json(self.config)),
+            "tags": _tags(self.tags),
             "started_at": format_timestamp(self._started_at or self._sdk.now()),
         }
         if self.replay_of is not None:

@@ -315,7 +315,11 @@ class Transport:
     def _create_execution(self, run: Any, deadline: float | None) -> str:
         if self._agent_id is None:
             self._agent_id = self._create("/agents", self.agent.to_payload(), deadline)
-        return self._create("/executions", {"agent_id": self._agent_id, **run.create_payload()}, deadline)
+        try:
+            payload = run.create_payload()
+        except Exception as exc:  # it never can be sent, and trying again would hold up every other run
+            raise _Rejected(f"its start can't be described: {type(exc).__name__}") from None
+        return self._create("/executions", {"agent_id": self._agent_id, **payload}, deadline)
 
     def _create(self, path: str, body: dict[str, Any], deadline: float | None) -> str:
         created = self._post(path, body, deadline).get("id")
@@ -358,6 +362,7 @@ class Transport:
         except urllib.error.HTTPError as exc:
             error = _error_body(exc)
             message = f"HTTP {exc.code} from {self.api_url}{path}: {error.get('message') or 'no error body'}"
+            message += _first_problem(error)
             if exc.code >= 500 or exc.code == 429:
                 raise _Unavailable(message) from None
             if error.get("code") == "execution_already_terminal":
@@ -380,6 +385,15 @@ def _error_body(exc: urllib.error.HTTPError) -> dict[str, Any]:
         return dict(json.loads(exc.read(MAX_ANSWER_BYTES))["error"])
     except Exception:
         return {"message": exc.reason if isinstance(exc.reason, str) else None}
+
+
+def _first_problem(error: dict[str, Any]) -> str:
+    """Which field Ghostwatch refused and why, or nothing if it doesn't say."""
+    try:
+        problem = error["details"][0]
+        return f" {'.'.join(map(str, problem['loc'][1:]))}: {problem['msg']}"[:300]
+    except Exception:
+        return ""
 
 
 class NullTransport:
