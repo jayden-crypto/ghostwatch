@@ -11,11 +11,14 @@
  *
  * Its control (plan A5) follows `control_revision` the same way: `/share/control` and
  * `/share/interventions` are refetched when it moves, and after this page's own requests.
+ *
+ * It says that this person is here (plan A9, lib/live/heartbeat) and shows who else is, from the answers.
  */
 import { Ghost, Radio, RefreshCw, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AuditTimeline } from "@/components/control/audit-timeline";
+import { PeopleHere } from "@/components/control/people-here";
 import { ControlStateBadge, StatusBadge } from "@/components/data/badges";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorState } from "@/components/data/states";
@@ -28,6 +31,7 @@ import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
 import type { ControlState, ID, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { pluralize } from "@/lib/format";
+import { startHeartbeat, type HeartbeatAnswer } from "@/lib/live/heartbeat";
 import { startHintSync, type SyncMode } from "@/lib/live/hint-sync";
 import { useSyncedQuery } from "@/lib/live/use-synced-query";
 import { traceSpan } from "@/lib/trace/layout";
@@ -141,7 +145,11 @@ export function LiveRun({ session }: { session: ShareSession }) {
     };
   }, [traceHint, reloadTrace, controlHint, interventionsHint, reloadControlAndInterventions]);
 
-  const signedOut = mode === "revoked" || (trace.isError && isApiError(trace.error) && trace.error.code === "unauthorized");
+  const [heartbeatGone, setHeartbeatGone] = useState<string | null>(null);
+  const signedOut =
+    mode === "revoked" || heartbeatGone === key.join() || (trace.isError && isApiError(trace.error) && trace.error.code === "unauthorized");
+  const here = useHeartbeat(key.join(), signedOut, setHeartbeatGone);
+  const running = trace.data?.execution.status === "running" && mode !== "ended";
 
   return (
     <div className="flex flex-col gap-4">
@@ -154,6 +162,15 @@ export function LiveRun({ session }: { session: ShareSession }) {
           <SyncBadge mode={signedOut ? "revoked" : mode} />
         </span>
       </div>
+
+      {!signedOut && here === null && <p className="text-sm text-fg-subtle">Could not check who is here. Trying again.</p>}
+      {!signedOut && here && (
+        <PeopleHere
+          people={here.presence.people}
+          controllerId={running ? (controlSync.query.data?.controller?.id ?? null) : null}
+          youId={session.participant.id}
+        />
+      )}
 
       {signedOut && (
         <p role="status" className="rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm text-fg">
@@ -211,6 +228,31 @@ export function LiveRun({ session }: { session: ShareSession }) {
       )}
     </div>
   );
+}
+
+/**
+ * Heartbeats for one seat, from the moment the page shows it until it is signed out. Undefined until the
+ * first answer, null after a failed one. Answers for an earlier seat are never returned.
+ */
+function useHeartbeat(seat: string, signedOut: boolean, onGone: (seat: string) => void): HeartbeatAnswer | null | undefined {
+  const [answer, setAnswer] = useState<{ seat: string; value: HeartbeatAnswer | null }>();
+  useEffect(() => {
+    if (signedOut) return;
+    const heartbeat = startHeartbeat({
+      api: shareApi,
+      onPresence: (value) => setAnswer({ seat, value }),
+      onUnauthorized: () => onGone(seat),
+    });
+    const onVisible = () => {
+      if (document.visibilityState === "visible") heartbeat.resync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      heartbeat.stop();
+    };
+  }, [seat, signedOut, onGone]);
+  return answer?.seat === seat ? answer.value : undefined;
 }
 
 function RunSkeleton() {

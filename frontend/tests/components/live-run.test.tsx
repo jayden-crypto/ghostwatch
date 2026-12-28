@@ -4,12 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/errors";
 import type { ShareApi, ShareStreamHandlers } from "@/lib/api/share-client";
-import type { RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
+import type { Presence, RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { fixtures } from "@/mocks/fixtures";
 
 const SESSION: ShareSession = fixtures["share.session"];
 const TRACE: Trace = fixtures["share.trace"];
 const CONTROL: RunControl = { ...fixtures["control.get"], state: "running", controller: SESSION.participant };
+const SAM = { ...SESSION.participant, id: "ptc_00000000000000000000000000000009", display_name: "Sam", role: "viewer" as const };
+const HERE: Presence = { execution_id: TRACE.execution.id, people: [SESSION.participant, SAM], lease_remaining_ms: 30_000 };
 
 const hint = (overrides: Partial<StreamHint> = {}): StreamHint => ({
   execution_id: TRACE.execution.id,
@@ -25,6 +27,7 @@ const streams: ShareStreamHandlers[] = [];
 const share = {
   trace: vi.fn<ShareApi["trace"]>(),
   hint: vi.fn<ShareApi["hint"]>(),
+  heartbeat: vi.fn<ShareApi["heartbeat"]>(),
   session: vi.fn<ShareApi["session"]>(),
   openStream: vi.fn<ShareApi["openStream"]>(),
   control: vi.fn<ShareApi["control"]>(),
@@ -61,6 +64,7 @@ beforeEach(() => {
   streams.length = 0;
   share.trace.mockReset().mockResolvedValue(TRACE);
   share.hint.mockReset().mockResolvedValue(hint());
+  share.heartbeat.mockReset().mockResolvedValue(HERE);
   share.session.mockReset().mockResolvedValue(SESSION);
   share.control.mockReset().mockResolvedValue(CONTROL);
   share.interventions.mockReset().mockResolvedValue(fixtures["share.interventions"]);
@@ -192,6 +196,38 @@ describe("LiveRun", () => {
     const run = await screen.findByRole("region", { name: "The shared run" });
     await vi.waitFor(() => expect(within(run).getByText("Paused")).toBeInTheDocument());
     expect(within(run).getByText("Running")).toBeInTheDocument();
+  });
+
+  it("says who is here from its heartbeat, and sends one again when the page becomes visible", async () => {
+    show();
+    await screen.findByRole("heading", { name: TRACE.execution.agent_name });
+    expect(await screen.findByTestId("people-here")).toHaveTextContent("Here now (names not verified): you (have control) · Sam");
+    const sent = share.heartbeat.mock.calls.length;
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(share.heartbeat).toHaveBeenCalledTimes(sent + 1);
+  });
+
+  it("says when it could not check who is here, instead of showing an old list", async () => {
+    show();
+    await screen.findByTestId("people-here");
+    share.heartbeat.mockRejectedValue(new ApiError("network_error", "timed out"));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(await screen.findByText("Could not check who is here. Trying again.")).toBeInTheDocument();
+    expect(screen.queryByTestId("people-here")).toBeNull();
+  });
+
+  it("says the link has ended when a heartbeat answers 401", async () => {
+    share.heartbeat.mockRejectedValue(new ApiError("unauthorized", "gone", 401));
+    show();
+    expect(await screen.findByRole("status")).toHaveTextContent("This link was revoked or has expired");
+    expect(screen.getByTestId("sync-badge")).toHaveAttribute("data-mode", "revoked");
+  });
+
+  it("no longer says who has control once the run has ended", async () => {
+    show();
+    await screen.findByTestId("people-here");
+    await frame({ event: "end", data: hint({ execution_status: "completed", last_seq: 9 }) });
+    expect(screen.getByTestId("people-here")).toHaveTextContent("Here now (names not verified): you · Sam");
   });
 
   it("keeps refetching control after the run ends until it lands", async () => {

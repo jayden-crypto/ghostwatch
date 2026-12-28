@@ -4,8 +4,8 @@
  *
  * One world serves both sides, so revoking a link in the dashboard cuts off its participants, and a
  * pause sent from the share page shows in the dashboard's audit. It follows the backend's rules
- * (`backend/app/services/share.py` and `control.py`): the order of the checks, which states each
- * action is allowed from, and which requests are cancelled or not applied.
+ * (`backend/app/services/share.py`, `control.py` and `presence.py`): the order of the checks, which
+ * states each action is allowed from, which requests are cancelled or not applied, and who is here.
  *
  * What is simulated:
  * - A simulated SDK runs every controllable run that is still running. Once a second it marks new
@@ -45,6 +45,7 @@ import {
   type Page,
   type PageParams,
   type ParticipantRef,
+  type Presence,
   type RunControl,
   type ShareLink,
   type ShareLinkCreateBody,
@@ -81,6 +82,7 @@ export interface ShareWorldDashboard {
   revokeLink(executionId: ID, linkId: ID): ShareLink;
   control(executionId: ID): RunControl;
   interventions(executionId: ID, params?: PageParams): Page<Intervention>;
+  presence(executionId: ID): Presence;
 }
 
 export interface ShareWorld {
@@ -92,6 +94,8 @@ export const SDK_POLL_MS = 1_000;
 export const MAX_PAUSE_MS = 60_000;
 export const COALESCE_MS = 250;
 export const PING_MS = 15_000;
+/** How long a sign of life counts (backend presence.py `HERE_FOR_MS`); for the controller, the lease. */
+export const HERE_FOR_MS = 30_000;
 const DAY_MS = 24 * 3_600_000;
 
 const ALLOWED_FROM: Partial<Record<InterventionCreateBody["action"], readonly ControlState[]>> = {
@@ -144,6 +148,10 @@ interface Seat {
   linkId: ID;
   /** client_request_id → the intervention it created. */
   requests: Map<string, Intervention>;
+  /** The last join, heartbeat or other POST. Null for a seeded seat: nobody has been seen on it. */
+  lastSeenAt: number | null;
+  /** When this browser joined through another link. */
+  leftAt: number | null;
 }
 
 interface ControlRow {
@@ -230,7 +238,10 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       token: tokens.get(link.id) ?? null,
       unnamed: link.participant_count - (link.claimed_by ? 1 : 0),
     });
-    if (link.claimed_by) seats.set(link.claimed_by.id, { ref: structuredClone(link.claimed_by), linkId: link.id, requests: new Map() });
+    if (link.claimed_by) {
+      const ref = structuredClone(link.claimed_by);
+      seats.set(ref.id, { ref, linkId: link.id, requests: new Map(), lastSeenAt: null, leftAt: null });
+    }
   }
   /** This browser's participant cookie: the id of its seat. */
   let cookie: ID | null = seats.has(fixtures["share.session"].participant.id) ? fixtures["share.session"].participant.id : null;
@@ -276,6 +287,30 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       control_requests: [],
       last_intervention_ordinal: lastOrdinal(id),
     };
+  }
+
+  /** For the controller: until others may take control. 0 once they are away or have left. */
+  function hereForAnotherMs(seat: Seat, at: number): number {
+    if (seat.leftAt !== null || seat.lastSeenAt === null) return 0;
+    return Math.max(HERE_FOR_MS - (at - seat.lastSeenAt), 0);
+  }
+
+  /**
+   * Who is on the run (backend presence.py): seated on an active link, not left for another one, and
+   * seen within HERE_FOR_MS, in the order they joined. Nothing here moves control_revision.
+   */
+  function presenceOf(id: ID, at: number = now()): Presence {
+    const people = [...seats.values()]
+      .filter((seat) => {
+        const row = links.get(seat.linkId)!;
+        const active = row.link.revoked_at === null && Date.parse(row.link.expires_at) > at;
+        const seen = seat.lastSeenAt !== null && seat.lastSeenAt > at - HERE_FOR_MS;
+        return row.link.execution_id === id && active && seat.leftAt === null && seen;
+      })
+      .map((seat) => seat.ref);
+    const controller = isTerminal(id) ? null : controllerOf(id);
+    const seat = controller ? seats.get(controller.id) : undefined;
+    return { execution_id: id, people, lease_remaining_ms: seat ? hereForAnotherMs(seat, at) : null };
   }
 
   /**
@@ -495,6 +530,11 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       activate();
       return paginate(rowsOf(id), params);
     },
+
+    presence: (id) => {
+      activate();
+      return presenceOf(id);
+    },
   };
 
   // ── Share side (§13) ──────────────────────────────────────────────────────
@@ -515,6 +555,13 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
   const seatOrFail = (): Seat =>
     currentSeat() ?? fail("unauthorized", "Join with a share link first, or ask for a new one if yours has ended.");
 
+  /** Every POST says that this person is here, also one that is then refused (backend `_present_seat`). */
+  function presentSeatOrFail(): Seat {
+    const seat = seatOrFail();
+    seat.lastSeenAt = now();
+    return seat;
+  }
+
   const executionOf = (seat: Seat) => links.get(seat.linkId)!.link.execution_id;
 
   const sessionOf = (seat: Seat): ShareSession => {
@@ -528,7 +575,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
   };
 
   function createIntervention(body: InterventionCreateBody): Intervention {
-    const seat = seatOrFail();
+    const seat = presentSeatOrFail();
     if (!INTERVENTION_ACTIONS.includes(body.action)) invalid("action", `Input should be one of ${INTERVENTION_ACTIONS.join(", ")}.`);
     if (typeof body.client_request_id !== "string" || body.client_request_id.length < 1 || body.client_request_id.length > 100) {
       invalid("client_request_id", "String should have 1–100 characters.");
@@ -584,7 +631,10 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     if (name.length < 1 || name.length > 40) invalid("display_name", "String should have 1–40 characters after trimming.");
 
     const mine = cookie === null ? undefined : seats.get(cookie);
-    if (mine && mine.linkId === row.link.id) return sessionOf(mine); // a rejoin keeps the first name
+    if (mine && mine.linkId === row.link.id) {
+      mine.lastSeenAt = now();
+      return sessionOf(mine); // a rejoin keeps the first name
+    }
     if (row.link.role === "controller" && seatsOf(row.link.id).length) {
       fail("controller_link_claimed", fixtures["error.controller_link_claimed"].error.message);
     }
@@ -592,7 +642,10 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
       ref: { id: newId("ptc"), display_name: name, name_verified: false, role: row.link.role },
       linkId: row.link.id,
       requests: new Map(),
+      lastSeenAt: now(),
+      leftAt: null,
     };
+    if (mine) mine.leftAt = now(); // the seat it had is gone at once
     seats.set(seat.ref.id, seat);
     cookie = seat.ref.id; // one seat per browser: the previous one is left behind
     if (row.link.role === "controller") notify(); // the hint counts the new seat
@@ -691,6 +744,12 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     control: () => respond(() => controlOf(executionOf(seatOrFail()))),
     interventions: (params) => respond(() => paginate(rowsOf(executionOf(seatOrFail())), params)),
     createIntervention: (body) => respond(() => createIntervention(body)),
+    heartbeat: () =>
+      respond(() => {
+        const seat = presentSeatOrFail();
+        // As of the heartbeat itself, so that the controller's own one shows a full lease.
+        return presenceOf(executionOf(seat), seat.lastSeenAt!);
+      }),
     hint: () => respond(() => hintOf(executionOf(seatOrFail()))),
     openStream,
   };

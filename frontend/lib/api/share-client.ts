@@ -10,6 +10,7 @@ import type {
   Intervention,
   InterventionCreateBody,
   Page,
+  Presence,
   PageParams,
   RunControl,
   ShareEventListParams,
@@ -51,6 +52,8 @@ export interface ShareApi {
   interventions(params?: PageParams): Promise<Page<Intervention>>;
   /** POST /share/interventions. Controller only. */
   createIntervention(body: InterventionCreateBody): Promise<Intervention>;
+  /** POST /share/heartbeat: this person is here. Answers who else is. */
+  heartbeat(): Promise<Presence>;
   /** GET /share/hint, the polling fallback. */
   hint(): Promise<StreamHint>;
   /** GET /share/stream as server-sent events. */
@@ -85,6 +88,7 @@ export const shareApi: ShareApi = {
   control: call((a) => a.control),
   interventions: call((a) => a.interventions),
   createIntervention: call((a) => a.createIntervention),
+  heartbeat: call((a) => a.heartbeat),
   hint: call((a) => a.hint),
   // The handle is returned at once, before the adapter has loaded; closing it early means it never opens.
   openStream(handlers) {
