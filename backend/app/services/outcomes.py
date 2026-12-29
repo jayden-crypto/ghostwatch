@@ -12,6 +12,8 @@ from app.services.evidence import json_excerpt
 
 MATCH, MISMATCH, UNKNOWN = "match", "mismatch", "unknown"
 TOO_LARGE = "too_large"  # a value was cut at ingestion, so nobody can compare it
+# Adding up floats leaves an error in the 16th digit. A real difference is far above it, also in the smallest coins.
+ROUNDING = 1e-9
 SHOWN_CHARS = 60  # of a value inside a sentence
 
 
@@ -24,10 +26,18 @@ def same_value(a: Any, b: Any) -> bool:
     if isinstance(a, bool) or isinstance(b, bool):
         return a is b
     if isinstance(a, float) or isinstance(b, float):
-        numbers = isinstance(a, int | float) and isinstance(b, int | float)
-        # Adding up floats leaves an error in the 16th digit. A real difference of a cent is far above this.
-        return numbers and (a == b or math.isclose(a, b, rel_tol=1e-12))
+        if not (isinstance(a, int | float) and isinstance(b, int | float)):
+            return False
+        try:
+            return a == b or math.isclose(a, b, rel_tol=1e-12, abs_tol=ROUNDING)
+        except OverflowError:  # a whole number beyond every float
+            return False
     return a == b
+
+
+def _is_nothing(value: Any) -> bool:
+    """A sum of 0 or an empty list. A sum of floats that should be 0 often misses it by a little."""
+    return not value or (isinstance(value, float) and abs(value) <= ROUNDING)
 
 
 def _is_cut(value: Any) -> bool:
@@ -43,7 +53,7 @@ def outcome_of(step_status: str, payload: dict[str, Any], checked_at: str) -> di
     elif step_status == "failed":
         # The tool says that nothing happened. So whatever there is, and however much, contradicts it. A sum of 0
         # or an empty list is nothing too, unless that is what the call should have led to.
-        found_nothing = answer == "nothing" or (not observed and bool(expected))
+        found_nothing = answer == "nothing" or (_is_nothing(observed) and not _is_nothing(expected))
         result = MATCH if found_nothing else MISMATCH
     elif answer == "nothing":
         result = MISMATCH

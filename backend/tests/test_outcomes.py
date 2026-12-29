@@ -75,6 +75,10 @@ def refund(seq: int, step_id: str, *, fails: bool = False) -> list[dict[str, Any
         (True, {"answer": "nothing"}, "match"),
         (True, {"answer": "seen"}, "mismatch"),
         (True, {"answer": "seen", "observed": 0}, "match"),  # the sum of no refunds
+        (True, {"answer": "seen", "observed": 0.1 + 0.2 - 0.3}, "match"),  # booked and taken back again
+        (True, {"answer": "seen", "expected": 0.1 + 0.2 - 0.3, "observed": 0}, "mismatch"),
+        (True, {"answer": "seen", "expected": 1.5, "observed": 10**400}, "mismatch"),
+        (False, {"answer": "seen", "expected": 1.5, "observed": 10**400}, "mismatch"),
         (True, {"answer": "seen", "expected": True, "observed": False}, "match"),
         (True, {"answer": "seen", "expected": [45], "observed": []}, "match"),
         (True, {"answer": "seen", "expected": 0, "observed": 0}, "mismatch"),  # set to 0, although it failed
@@ -205,6 +209,12 @@ def test_an_error_explains_a_failed_run_before_a_mismatch_does(
         (1, 1.0, True),
         (10_000_000.00, 10_000_000.01, False),
         (10**20, 10**20 + 1, False),
+        (0.1 + 0.2 - 0.3, 0, True),
+        (0.00000001, 0, False),  # one hundred-millionth of a coin is a value
+        (0.01, 0, False),
+        (10**400, 1.5, False),
+        (10**400, 1e308, False),
+        (10**400, 10**400, True),
         (1, True, False),
         ("45", 45, False),
         ({"total": 45, "lines": [1.0, 2]}, {"lines": [1, 2.0], "total": 45.0}, True),
