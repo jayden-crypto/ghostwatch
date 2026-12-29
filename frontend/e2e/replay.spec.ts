@@ -35,7 +35,9 @@ test("failed execution → its replays → the comparison with outcome fixed", a
 
   // A replay step links into the replay's own trace.
   const changed = comparison.step_diffs.find((diff) => diff.change === "status_changed")!;
-  await steps.getByRole("link", { name: `Open step ${changed.name} in the replay` }).click();
+  const link = steps.getByRole("link", { name: `Open step ${changed.name} in the replay` });
+  await expect(link).toHaveAccessibleName(/: Completed$/); // the status is part of what a screen reader says
+  await link.click();
   await expect(page).toHaveURL(new RegExp(`/executions/${comparison.replay.id}\\?step=${changed.replay_step_id}$`));
   await expect(page.getByRole("tree", { name: "Execution steps" }).locator('[aria-selected="true"]')).toHaveAttribute("data-step-id", changed.replay_step_id!);
 });

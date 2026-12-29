@@ -382,7 +382,7 @@ function useHeartbeat(
 
 function RunSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading the run" className="flex flex-col gap-3">
+    <div role="group" aria-busy="true" aria-label="Loading the run" className="flex flex-col gap-3">
       <Skeleton className="h-6 w-56" />
       <Skeleton className="h-3 w-72" />
       {Array.from({ length: 6 }, (_, index) => (

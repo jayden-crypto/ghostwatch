@@ -137,7 +137,7 @@ export function RawEvents({
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} title="The event log could not be loaded" className="m-6" />;
   if (!data) {
     return (
-      <div className="flex flex-col" aria-busy="true" aria-label="Loading events">
+      <div className="flex flex-col" role="group" aria-busy="true" aria-label="Loading events">
         {Array.from({ length: 10 }, (_, index) => (
           <div key={index} className={cn(GRID, "h-[34px] border-b border-line-subtle px-4")}>
             <Skeleton className="h-3 w-6" />

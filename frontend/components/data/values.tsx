@@ -97,13 +97,18 @@ export function IdChip({ id, href, full = false, className }: { id: string; href
   return (
     <span className={cn("group/id inline-flex items-center gap-0.5 font-mono text-xs", className)}>
       {href ? (
-        <Link href={href} title={id} className="relative z-10 rounded-sm text-fg underline-offset-2 hover:underline">
+        <Link href={href} title={id} className="relative z-10 -my-0.5 inline-flex min-h-6 items-center rounded-sm text-fg underline-offset-2 hover:underline">
           {text}
         </Link>
       ) : (
         <span title={id}>{text}</span>
       )}
-      <CopyButton value={id} label="id" className="opacity-0 focus-visible:opacity-100 group-hover/id:opacity-100" />
+      {/* 24 px to hit, without making the line higher. A touch screen has no hover, so there it always shows. */}
+      <CopyButton
+        value={id}
+        label="id"
+        className="-my-0.5 size-6 opacity-0 focus-visible:opacity-100 group-hover/id:opacity-100 pointer-coarse:opacity-100"
+      />
     </span>
   );
 }

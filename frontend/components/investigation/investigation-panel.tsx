@@ -68,7 +68,7 @@ export function InvestigationPanel({ executionId, steps }: { executionId: ID; st
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} title="The investigation could not be loaded" />;
   if (investigation === undefined) {
     return (
-      <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading investigation">
+      <div className="flex flex-col gap-4" role="group" aria-busy="true" aria-label="Loading investigation">
         <Skeleton className="h-4 w-96" />
         <Skeleton className="h-24 w-full rounded-lg" />
         <Skeleton className="h-40 w-full rounded-lg" />

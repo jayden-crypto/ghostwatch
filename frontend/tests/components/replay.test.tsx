@@ -201,11 +201,11 @@ describe("comparison", () => {
 
     const parse = within(within(table).getByRole("row", { name: /parse_results/ }));
     expect(parse.getByText("Status changed")).toBeInTheDocument();
-    expect(parse.getByRole("link", { name: "Open step parse_results in the original" })).toHaveAttribute(
+    expect(parse.getByRole("link", { name: /^Open step parse_results in the original:\s*Failed$/ })).toHaveAttribute(
       "href",
       `/executions/${fixed.comparison!.original.id}?step=${diffs[2].original_step_id}`,
     );
-    expect(parse.getByRole("link", { name: "Open step parse_results in the replay" })).toHaveAttribute(
+    expect(parse.getByRole("link", { name: /^Open step parse_results in the replay:\s*Completed$/ })).toHaveAttribute(
       "href",
       `/executions/${fixed.comparison!.replay.id}?step=${diffs[2].replay_step_id}`,
     );
