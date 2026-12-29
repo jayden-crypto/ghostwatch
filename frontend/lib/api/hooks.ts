@@ -60,6 +60,7 @@ export const keys = {
   statsTimeseries: (params: TimeseriesParams = {}) => ["stats", "timeseries", params] as const,
   anomalies: (params: AnomalyListParams = {}) => ["anomalies", "list", params] as const,
   anomaly: (id: ID) => ["anomalies", "detail", id] as const,
+  limitSuggestions: (executionId: ID) => ["executions", "limit-suggestions", executionId] as const,
   investigations: (params: InvestigationListParams = {}) => ["investigations", "list", params] as const,
   investigation: (executionId: ID) => ["investigations", "detail", executionId] as const,
   replays: (params: ReplayListParams = {}) => ["replays", "list", params] as const,
@@ -296,6 +297,10 @@ export const useInvestigation = (executionId: ID, options: { enabled?: boolean }
     refetchInterval: (query) => (isInvestigationActive(query.state.data) ? INVESTIGATION_POLL_MS : false),
     enabled: options.enabled,
   });
+
+/** Limits that would have stopped a call of this run. Only earlier runs count, so the answer rarely changes. */
+export const useLimitSuggestions = (executionId: ID) =>
+  useQuery({ queryKey: keys.limitSuggestions(executionId), queryFn: () => api.getLimitSuggestions(executionId) });
 
 export function useCreateInvestigation(executionId: ID) {
   const client = useQueryClient();

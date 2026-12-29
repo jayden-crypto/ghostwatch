@@ -196,6 +196,14 @@ describe("investigations", () => {
     expect(await failure(setup().api.getInvestigation(rateLimit))).toMatchObject({ code: "not_found", status: 404 });
   });
 
+  it("says for every recorded run why there is no limit to suggest", async () => {
+    const { api } = setup();
+    const reasons = await Promise.all(
+      (await api.listExecutions({ limit: 200 })).items.map(async ({ id }) => (await api.getLimitSuggestions(id)).reason),
+    );
+    expect(new Set(reasons)).toEqual(new Set(["no_numbers", "too_few_good_runs", "nothing_unusual"]));
+  });
+
   it("returns the existing completed investigation unless forced", async () => {
     const { api } = setup();
     const existing = await api.getInvestigation(byKey("schema_change"));
