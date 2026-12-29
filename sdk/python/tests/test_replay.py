@@ -18,6 +18,7 @@ import pytest
 from conftest import AGENT, API_KEY, StubApi
 
 import ghostwatch as gw
+from ghostwatch.execution import to_send
 from ghostwatch.replay import RecordedCallError, ReplaySession, recorded_exception, replaying
 
 EXE = "exe_" + "1" * 32
@@ -471,6 +472,67 @@ def test_calls_are_matched_to_recordings_in_order_and_extra_safe_calls_run(api: 
     assert seen == ["first", "second", "live-c", {"results": ["recorded"]}]
     assert calls == ["lookup"]
     assert [source for _, source, _ in steps(api)] == ["recorded", "recorded", "executed", "recorded"]
+
+
+def recorded_for(name: str, input: dict, output: Any, occurrence: int) -> dict:
+    return recorded(name, output, occurrence=occurrence) | {"input": input}
+
+
+def test_a_call_gets_the_recording_of_the_same_input_whatever_the_order(api: StubApi) -> None:
+    """Calls that run in parallel start in another order each time. They got each other's answers."""
+
+    class Shop:  # shown as "<...Shop object at 0x...>", another address in each run
+        @gw.tool
+        def order(self, items: Any) -> None:
+            calls.append("order")
+
+    seen = []
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.extend(lookup(key) for key in ("b", "a", "b"))
+            seen.extend(Shop().order(items) for items in (("lamp", 2), ("chair", 1)))
+
+    recordings = [
+        recorded_for("lookup", {"key": "a"}, "for a", 1),
+        recorded_for("lookup", {"key": "b"}, "for b, first", 2),
+        recorded_for("lookup", {"key": "b"}, "for b, second", 3),
+        recorded_for("order", to_send({"self": Shop(), "items": ("chair", 1)}), "ordered a chair", 1),
+        recorded_for("order", to_send({"self": Shop(), "items": ("lamp", 2)}), "ordered a lamp", 2),
+    ]
+    replay(api, claim(recordings), agent)
+    assert seen == ["for b, first", "for a", "for b, second", "ordered a lamp", "ordered a chair"]
+    assert calls == []
+
+
+def test_a_call_with_a_new_input_gets_the_recording_of_its_number_unless_that_is_used(api: StubApi) -> None:
+    seen = []
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.extend(lookup(key) for key in ("new", "c", "newer"))
+            submit_invoice({"id": 2})
+            submit_invoice({"id": 3})
+
+    recordings = [
+        recorded_for("lookup", {"key": "a"}, "for a", 1),
+        recorded_for("lookup", {"key": "b"}, "for b", 2),
+        recorded_for("lookup", {"key": "c"}, "for c", 3),
+        recorded_for("submit_invoice", {"invoice": {"id": 1}}, "sent 1", 1),
+        recorded_for("submit_invoice", {"invoice": {"id": 2}}, "sent 2", 2),
+    ]
+    replay(api, claim(recordings), agent)
+    # The third call's own recording went to "c", and nothing says that the one for "b" fits.
+    assert seen == ["for a", "for c", "live-newer"]
+    assert calls == ["lookup"]  # an invoice is never sent, not even when its recording is used
+    assert [source for _, source, _ in steps(api)] == [
+        "recorded",
+        "recorded",
+        "executed",
+        "recorded",
+        "blocked",
+    ]
+    assert "with this input, the recording of call 2 went to another call" in step_errors(api)[0][1]
 
 
 def test_a_recorded_failure_is_raised_again_as_the_same_exception_class(api: StubApi) -> None:

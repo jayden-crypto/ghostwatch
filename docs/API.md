@@ -1249,6 +1249,9 @@ What runs during a replay depends on `mode`:
 - **`sandbox`** (the default choice): no tool with side effects ever runs.
   - A tool or model call the original execution made returns its recorded output, or raises its recorded
     error. The function is not called.
+  - A call gets the first unused recording of the same tool or step name with the same input, so the order of calls
+    that run in parallel doesn't matter. If none has that input, it gets the recording with its own number (the third
+    call gets the third), unless that one is used: then it counts as a call that the original never made.
   - A call the original never made, or that never ended there, runs for real only if it is a model call or a
     tool declared `side_effects=False`. Any other tool is blocked: its step fails with error type
     `SandboxRecordingMissing`. A tool that does not declare `side_effects` counts as having them.

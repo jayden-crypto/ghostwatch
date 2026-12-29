@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, TypeVar, overload
 
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import is_a, run_of_this_call
+from ghostwatch.execution import is_a, run_of_this_call, to_send
 from ghostwatch.replay import (
     BLOCKED,
     EXECUTED,
@@ -62,7 +62,9 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             metadata["may_repeat"] = True
         if run.replay is not None:
             safe = not info["side_effects"]
-            source, recording, blocked_because = run.replay.resolve(step_type, name, safe=safe, yields=yields)
+            source, recording, blocked_because = run.replay.resolve(
+                step_type, name, to_send(call_input), safe=safe, yields=yields
+            )
         if run.replay is not None or source == BLOCKED:
             metadata["replay_source"] = source
         step = run.step(
