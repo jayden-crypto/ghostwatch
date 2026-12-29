@@ -1858,12 +1858,15 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 ```
 
 - **When it takes effect:** a paused run is held before its next step, tool call or LLM call. A call that is already
-  running is never interrupted. The call the run was held before is the first thing that happens after a resume, and
-  only then does the agent get to read an instruction that was sent during the pause.
+  running is never interrupted. The call the run was held before is the first thing that happens after a resume.
+- **An instruction cancels the held call:** if somebody sends an instruction during the pause and then resumes, the
+  agent decided on that call without knowing the instruction. So if its tool may have side effects, it doesn't run and
+  raises `SideEffectBlocked` with the `reason` `instruction`. Read the instruction and decide again. Only the held call
+  is cancelled: a call that the agent makes after that runs, whether it has read the instruction or not.
 - **When a pause cannot be resolved:** the hold ends after `max_pause_s` in total (default 600), or once Ghostwatch
   has been unreachable for `unreachable_s` (default 30). From then on, steps without side effects go on. Tools with
   side effects raise `SideEffectBlocked` until somebody resumes the run, and so do tools that do not declare
-  `side_effects`. `reason` is `max_pause`, `ghostwatch_unreachable`, or `execution_ended` if another thread ended the
+  `side_effects`. `reason` is then `max_pause`, `ghostwatch_unreachable`, or `execution_ended` if another thread ended the
   run in the meantime.
 - **When Ghostwatch comes back** and nobody has resumed the run, it is held again before its next call. A pause that
   used up `max_pause_s` does not hold it again.
