@@ -190,6 +190,22 @@ describe("share requests", () => {
     expect(await failure(share.join(VIEWER_TOKEN, { display_name: "   " }))).toMatchObject({ code: "validation_error", status: 422 });
   });
 
+  it("refuses names and labels that would break up or turn around the text beside them, as the API does", async () => {
+    const { api, share } = setup();
+    for (const char of ["\n", "\u0085", "\u2028", "\u202e", "\u2066"]) {
+      expect(await failure(share.join(VIEWER_TOKEN, { display_name: `Sa${char}m` }))).toMatchObject({
+        code: "validation_error",
+        details: [{ loc: ["body", "display_name"], msg: expect.stringMatching(/^A name can't contain/) }],
+      });
+      expect(await failure(api.createShareLink(RUNNING, { role: "viewer", label: `On${char}call` }))).toMatchObject({
+        code: "validation_error",
+        details: [{ loc: ["body", "label"], msg: expect.stringMatching(/^A label can't contain/) }],
+      });
+    }
+    // Some languages and emoji need other invisible characters.
+    expect((await ok(api.createShareLink(RUNNING, { role: "viewer", label: "\u{1f469}\u200d\u{1f4bb} محمد\u200f" }))).link.label).toContain("\u200d");
+  });
+
   it("rejoins under the first name, and lets a viewer watch but not act", async () => {
     const { share } = setup();
     expect((await ok(share.join(CONTROLLER_TOKEN, { display_name: "Someone else" }))).participant).toEqual(DANA);

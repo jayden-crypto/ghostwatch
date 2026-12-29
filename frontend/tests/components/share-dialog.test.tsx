@@ -119,6 +119,17 @@ describe("ShareButton", () => {
     });
   }
 
+  it("says why a label was refused, and keeps it in the field to correct", async () => {
+    const user = open(RUNNING);
+    await user.click(screen.getByRole("button", { name: "Share" }));
+    const label = dialog().getByLabelText(/^Label/);
+    await user.type(label, "on\u202ecall");
+    await user.click(dialog().getByRole("button", { name: "Create viewer link" }));
+    expect(await dialog().findByRole("alert")).toHaveTextContent("A label can't contain line breaks, control characters");
+    expect(label).toHaveValue("on\u202ecall");
+    expect(dialog().queryByTestId("created-link")).not.toBeInTheDocument();
+  });
+
   it("offers only viewer links for a run that has ended", async () => {
     const user = open(ENDED);
     await user.click(screen.getByRole("button", { name: "Share" }));

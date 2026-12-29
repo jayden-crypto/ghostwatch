@@ -55,6 +55,17 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   not_in_control: 409,
 };
 
+/** What a 422 says is wrong with one field of the request body, or null if it doesn't name that field. */
+export function fieldProblem(error: unknown, field: string): string | null {
+  if (!isApiError(error) || error.code !== "validation_error" || !Array.isArray(error.details)) return null;
+  for (const detail of error.details) {
+    if (typeof detail !== "object" || detail === null || Array.isArray(detail)) continue;
+    const { loc, msg } = detail;
+    if (Array.isArray(loc) && loc.includes(field) && typeof msg === "string") return msg;
+  }
+  return null;
+}
+
 /** What to show a person for any thrown value. */
 export function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
