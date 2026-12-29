@@ -180,7 +180,7 @@ The slug must be the one of the recorded runs, and the worker needs the same two
 
 In a sandbox replay, a call gets what the same call returned in the original run, or fails as it did there. So a replay tests changes in `check_price`, the code around the tools. A change inside `find_price` has no effect there. Three things to know:
 
-- **Results come back as JSON.** A dict, list, text or number is the same as before. Anything else, such as a dataclass or a date, comes back as text, so let decorated functions return plain values.
+- **Results come back as JSON.** A list, a text, a number and a dict whose keys are texts come back the same. A tuple or set comes back as a list, a dict's other keys as text, and anything else, such as a dataclass or a date, as text. So let decorated functions return plain values.
 - **A function that yields its results one by one** can't be replayed. Decorate one that returns the whole result.
 - **A tool with side effects that the original run never called is blocked,** and the replay fails there. So a fix that gets further than the original run can end at such a tool.
 
