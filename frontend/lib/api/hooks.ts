@@ -127,8 +127,9 @@ export function useTrace(executionId: ID) {
       const trace = query.state.data;
       if (!trace) return false;
       if (trace.execution.status === "running") return TRACE_POLL_MS;
-      const late = client.getQueryData<LateEvents | null>(keys.lateEvents(executionId, trace.event_count));
-      return awaitsLateEvents(trace.execution, late, Date.now()) ? LIST_POLL_MS : false;
+      // Every page that uses this reads the log too (useLateEvents), but this isn't asked again when that is done.
+      const log = client.getQueryState<LateEvents | null>(keys.lateEvents(executionId, trace.event_count));
+      return awaitsLateEvents(trace.execution, log?.data, Date.now(), log?.status === "error") ? LIST_POLL_MS : false;
     },
   });
 }
