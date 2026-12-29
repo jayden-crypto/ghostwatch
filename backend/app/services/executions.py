@@ -77,7 +77,10 @@ def create_execution(session: Session, body: ExecutionCreate) -> Execution:
 
 
 def _claimed_replay(session: Session, body: ExecutionCreate) -> Replay:
-    """The replay this new execution is the run of. It must be claimed, unstarted and for `replay_of`."""
+    """The replay this new execution is the run of. It must be claimed, unstarted and for `replay_of`.
+
+    One that the sweeper gave up on, because its run took so long to start, is taken up again.
+    """
     replay = session.scalars(
         select(Replay).where(Replay.id == body.replay_id).with_for_update()
     ).one_or_none()
@@ -91,10 +94,11 @@ def _claimed_replay(session: Session, body: ExecutionCreate) -> Replay:
             "Request validation failed.",
             [{"loc": ["body", "replay_of"], "msg": message}],
         )
-    if replay.status != "claimed" or replay.replay_execution_id is not None:
+    if replay.status not in ("claimed", "failed") or replay.replay_execution_id is not None:
         raise ApiError(
             409, "conflict", f"Replay {replay.id} is {replay.status} and cannot start a new execution."
         )
+    replay.status, replay.error, replay.completed_at = "claimed", None, None
     return replay
 
 

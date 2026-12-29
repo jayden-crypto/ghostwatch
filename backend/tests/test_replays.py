@@ -1,6 +1,7 @@
 """Contract §10: requesting, claiming and comparing replays."""
 
 import threading
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -15,6 +16,8 @@ from app.schemas.common import Page
 from app.schemas.replays import Replay as ReplaySchema
 from app.schemas.replays import ReplayClaim
 from app.services import replay as service
+from app.sweeper import end_replays_that_never_started
+from app.timeutil import utcnow
 from tests import events as ev
 from tests.events import new_step_id, post_events
 from tests.factories import T0, make_agent, make_execution, make_replay, make_step
@@ -529,6 +532,21 @@ def test_other_outcomes_through_the_api(
     assert replays["total"] == 3 and {item["status"] for item in replays["items"]} == {"completed"}
     # Replays never become part of the agent's baseline or recent history, but each is an execution.
     assert db_client.get("/api/v1/executions?is_replay=true").json()["total"] == 3
+
+
+def test_a_replay_that_starts_after_it_was_given_up_on_still_counts(
+    db_client: TestClient, db_session: Session, auth: dict, failed: Execution
+) -> None:
+    """An agent may load for longer than that. What it then does must not be missing."""
+    replay = request_replay(db_client, failed.id)
+    claim(db_client, auth, replay["id"])
+    assert end_replays_that_never_started(db_session, utcnow() + timedelta(hours=1)) == 1
+    execution_id = start_replay_execution(db_client, auth, failed, replay["id"])
+    current = db_client.get(f"/api/v1/replays/{replay['id']}").json()
+    assert (current["status"], current["error"], current["completed_at"]) == ("claimed", None, None)
+    post_events(db_client, auth, execution_id, fixed_run())
+    current = db_client.get(f"/api/v1/replays/{replay['id']}").json()
+    assert (current["status"], current["comparison"]["outcome"]) == ("completed", "fixed")
 
 
 def test_a_replay_execution_that_never_ends_leaves_the_replay_claimed(

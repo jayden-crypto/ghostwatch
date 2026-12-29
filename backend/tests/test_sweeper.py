@@ -10,10 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.models import Anomaly, Event, Execution, Step
 from app.services import ingest
-from app.sweeper import run_sweeper, sweep_stale_executions
+from app.sweeper import end_replays_that_never_started, run_sweeper, sweep_stale_executions
 from tests import events as ev
 from tests.events import new_step_id, post_events
-from tests.factories import T0, make_agent, make_execution
+from tests.factories import T0, make_agent, make_execution, make_replay
 
 NOW = T0 + timedelta(minutes=10)
 
@@ -152,6 +152,30 @@ def test_an_event_that_arrives_just_before_the_sweep_wins(
     monkeypatch.setattr(ingest, "time_out_if_stale", event_arrives_first)
     assert sweep_stale_executions(db_session, NOW) == 0
     assert execution.status == "running"
+
+
+def test_a_claimed_replay_whose_run_never_starts_ends_as_failed(
+    db_client: TestClient, db_session: Session
+) -> None:
+    """Its worker was killed, or the agent never opened a run. Nothing else would ever end it."""
+    original = make_execution(db_session, make_agent(db_session), status="failed")
+    long_ago, recently = NOW - timedelta(minutes=5), NOW - timedelta(minutes=4, seconds=59)
+    dead = make_replay(db_session, original, status="claimed", claimed_at=long_ago)
+    others = [
+        make_replay(db_session, original, status="claimed", claimed_at=recently),
+        make_replay(db_session, original),  # no worker is running: it waits for one
+        make_replay(
+            db_session, original, status="claimed", claimed_at=long_ago, replay_execution_id=original.id
+        ),
+    ]
+    assert end_replays_that_never_started(db_session, NOW) == 1
+    db_session.expire_all()
+    ended = db_client.get(f"/api/v1/replays/{dead.id}").json()
+    assert (ended["status"], ended["comparison"]) == ("failed", None)
+    assert ended["completed_at"] is not None
+    assert ended["error"]["type"] == "ReplayNotStarted"
+    assert "5 minutes" in ended["error"]["message"]
+    assert [replay.status for replay in others] == ["claimed", "pending", "claimed"]
 
 
 def test_one_failing_execution_does_not_stop_the_sweep(
