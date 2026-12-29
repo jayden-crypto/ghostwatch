@@ -763,7 +763,7 @@ def outcome_mismatch(rule_input: RuleInput) -> AnomalyDraft | None:
     if first.status == "completed":
         title = f"{first.name} reported success, but its check {found}"
     else:
-        title = f"{first.name} reported a failure, but it went through"
+        title = f"{first.name} reported a failure, but its check found something"
     said = [
         f"{_step_label(step)} {outcomes.what_the_check_saw(step)}" for step in wrong[: t.MAX_EVIDENCE_ITEMS]
     ]

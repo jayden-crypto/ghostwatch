@@ -41,8 +41,10 @@ def outcome_of(step_status: str, payload: dict[str, Any], checked_at: str) -> di
     if answer == "no_answer":
         result = UNKNOWN
     elif step_status == "failed":
-        # The tool says that nothing happened. So whatever there is, and however much, contradicts it.
-        result = MATCH if answer == "nothing" else MISMATCH
+        # The tool says that nothing happened. So whatever there is, and however much, contradicts it. A sum of 0
+        # or an empty list is nothing too, unless that is what the call should have led to.
+        found_nothing = answer == "nothing" or (not observed and bool(expected))
+        result = MATCH if found_nothing else MISMATCH
     elif answer == "nothing":
         result = MISMATCH
     elif _is_cut(expected) or _is_cut(observed):
@@ -84,7 +86,7 @@ def what_the_check_saw(step: Step) -> str:
         why = {
             "error": f"it failed with {error.get('type')}: {error.get('message')}".removesuffix("."),
             "timeout": "it took too long",
-            "not_run": "it never got its turn",
+            "not_run": "it did not run to its end",
             TOO_LARGE: "the values are too large to compare",
         }[outcome["reason"]]
         return f"{text}and {check} gave no answer: {why}"

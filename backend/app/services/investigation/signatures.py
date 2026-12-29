@@ -240,7 +240,7 @@ def outcome_mismatch(context: InvestigationContext, facts: FactSet) -> Signature
     first = wrong[0]
     more = f" The same goes for {len(wrong) - 1} more checked call(s)." if len(wrong) > 1 else ""
     if first.status == "failed":
-        action = f"Don't repeat {first.name} as it is: it went through, and another call could do it twice."
+        action = f"Look at what is there before {first.name} is called again: another call could do it twice."
     else:
         action = f"Look up in the system behind {first.name} what really happened, and correct it there."
     return SignatureMatch(

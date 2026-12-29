@@ -74,6 +74,12 @@ def refund(seq: int, step_id: str, *, fails: bool = False) -> list[dict[str, Any
         (False, {"answer": "nothing"}, "mismatch"),
         (True, {"answer": "nothing"}, "match"),
         (True, {"answer": "seen"}, "mismatch"),
+        (True, {"answer": "seen", "observed": 0}, "match"),  # the sum of no refunds
+        (True, {"answer": "seen", "expected": True, "observed": False}, "match"),
+        (True, {"answer": "seen", "expected": [45], "observed": []}, "match"),
+        (True, {"answer": "seen", "expected": 0, "observed": 0}, "mismatch"),  # set to 0, although it failed
+        (False, {"answer": "seen", "expected": 0, "observed": 0}, "match"),
+        (False, {"answer": "seen", "observed": 0}, "mismatch"),
         (False, {"answer": "no_answer"}, "unknown"),
         (True, {"answer": "no_answer", "reason": "error", "error": DECLINED}, "unknown"),
         (False, {"answer": "seen", "expected": "x" * 70_000, "observed": "x" * 70_000}, "unknown"),
@@ -188,7 +194,7 @@ def test_an_error_explains_a_failed_run_before_a_mismatch_does(
     )
     report = build_report(load_context(db_session, run), RuleBasedProvider())[0]
     assert report.root_cause.signature == "retry_exhaustion"
-    assert any("it went through" in recommendation.action for recommendation in report.recommendations)
+    assert any("could do it twice" in recommendation.action for recommendation in report.recommendations)
     assert any("but the check refund_is_booked found: 45" in h.statement for h in report.hypotheses)
 
 

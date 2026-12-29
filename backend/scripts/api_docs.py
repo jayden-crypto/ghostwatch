@@ -604,8 +604,8 @@ replay's execution has `metadata.replay_source` (see Replays).
 |---|---|---|
 | completed | the expected value | `match` |
 | completed | another value, or nothing | `mismatch` |
-| failed | nothing | `match` |
-| failed | anything | `mismatch` |
+| failed | nothing, or an empty value such as `0` where another was expected | `match` |
+| failed | anything else | `mismatch` |
 | either | no answer | `unknown`, with a `reason` |
 
 Numbers are compared as numbers: 45 and 45.0 are the same. A value above the size limit is cut when it is stored. A
