@@ -81,6 +81,7 @@ class ControlSession:
         self._unread: list[tuple[str, str]] = []  # instructions the agent has not asked for yet
         self._instructed = 0  # how many instructions have arrived
         self._instructed_before = 0  # how many of them before this pause
+        self._instructed_by_resume = 0  # how many of them before the last resume
 
     # -- called from the agent's threads -------------------------------------------------------
 
@@ -114,7 +115,8 @@ class ControlSession:
                     remaining = min(pause_limit, contact_limit) - now
                     self._changed.wait(min(remaining, threading.TIMEOUT_MAX))
             if self._pause_id is None:
-                return INSTRUCTION if held and self._instructed > known else None
+                # One that came after the resume is too late: whoever resumed was told that the call goes ahead.
+                return INSTRUCTION if held and self._instructed_by_resume > known else None
             return self._expired or EXECUTION_ENDED
 
     def blocked(self, tool_name: str, reason: str) -> SideEffectBlocked:
@@ -210,6 +212,7 @@ class ControlSession:
         elif action == "resume":
             paused_ms = self._end_hold()
             self._pause_id, self._expired, self._held_s = None, None, 0.0
+            self._instructed_by_resume = self._instructed
             self._emit("control.resumed", {"intervention_id": intervention_id, "paused_ms": paused_ms})
         elif action == "instruct":
             self._unread.append((intervention_id, text or ""))
