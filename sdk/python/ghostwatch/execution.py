@@ -314,6 +314,7 @@ class Execution:
         if not (max_pause_s > 0 and unreachable_s > 0):
             raise ValueError("max_pause_s and unreachable_s must be positive")
         self.id: str | None = None  # assigned in the background once Ghostwatch has created it
+        self.start_key = uuid.uuid4().hex  # the same for every try to create it, so that it is created once
         self.input = input
         self.config = {} if config is None else config
         self.tags = [] if tags is None else tags

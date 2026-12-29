@@ -330,6 +330,9 @@ Starts a run in status `running`. Everything after this arrives as events.
 | `replay_of`, `replay_id` | id | Set by the replay worker. `replay_id` needs `replay_of`, and must be a replay of that execution that this worker has claimed (`409` otherwise) |
 | `controllable` | boolean | Optional, default `false`. `true` lets people pause, resume and instruct the run (see Run control). `422` together with `replay_of`: a replay is never controllable |
 
+The optional header `Idempotency-Key` (up to 100 characters) makes it safe to send the request again if its answer got lost:
+the same agent and key get the run that the first request started, with `200` instead of `201`. The SDK sends one for each run.
+
 `config.expected_steps` lists step names that must complete for the run to count as done (the ghost-completion
 rule). `config.timeout_ms` is how long the run may send nothing before it is timed out (default 300000).
 

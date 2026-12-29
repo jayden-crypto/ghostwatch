@@ -2,14 +2,21 @@
 
 import json
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.db import get_engine, new_session
 from app.models import Execution
+from app.schemas.executions import ExecutionCreate
+from app.services import executions as service
 from tests.factories import T0, make_agent, make_anomaly, make_execution, make_investigation, make_replay
 
 SUMMARY_KEYS = {
@@ -362,3 +369,77 @@ def test_list_rejects_bad_parameters(
     response = db_client.get(f"/api/v1/executions{query}")
     assert response.status_code == status, response.text
     assert response.json()["error"]["code"] == code
+
+
+# a request that is sent again, because its answer got lost
+
+
+def start(client: TestClient, auth: dict, key: str | None, **body: object) -> Any:
+    headers = auth if key is None else {**auth, "Idempotency-Key": key}
+    return client.post("/api/v1/executions", json=body, headers=headers)
+
+
+def test_the_same_key_starts_one_run(db_client: TestClient, db_session: Session, auth: dict) -> None:
+    agent, other = make_agent(db_session), make_agent(db_session)
+    first = start(db_client, auth, "k-1", agent_id=agent.id, input="a")
+    again = start(db_client, auth, "k-1", agent_id=agent.id, input="a")
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json() == first.json()
+    assert re.fullmatch(r"exe_[0-9a-f]{32}", first.json()["id"])
+
+    others = [
+        start(db_client, auth, "k-2", agent_id=agent.id),
+        start(db_client, auth, "k-1", agent_id=other.id),
+        start(db_client, auth, None, agent_id=agent.id),
+        start(db_client, auth, None, agent_id=agent.id),
+    ]
+    assert [response.status_code for response in others] == [201] * 4
+    assert len({response.json()["id"] for response in [first, *others]}) == 5
+    assert start(db_client, auth, "k" * 101, agent_id=agent.id).status_code == 422
+
+
+def test_the_run_of_a_replay_can_be_started_again_with_its_key(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    original = make_execution(db_session, make_agent(db_session), status="completed")
+    replay = make_replay(db_session, original, status="claimed", claimed_at=T0)
+    body = {"agent_id": original.agent_id, "replay_of": original.id, "replay_id": replay.id}
+    first = start(db_client, auth, "k-1", **body)
+    again = start(db_client, auth, "k-1", **body)
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert again.json()["id"] == first.json()["id"] == replay.replay_execution_id
+    assert start(db_client, auth, "k-2", **body).status_code == 409
+
+
+def test_a_request_that_is_sent_again_while_the_first_is_at_work_waits_for_it(
+    migrated_database: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The SDK gives up on a slow answer, too."""
+    storing, go_on = threading.Event(), threading.Event()
+
+    def create(session: Session) -> tuple[str, bool]:
+        execution, created = service.create_execution(session, ExecutionCreate(agent_id=agent_id), "k-1")
+        return execution.id, created
+
+    try:
+        with new_session() as first, new_session() as second, ThreadPoolExecutor(2) as pool:
+            agent_id = make_agent(first).id
+            first.commit()
+            commit = first.commit
+
+            def slow_commit() -> None:
+                storing.set()
+                go_on.wait(5)
+                commit()
+
+            monkeypatch.setattr(first, "commit", slow_commit)
+            one = pool.submit(create, first)
+            assert storing.wait(5)
+            two = pool.submit(create, second)
+            with pytest.raises(TimeoutError):
+                two.result(0.3)
+            go_on.set()
+            assert (one.result(5)[1], two.result(5)) == (True, (one.result()[0], False))
+    finally:
+        with get_engine().begin() as connection:
+            connection.execute(text("TRUNCATE executions, agents CASCADE"))

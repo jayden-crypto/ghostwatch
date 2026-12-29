@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import AwareDatetime
 
 from app.api.deps import PageDep, SessionDep, require_api_key
@@ -20,14 +20,24 @@ router = APIRouter(prefix="/executions", tags=["executions"])
     dependencies=[Depends(require_api_key)],
     summary="Start an execution (status: running)",
 )
-def create_execution(body: ExecutionCreate, session: SessionDep) -> ExecutionDetail:
+def create_execution(
+    body: ExecutionCreate,
+    session: SessionDep,
+    response: Response,
+    idempotency_key: Annotated[str | None, Header(min_length=1, max_length=100)] = None,
+) -> ExecutionDetail:
     """Starts a run in status `running`. Everything after this arrives as events.
 
     `started_at` defaults to the server's clock. `config.expected_steps` names the steps that must
     complete for the run to count as done (used by the ghost-completion rule), and
     `config.timeout_ms` is how long the run may stay silent before it is timed out (default 300000).
+
+    With an `Idempotency-Key`, sending the request again is safe: the same agent and key get the run that the first
+    request started, with `200`.
     """
-    return service.build_detail(session, service.create_execution(session, body))
+    execution, created = service.create_execution(session, body, idempotency_key)
+    response.status_code = 201 if created else 200
+    return service.build_detail(session, execution)
 
 
 @router.get(

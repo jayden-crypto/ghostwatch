@@ -740,6 +740,19 @@ def test_server_errors_are_retried_and_order_is_kept(sdk: StubApi) -> None:
     assert len(sdk.events()) == 7  # and nothing is sent twice
 
 
+def test_a_run_is_started_again_with_the_same_key_if_the_answer_is_lost(sdk: StubApi) -> None:
+    """Ghostwatch may have started it. Without the key, that run would stay open and later count as timed out."""
+    sdk.lost_answers = 2
+    with gw.execution():
+        pass
+    assert gw.flush() is True
+    with gw.execution():
+        pass
+    assert gw.flush() is True
+    lost, lost_too, answered, next_run = sdk.keys
+    assert lost is not None and lost == lost_too == answered != next_run
+
+
 def test_flush_tries_again_until_its_time_is_up(sdk: StubApi) -> None:
     """Otherwise a server that restarts just as the agent ends would never hear how the run ended."""
     with gw.execution() as run:
