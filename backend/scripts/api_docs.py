@@ -793,7 +793,7 @@ Every step of a replay's execution carries `metadata.replay_source`:
 |---|---|
 | `recorded` | Served from the original run's recording; nothing was called |
 | `executed` | Ran for real in this replay |
-| `blocked` | Not recorded and not safe to run in a sandbox; the step failed without calling the tool |
+| `blocked` | Not recorded and not safe to run in a sandbox, or recorded but impossible to serve: the output was over 64 KB, or the function yields its results one by one. The step failed without calling the tool |
 
 ### `POST /executions/{execution_id}/replay`
 

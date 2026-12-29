@@ -90,11 +90,12 @@ class ReplaySession:
         return None
 
     def resolve(
-        self, step_type: str, name: str, *, safe: bool
+        self, step_type: str, name: str, *, safe: bool, yields: bool = False
     ) -> tuple[str, dict[str, Any] | None, str | None]:
         """Decide how the next call of `name` is handled: (replay_source, recording, why blocked).
 
-        `safe` is True for an LLM call and for a tool declared `side_effects=False`.
+        `safe` is True for an LLM call and for a tool declared `side_effects=False`. `yields` is True for a
+        generator function: of what it returns, only a text like "<generator object ...>" was recorded.
         """
         if self.mode == "live":
             return EXECUTED, None, None
@@ -109,6 +110,12 @@ class ReplaySession:
                 reason = (
                     f"the recorded output of {name} (call {number}) was larger than 64 KB and only a "
                     "preview of it was stored, so it cannot be served"
+                )
+                return BLOCKED, None, reason
+            if yields:
+                reason = (
+                    f"{name} yields its results one by one, which Ghostwatch does not record, so call {number} "
+                    "cannot be served. Decorate a function that returns the whole result instead"
                 )
                 return BLOCKED, None, reason
             return RECORDED, recording, None

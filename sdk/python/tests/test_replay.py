@@ -10,6 +10,7 @@ import os
 import sys
 import threading
 import urllib.request
+from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -520,6 +521,35 @@ def test_recorded_exception_keeps_the_class_name_when_the_class_is_unknown() -> 
     # A name that is not an exception class (here, a function in the module) is never instantiated.
     not_a_class = recorded_exception(failure("failure", "x"), web_search)
     assert isinstance(not_a_class, RecordedCallError)
+
+
+def test_the_recording_of_a_generator_is_blocked_instead_of_served(api: StubApi) -> None:
+    """Only the text "<generator object ...>" was recorded. The agent would read that, one letter at a time."""
+    ran = []
+
+    @gw.llm_call
+    def stream(question: str) -> Iterator[str]:
+        ran.append(question)
+        yield "answer"
+
+    @gw.llm_call
+    async def astream(question: str) -> AsyncIterator[str]:
+        ran.append(question)
+        yield "answer"
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            for function in (stream, astream):
+                with pytest.raises(gw.SandboxRecordingMissing, match="yields its results one by one"):
+                    function("q")
+
+    replay(
+        api,
+        claim([recorded(name, f"<generator {name}>", llm=True) for name in ("stream", "astream")]),
+        agent,
+    )
+    assert ran == []
+    assert steps(api) == [("stream", "blocked", "failed"), ("astream", "blocked", "failed")]
 
 
 def test_a_truncated_recording_is_blocked_instead_of_served(api: StubApi) -> None:
