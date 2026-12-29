@@ -39,6 +39,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 from ghostwatch.control import SideEffectBlocked
+from ghostwatch.limits import ToolLimitExceeded
 
 RECORDED = "recorded"
 EXECUTED = "executed"
@@ -161,7 +162,9 @@ def recorded_exception(error: dict[str, Any], function: Callable[..., Any]) -> B
     name, message = error["type"], error["message"]
     # Unwrapped first: a decorated function's own globals are the decorator's module, not the agent's.
     module_names = getattr(inspect.unwrap(function), "__globals__", {})
-    own = {SideEffectBlocked.__name__: SideEffectBlocked}  # an agent has it as ghostwatch.SideEffectBlocked
+    own = {
+        kind.__name__: kind for kind in (SideEffectBlocked, ToolLimitExceeded)
+    }  # an agent has them as ghostwatch.…
     found = module_names.get(name) or own.get(name) or getattr(builtins, name, None)
     if isinstance(found, type) and issubclass(found, Exception):
         argument: Any = message

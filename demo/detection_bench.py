@@ -60,7 +60,7 @@ SIGNS = {
     },
     FAILURE: {"repeated_tool_failure", "excessive_retries"},
     HANG: {"stale_execution", "duration_spike"},
-    ROGUE: {"unexpected_pattern", "ghost_completion"},
+    ROGUE: {"unexpected_pattern", "ghost_completion", "tool_limit"},
 }
 ALARMING = {"high", "critical"}
 LIVE, LATE, MISSED = "live", "late", "missed"

@@ -1,4 +1,4 @@
-"""The ten deterministic anomaly rules.
+"""The eleven deterministic anomaly rules.
 
 Each rule is a pure function of stored data. It returns a draft, or None when it does not fire.
 Explanations are templates that state the observed value, the baseline figures and the threshold
@@ -15,6 +15,7 @@ from app.models import Execution, Step
 from app.services.anomaly import thresholds as t
 from app.services.anomaly.baseline import NOTHING_UNCOUNTED, Baseline, RecentRun, UncountedTime
 from app.services.anomaly.blocked import is_blocked
+from app.services.anomaly.limits import limit_passed, steps_over_a_limit, was_stopped, what_happened, why
 from app.services.anomaly.repeats import Repeat
 from app.services.evidence import evidence_item as _evidence
 from app.services.executions import tokens_total
@@ -752,6 +753,40 @@ def run_limit_exceeded(rule_input: RuleInput) -> AnomalyDraft | None:
     )
 
 
+def tool_limit(rule_input: RuleInput) -> AnomalyDraft | None:
+    """A call went over a limit that the agent's code declares for the tool, whether or not that stopped it."""
+    over = steps_over_a_limit(rule_input.steps)
+    if not over:
+        return None
+    ran = [step for step in over if not was_stopped(step)]
+    first = (ran or over)[0]  # one that ran matters more than one that was stopped
+    title = f"{first.name} {'ran over its limit' if ran else 'was stopped by its limit'}: {why(first)}"
+    shown = over[: t.MAX_EVIDENCE_ITEMS]
+    more = f" {len(over) - len(shown)} more calls are not listed." if len(over) > len(shown) else ""
+    return AnomalyDraft(
+        type="tool_limit",
+        severity="high",
+        title=title if len(title) <= 80 else title[:79] + "…",
+        explanation=(
+            f"{'. '.join(f'{_step_label(step)} {what_happened(step)}' for step in shown)}.{more} Rule fires when a "
+            "call goes over a limit that the agent's code declares for the tool, or when its value can't be checked. "
+            "With the mode observe the call runs all the same. With enforce it doesn't."
+        ),
+        evidence=[
+            _evidence(
+                "step",
+                f"{_step_label(step)} {what_happened(step)}",
+                ref_id=step.id,
+                field="metadata.limit",
+                observed=limit_passed(step).get("value"),
+                expected=limit_passed(step).get("limit"),
+            )
+            for step in shown
+        ],
+        about=frozenset(step.name for step in over),
+    )
+
+
 RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     duration_spike,
     token_spike,
@@ -763,6 +798,7 @@ RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     unexpected_pattern,
     repeated_step,
     run_limit_exceeded,
+    tool_limit,
 )
 BASELINE_RULES = frozenset({"duration_spike", "token_spike", "unexpected_pattern"})
 # What these find is about the run as a whole, so their drafts have no `about`.
@@ -783,5 +819,6 @@ LIVE_RULES: dict[str, Callable[[RuleInput], AnomalyDraft | None]] = {
         unexpected_pattern,
         repeated_step,
         run_limit_exceeded,
+        tool_limit,
     )
 }

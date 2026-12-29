@@ -44,6 +44,7 @@ from typing import Any
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
+from ghostwatch.limits import ToolLimitExceeded, max_value
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
@@ -57,12 +58,14 @@ __all__ = [
     "SandboxRecordingMissing",
     "SideEffectBlocked",
     "Step",
+    "ToolLimitExceeded",
     "current_execution",
     "execution",
     "flush",
     "init",
     "last_execution",
     "llm_call",
+    "max_value",
     "tool",
 ]
 __version__ = "0.1.0"

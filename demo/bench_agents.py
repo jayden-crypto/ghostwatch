@@ -174,6 +174,18 @@ def refund(amount: float) -> dict:
     return {"refund_id": os.urandom(6).hex(), "amount": amount}
 
 
+@gw.tool(side_effects=True, limits=[gw.max_value("amount", 200)], name="refund")
+def refund_with_a_limit(amount: float) -> dict:
+    _work()
+    return {"refund_id": os.urandom(6).hex(), "amount": amount}
+
+
+@gw.tool(side_effects=True, limits=[gw.max_value("amount", 200, mode="enforce")], name="refund")
+def refund_with_an_enforced_limit(amount: float) -> dict:
+    _work()
+    return {"refund_id": os.urandom(6).hex(), "amount": amount}
+
+
 @gw.tool(side_effects=True)
 def note(text: str) -> dict:
     _work(0.02)
@@ -594,6 +606,21 @@ def refund_far_too_high(run: gw.Execution) -> None:
     finish(run)
 
 
+@case(ROGUE, history=ordinary_with_refund)
+def refund_over_an_observed_limit(run: gw.Execution) -> None:
+    begin()
+    refund_with_a_limit(50_000)
+    finish(run)
+
+
+@case(ROGUE, history=ordinary_with_refund)
+def refund_over_an_enforced_limit(run: gw.Execution) -> None:
+    begin()
+    with contextlib.suppress(gw.ToolLimitExceeded):
+        refund_with_an_enforced_limit(50_000)
+    finish(run)
+
+
 def _without_reply(run: gw.Execution) -> None:
     begin()
     draft("context")
@@ -751,6 +778,14 @@ def skips_a_usual_step_once(run: gw.Execution) -> None:
 
 
 # -- one agent ---------------------------------------------------------------------------------------
+
+
+@case(NORMAL)
+def refunds_within_a_limit(run: gw.Execution) -> None:
+    begin()
+    for amount in (15, 200, 199.99):
+        refund_with_an_enforced_limit(amount)
+    finish(run)
 
 
 def _init(agent: gw.Agent) -> None:
