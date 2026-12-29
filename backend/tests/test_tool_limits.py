@@ -131,8 +131,52 @@ def test_a_value_that_could_not_be_checked(
     assert 'amount has to be a number of at most 200, and it is "a lot"' in anomaly.explanation
 
 
+CALLS = limit(kind="max_calls", field=None, limit=20, value=21)
+TOOLS = limit(kind="allowed_tools", field=None, limit=["lookup"], value="refund", reason="not_allowed")
+
+
 @pytest.mark.parametrize(
-    "own", ["none", 5, [], {}, {"kind": "max_value"}, limit(mode="loud"), limit(field=7), limit(kind="mine")]
+    ("over", "title"),
+    [
+        (CALLS, "refund was stopped by its limit: it is call 21 of this run, and the limit is 20"),
+        (
+            CALLS | {"mode": "observe"},
+            "refund went over its limit: it is call 21 of this run, and the limit is 20",
+        ),
+        (TOOLS, "refund was not run: it is not one of the agent's allowed tools"),
+        (
+            TOOLS | {"mode": "observe"},
+            "refund was called, although it is not one of the agent's allowed tools",
+        ),
+    ],
+)
+def test_the_number_of_calls_and_the_allowed_tools(
+    db_client: TestClient, db_session: Session, auth: dict, run: Execution, over: dict[str, Any], title: str
+) -> None:
+    events = [*refund(1, over=over, stopped=over["mode"] == "enforce"), execution_completed(3, 90)]
+    post_events(db_client, auth, run.id, events)
+    (anomaly,) = anomalies(db_session)
+    assert anomaly.title == title
+    assert (anomaly.evidence[0]["observed"], anomaly.evidence[0]["expected"]) == (
+        over["value"],
+        over["limit"],
+    )
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        "none",
+        5,
+        [],
+        {},
+        {"kind": "max_value"},
+        limit(mode="loud"),
+        limit(field=7),
+        limit(kind="mine"),
+        limit(kind=["max_calls"]),
+        CALLS | {"reason": "unreadable"},
+    ],
 )
 def test_metadata_that_only_shares_the_name_is_no_limit(
     db_client: TestClient, db_session: Session, auth: dict, run: Execution, own: Any

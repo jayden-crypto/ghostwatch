@@ -14,6 +14,7 @@ from types import TracebackType
 from typing import Any
 
 from ghostwatch.control import ControlSession
+from ghostwatch.limits import CallCounts, unlock_counting_in_child
 from ghostwatch.replay import EXECUTED, ReplaySession, take_pending, unlock_sandbox_in_child
 
 _current_execution: contextvars.ContextVar[Execution | None] = contextvars.ContextVar(
@@ -29,6 +30,7 @@ def after_fork_in_child() -> None:
     global _open_runs_lock
     _open_runs_lock = threading.Lock()
     unlock_sandbox_in_child()
+    unlock_counting_in_child()
     for run in _open_runs:
         run.continue_in_child()
 
@@ -329,6 +331,7 @@ class Execution:
         self._seq = 0
         self._lock = threading.Lock()
         self._consecutive_failures: dict[str, int] = {}
+        self._tool_calls = CallCounts("run")  # of tools that limit them
         self._started_at: datetime | None = None
         self.thread_id: int | None = None  # the thread that opened it
         self._sender = sdk.transport

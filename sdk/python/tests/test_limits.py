@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any
@@ -11,7 +12,8 @@ from typing import Any
 import pytest
 
 import ghostwatch as gw
-from tests.conftest import StubApi, wait_for, wait_until_open
+from ghostwatch import limits
+from tests.conftest import API_KEY, StubApi, wait_for, wait_until_open
 from tests.test_replay import claim, failure, recorded, replay
 
 paid: list[Any] = []
@@ -30,8 +32,9 @@ def watched(amount: Any = None) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def nothing_paid() -> None:
+def nothing_paid(monkeypatch: pytest.MonkeyPatch) -> None:
     paid.clear()
+    monkeypatch.setattr(limits, "outside_a_run", limits.CallCounts("program"))
 
 
 def steps(api: StubApi) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -236,6 +239,194 @@ def test_a_pause_comes_before_the_limit(sdk: StubApi, expired: bool) -> None:
     ((started, _),) = steps(sdk)
     assert started["metadata"]["limit"]["reason"] == "over"
     assert paid == []
+
+
+# -- how often, and which tools ---------------------------------------------------------------------
+
+
+def limited(limit: int, mode: str = "enforce", **options: Any) -> Any:
+    @gw.tool(limits=[gw.max_calls(limit, mode=mode), *options.pop("limits", [])], **options)
+    def send(to: Any = None) -> str:
+        paid.append(to)
+        if to == "broken":
+            raise RuntimeError("no such address")
+        return "sent"
+
+    return send
+
+
+def attempts(tool: Any, *arguments: Any) -> list[bool]:
+    """Whether each call was let through."""
+    let_through = []
+    for argument in arguments:
+        try:
+            tool(argument)
+            let_through.append(True)
+        except gw.ToolLimitExceeded:
+            let_through.append(False)
+        except RuntimeError:
+            let_through.append(True)
+    return let_through
+
+
+def test_only_so_many_calls_in_one_run(sdk: StubApi) -> None:
+    send = limited(2)
+    for _ in range(2):  # each run starts again
+        with gw.execution():
+            assert attempts(send, 1, 2, 3, 4) == [True, True, False, False]
+    assert paid == [1, 2, 1, 2]
+    first_run = steps(sdk)[:4]
+    assert [started["metadata"].get("limit", {}).get("value") for started, _ in first_run] == [
+        None,
+        None,
+        3,
+        3,
+    ]
+    assert first_run[2][0]["metadata"]["limit"] == {
+        "kind": "max_calls", "field": None, "limit": 2, "value": 3, "mode": "enforce", "reason": "over",
+    }  # fmt: skip
+    assert (
+        first_run[2][1]["error"]["message"]
+        == "send was not run: it is call 3 of this run, and the limit is 2"
+    )
+
+
+def test_an_observed_number_of_calls_goes_on_counting(sdk: StubApi) -> None:
+    with gw.execution():
+        assert attempts(limited(1, "observe"), 1, 2, 3) == [True, True, True]
+    assert [s["metadata"].get("limit", {}).get("value") for s, _ in steps(sdk)] == [None, 2, 3]
+
+
+def test_a_failed_call_counts_and_one_that_another_limit_stopped_does_not(sdk: StubApi) -> None:
+    with gw.execution():
+        assert attempts(limited(2), "broken", "broken", 1) == [True, True, False]
+    with gw.execution():
+        send = limited(2, limits=[gw.max_value("to", 10, mode="enforce")])
+        assert attempts(send, 99, 99, 1, 2, 3) == [False, False, True, True, False]
+
+
+def test_a_limit_that_only_observes_does_not_hide_one_that_stops(sdk: StubApi) -> None:
+    send = limited(1, limits=[gw.max_value("to", 10), gw.max_calls(2)])
+    with gw.execution():
+        assert attempts(send, 99, 99) == [True, False]
+    assert [s["metadata"]["limit"]["kind"] for s, _ in steps(sdk)] == ["max_value", "max_calls"]
+
+
+def test_parallel_calls_do_not_get_past_the_limit(sdk: StubApi) -> None:
+    send = limited(5)
+    with gw.execution():
+        threads = [threading.Thread(target=attempts, args=(send, n, n)) for n in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    assert len(paid) == 5
+    assert len(steps(sdk)) == 40
+
+
+def test_calls_outside_a_run_are_counted_together() -> None:
+    send = limited(2)
+    assert attempts(send, 1, 2, 3) == [True, True, False]
+    with pytest.raises(gw.ToolLimitExceeded, match="call 3 of this program"):
+        send()
+
+
+def test_functions_with_the_same_tool_name_share_one_count(sdk: StubApi) -> None:
+    with gw.execution():
+        assert attempts(limited(2), 1, 2) + attempts(limited(2), 3, 4) == [True, True, False, False]
+    assert attempts(limited(2), 1, 2) + attempts(limited(2), 3, 4) == [True, True, False, False]
+
+
+def test_a_call_that_a_pause_refused_is_not_counted(sdk: StubApi) -> None:
+    send = limited(1)
+    with gw.execution(controllable=True, max_pause_s=0.2) as run:
+        wait_until_open(run)
+        sdk.command("pause")
+        polls = sdk.polls
+        assert wait_for(lambda: sdk.polls > polls + 1)
+        for _ in range(2):
+            with pytest.raises(gw.SideEffectBlocked):
+                send("early")
+        sdk.command("resume")
+        polls = sdk.polls
+        assert wait_for(lambda: sdk.polls > polls + 1)
+        assert attempts(send, "late", "again") == [True, False]
+    assert paid == ["late"]
+
+
+def test_calls_are_limited_in_a_replay_too(sdk: StubApi) -> None:
+    calls = [{**recorded("send", "sent"), "input": {"to": n}, "occurrence": n} for n in (1, 2, 3)]
+    assert outcomes_in_a_replay(sdk, calls, limited(2), [1, 2, 3]) == [
+        ("recorded", False, None),
+        ("recorded", False, None),
+        ("blocked", True, "ToolLimitExceeded"),
+    ]
+    assert paid == []
+
+
+@gw.llm_call(model="m")
+def think() -> str:
+    return "hm"
+
+
+def use_agent(api: StubApi, **rule: Any) -> None:
+    gw.init(agent=gw.Agent(slug="a", name="A", **rule), api_url=api.url, api_key=API_KEY, flush_interval=60)
+
+
+def test_an_agent_may_only_call_the_tools_it_is_allowed(api: StubApi) -> None:
+    use_agent(api, allowed_tools=["watched"], allowed_tools_mode="enforce")
+    with gw.execution():
+        think()  # not a tool
+        watched(1)
+        with pytest.raises(
+            gw.ToolLimitExceeded, match="^refund was not run: it is not one of the agent's allowed"
+        ):
+            refund(1)
+    with pytest.raises(gw.ToolLimitExceeded):  # outside a run it is the program's agent
+        refund(1)
+    assert paid == [1]
+    _, _, (started, ended) = steps(api)
+    assert started["metadata"]["limit"] == {
+        "kind": "allowed_tools", "field": None, "limit": ["watched"], "value": "refund", "mode": "enforce",
+        "reason": "not_allowed",
+    }  # fmt: skip
+    assert ended["error"]["type"] == "ToolLimitExceeded"
+    assert not any("allowed_tools" in str(body) for path, body, _ in api.requests if path.endswith("/agents"))
+
+
+def test_the_rule_can_change_while_the_program_runs(api: StubApi) -> None:
+    use_agent(api, allowed_tools=[], allowed_tools_mode="observe")
+    with gw.execution():
+        refund(1)
+        use_agent(api, allowed_tools=[], allowed_tools_mode="enforce")
+        refund(2)  # this run began with the old rule
+    with gw.execution(), pytest.raises(gw.ToolLimitExceeded):
+        refund(3)
+    use_agent(api)
+    with gw.execution():
+        refund(4)
+    assert paid == [1, 2, 4]
+
+
+def test_a_long_list_of_allowed_tools_is_not_repeated_in_every_step(api: StubApi) -> None:
+    use_agent(api, allowed_tools={f"tool_{n:03}" for n in range(80)})
+    with gw.execution():
+        refund(1)
+    ((started, _),) = steps(api)
+    assert started["metadata"]["limit"]["limit"][49:] == ["tool_049", "… and 30 more"]
+
+
+def test_more_limits_that_could_never_work() -> None:
+    for limit in (0, -1, 2.5, True, "3", None):
+        with pytest.raises(ValueError, match="whole number"):
+            gw.max_calls(limit)
+    with pytest.raises(ValueError, match="mode"):
+        gw.max_calls(3, mode="stop")
+    with pytest.raises(ValueError, match="mode"):
+        gw.Agent(slug="a", name="A", allowed_tools_mode="stop")
+    for tools in ("refund", [refund]):
+        with pytest.raises(TypeError, match="allowed_tools"):
+            gw.Agent(slug="a", name="A", allowed_tools=tools)
 
 
 # -- replays --------------------------------------------------------------------------------------

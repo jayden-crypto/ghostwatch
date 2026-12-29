@@ -884,8 +884,9 @@ Eleven deterministic rules run when an execution ends: `duration_spike`, `token_
 - `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
   500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
 - `tool_limit` (`high`) is a call that went over a limit which the agent's code declares for the tool, or whose value could
-  not be checked. The SDK writes it into the step's `metadata.limit`: `kind` (`max_value`), `field`, `limit`, `value`,
-  `reason` (`over` or `unreadable`) and `mode`. `observe` doesn't stop the call, but a pause or a replay still can. With `enforce` it didn't run, and the
+  not be checked. The SDK writes it into the step's `metadata.limit`: `kind` (`max_value`, `max_calls` for the number of
+  calls in the run, or `allowed_tools` for a tool that the agent may not call), `field` (of `max_value`, else null), `limit`,
+  `value`, `reason` (`over`, `unreadable` or `not_allowed`) and `mode`. `observe` doesn't stop the call, but a pause or a replay still can. With `enforce` it didn't run, and the
   step failed with the error type `ToolLimitExceeded`.
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
   call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is

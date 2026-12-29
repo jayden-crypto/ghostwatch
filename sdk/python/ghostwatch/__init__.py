@@ -36,15 +36,16 @@ import os
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from ghostwatch import limits
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
-from ghostwatch.limits import ToolLimitExceeded, max_value
+from ghostwatch.limits import ToolLimitExceeded, max_calls, max_value
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
@@ -65,6 +66,7 @@ __all__ = [
     "init",
     "last_execution",
     "llm_call",
+    "max_calls",
     "max_value",
     "tool",
 ]
@@ -80,6 +82,14 @@ class Agent:
     description: str | None = None
     framework: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    # The tools that this agent may call. None: every tool. With the mode "observe" a call of any other tool runs
+    # and is flagged. With "enforce" it raises ToolLimitExceeded. Both stay in the program, Ghostwatch doesn't get them.
+    allowed_tools: Collection[str] | None = None
+    allowed_tools_mode: str = "observe"
+
+    def __post_init__(self) -> None:
+        limits.checked_tools(self.allowed_tools)
+        limits.checked_mode(self.allowed_tools_mode)
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -159,6 +169,7 @@ def init(
                 replaced, _sdk.transport = _sdk.transport, transport
                 _sdk.replaced.add(replaced)
             replaced.close()
+    limits.program_agent = agent
     _sdk.clock = clock
     _sdk.initialised = True
     if not api_key:

@@ -9,9 +9,10 @@ import logging
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any, TypeVar, overload
 
+from ghostwatch import limits as limits_module
 from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import is_a, run_of_this_call, to_send
-from ghostwatch.limits import MaxValue, ToolLimitExceeded, ToolLimits
+from ghostwatch.limits import Limit, ToolLimitExceeded, ToolLimits
 from ghostwatch.replay import (
     BLOCKED,
     EXECUTED,
@@ -40,18 +41,17 @@ def _recorded(
     name: str,
     model: str | None,
     info: dict[str, Any],
-    limits: Sequence[MaxValue] = (),
+    limits: Sequence[Limit] = (),
 ) -> F:
     signature = inspect.signature(function)
     tool_limits = ToolLimits(name, limits, signature)
-    warned = False
+    warned: set[str] = set()  # the kinds of limit
     is_tool = step_type == "tool_call"
     yields = inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function)
 
     @contextlib.contextmanager
     def recording_of(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Iterator[_Call]:
         """Records the call that the `with` block makes, or raises instead if it must not be made."""
-        nonlocal warned
         run = run_of_this_call()
         source, recording, blocked_because = EXECUTED, None, None
         if (run is None or run.replay is None) and info["side_effects"] and in_sandbox():
@@ -68,12 +68,14 @@ def _recorded(
             arguments = dict(bound.arguments)
         except TypeError:
             arguments = None  # the call itself will raise below
-        over_limit = tool_limits.passed(arguments)
+        agent = limits_module.program_agent if run is None else getattr(run._sender, "agent", None)
+        counts = limits_module.outside_a_run if run is None else run._tool_calls
+        over_limit = tool_limits.passed(arguments, agent if is_tool else None, counts)
         if run is None:
             if over_limit is not None and over_limit.stops:
                 raise over_limit.error(name)
-            if over_limit is not None and not warned:
-                warned = True
+            if over_limit is not None and over_limit.record["kind"] not in warned:
+                warned.add(over_limit.record["kind"])
                 logger.warning("Ghostwatch: %s ran outside a run, although %s", name, over_limit.why)
             yield _Call()
             return
@@ -102,8 +104,10 @@ def _recorded(
             metadata=metadata,
         )
         call = _Call(source)
+        let_through = False
         try:
             with step:  # raises SideEffectBlocked itself when a paused run may not make this call
+                let_through = True
                 if over_limit is not None and over_limit.stops:
                     raise over_limit.error(name)
                 if source == BLOCKED:
@@ -125,6 +129,8 @@ def _recorded(
                     step.tokens_input = usage.get("input_tokens")
                     step.tokens_output = usage.get("output_tokens")
         except (SideEffectBlocked, ToolLimitExceeded):
+            if tool_limits.calls and not let_through and not (over_limit is not None and over_limit.stops):
+                counts.give_back(name)  # the pause refused it
             raise  # the tool never ran, so this is neither a failed attempt nor a success
         except BaseException:
             run._record_tool_result(name, failed=True)
@@ -160,7 +166,7 @@ def tool(
     side_effects: bool = True,
     name: str | None = None,
     may_repeat: bool = False,
-    limits: Sequence[MaxValue] = (),
+    limits: Sequence[Limit] = (),
 ) -> Callable[[F], F]: ...
 
 
@@ -170,7 +176,7 @@ def tool(
     side_effects: bool = True,
     name: str | None = None,
     may_repeat: bool = False,
-    limits: Sequence[MaxValue] = (),
+    limits: Sequence[Limit] = (),
 ) -> Any:
     """Record calls of the decorated function as tool_call steps of the current execution.
 
@@ -183,7 +189,7 @@ def tool(
     `may_repeat=True` is for a tool that is meant to be called again and again with the same arguments,
     such as one that asks whether a job is done. Ghostwatch then does not take it for a loop.
     `limits=[ghostwatch.max_value("amount", 200)]` flags every call over a limit. With `mode="enforce"` such a
-    call doesn't run: it raises ToolLimitExceeded. Limits also hold outside an execution and in a replay.
+    call doesn't run: it raises ToolLimitExceeded. `max_calls` limits the calls in a run. Limits also hold outside an execution and in a replay.
     Apart from that, outside an execution the function runs exactly as if it were not decorated.
     """
 
