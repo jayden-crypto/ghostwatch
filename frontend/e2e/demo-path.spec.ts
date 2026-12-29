@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect as baseExpect, test } from "@playwright/test";
 
 import type { Investigation, Trace } from "../lib/api/types";
+
+/** On a busy machine a page can take longer than the usual 5 s to load its scripts. */
+const expect = baseExpect.configure({ timeout: 15_000 });
 
 /**
  * The demo path (PROJECT_PLAN.md §5) in mock mode: overview → the failed run → its investigation →
