@@ -12,6 +12,7 @@
  *
  * Share links, run control and the share API live in ./mock-share, on the same tables.
  */
+import { isJsonObject, isTruncatedPayload } from "@/lib/json";
 import { withSyntheticSteps } from "@/lib/trace/synthetic";
 import { fixtures } from "@/mocks/fixtures";
 
@@ -29,6 +30,7 @@ import {
   type ID,
   type Investigation,
   type Json,
+  type LimitSuggestions,
   type Page,
   type Replay,
   type StatsBucket,
@@ -89,6 +91,19 @@ function sortBy<T>(items: T[], key: (item: T) => number | string | null, descend
 }
 
 /** The dashboard mock and the share mock, on one set of tables. */
+/** The highest number that each tool of a run got, for each of its arguments. */
+function highestNumbers({ steps }: Trace): Map<string, number> {
+  const numbers = new Map<string, number>();
+  for (const { type, tool_name, input } of steps) {
+    if (type !== "tool_call" || !isJsonObject(input) || isTruncatedPayload(input)) continue;
+    for (const [field, value] of Object.entries(input)) {
+      const argument = JSON.stringify([tool_name, field]);
+      if (typeof value === "number") numbers.set(argument, Math.max(value, numbers.get(argument) ?? value));
+    }
+  }
+  return numbers;
+}
+
 export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi; share: ShareApi; browser: () => ShareApi } {
   const latency = options.latency ?? (() => 150 + Math.random() * 250);
   const state = options.state ?? stateFromUrl;
@@ -185,6 +200,28 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
   const traceOrFail = (executionId: ID): Trace => {
     executionOrFail(executionId);
     return db.traces.get(executionId) ?? fail("not_found", `Execution ${executionId} does not exist.`);
+  };
+
+  /** The backend's rules on the recorded runs (services/backtest.py). None of these would get a suggestion. */
+  const whyNoLimit = (trace: Trace): LimitSuggestions["reason"] => {
+    const numbers = highestNumbers(trace);
+    if (numbers.size === 0) return "no_numbers";
+    const earlier = [...db.traces.values()].filter(
+      ({ execution, anomalies }) =>
+        execution.agent_id === trace.execution.agent_id &&
+        execution.started_at < trace.execution.started_at &&
+        execution.status === "completed" &&
+        execution.replay_of === null &&
+        anomalies.every((a) => a.severity === "low" || a.status === "expected"),
+    );
+    let compared = false;
+    for (const [argument, highest] of numbers) {
+      const good = earlier.map((other) => highestNumbers(other).get(argument)).filter((value) => value !== undefined);
+      if (good.length < 5) continue;
+      if (highest > Math.max(...good)) fail("internal_error", "Mock mode can't work out a suggested limit.");
+      compared = true;
+    }
+    return compared ? "nothing_unusual" : "too_few_good_runs";
   };
 
   const windowStart = (window: StatsWindow, bucket: StatsBucket): number => {
@@ -337,6 +374,9 @@ export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi
         if (onTrace) onTrace.status = body.status;
         return anomaly;
       }),
+
+    getLimitSuggestions: (executionId) =>
+      respond(() => ({ suggestions: [], reason: whyNoLimit(traceOrFail(executionId)) })),
 
     listInvestigations: (params = {}) =>
       respond(() => {

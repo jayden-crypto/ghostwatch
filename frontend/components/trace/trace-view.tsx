@@ -28,6 +28,7 @@ import { useUrlState } from "@/lib/use-url-state";
 import { cn } from "@/lib/utils";
 
 import { InvestigationPanel } from "@/components/investigation/investigation-panel";
+import { SuggestedLimit } from "@/components/investigation/suggested-limit";
 
 import { ControlTab } from "./control-tab";
 
@@ -288,6 +289,12 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
           {tab === "investigation" && (
             <div className="h-full overflow-auto p-6">
               <InvestigationPanel executionId={executionId} steps={steps} />
+              {!running && (
+                <SuggestedLimit
+                  executionId={executionId}
+                  onOpenStep={(stepId) => setParams({ tab: null, event: null, seq: null, step: stepId }, "push")}
+                />
+              )}
             </div>
           )}
           {tab === "control" && (

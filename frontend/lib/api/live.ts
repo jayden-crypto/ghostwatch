@@ -68,6 +68,7 @@ export function createLiveApi(baseUrl: string, fetcher: typeof fetch = fetch): G
     listAnomalies: (params) => request("GET", `/anomalies${toQuery(params)}`),
     getAnomaly: (anomalyId) => request("GET", `/anomalies/${id(anomalyId)}`),
     updateAnomaly: (anomalyId, body) => request("PATCH", `/anomalies/${id(anomalyId)}`, body),
+    getLimitSuggestions: (executionId) => request("GET", `/executions/${id(executionId)}/limit-suggestions`),
     listInvestigations: (params) => request("GET", `/investigations${toQuery(params)}`),
     getInvestigation: (executionId) => request("GET", `/investigations/${id(executionId)}`),
     createInvestigation: (executionId, body) => request("POST", `/investigations/${id(executionId)}`, body ?? {}),

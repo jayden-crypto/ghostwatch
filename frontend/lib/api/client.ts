@@ -20,6 +20,7 @@ import type {
   ID,
   Intervention,
   Investigation,
+  LimitSuggestions,
   InvestigationCreateBody,
   InvestigationListParams,
   Page,
@@ -66,6 +67,8 @@ export interface GhostwatchApi {
   getAnomaly(anomalyId: ID): Promise<Anomaly>;
   /** PATCH /anomalies/{anomaly_id} */
   updateAnomaly(anomalyId: ID, body: AnomalyUpdateBody): Promise<Anomaly>;
+  /** GET /executions/{execution_id}/limit-suggestions */
+  getLimitSuggestions(executionId: ID): Promise<LimitSuggestions>;
   /** GET /investigations */
   listInvestigations(params?: InvestigationListParams): Promise<Page<Investigation>>;
   /** GET /investigations/{execution_id}. Rejects with `not_found` when none exists yet. */
