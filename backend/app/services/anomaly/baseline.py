@@ -2,6 +2,7 @@
 
 import math
 import statistics
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -121,8 +122,11 @@ def _normal_runs(execution: Execution):
     )
 
 
-def went_well() -> ColumnElement[bool]:
-    """Whether a run completed and nothing of `medium` or above was found, except what somebody marked as expected."""
+def went_well(*, whatever: Collection[str] = ()) -> ColumnElement[bool]:
+    """Whether a run completed and nothing of `medium` or above was found, except what somebody marked as expected.
+
+    `whatever` are types of anomalies that don't count.
+    """
     least = thresholds.SEVERITY_RANK[thresholds.KEEPS_OUT_OF_BASELINE]
     keeps_out = [severity for severity, rank in thresholds.SEVERITY_RANK.items() if rank >= least]
     return and_(
@@ -131,6 +135,7 @@ def went_well() -> ColumnElement[bool]:
             Anomaly.execution_id == Execution.id,
             Anomaly.severity.in_(keeps_out),
             Anomaly.status != "expected",
+            Anomaly.type.not_in(whatever),
         ),
     )
 

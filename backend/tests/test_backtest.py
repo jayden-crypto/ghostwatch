@@ -72,6 +72,18 @@ def test_a_run_is_good_as_it_is_for_the_baseline(
     assert (result["good"]["runs"], result["other"]["runs"]) == ((1, 0) if good else (0, 1))
 
 
+def test_a_limit_does_not_look_harmless_because_it_flagged_so_much(
+    db_client: TestClient, db_session: Session, agent: Agent
+) -> None:
+    """It has been observing, and every run over it has the anomaly `tool_limit`. Those may well be good runs."""
+    make_anomaly(db_session, run_with(db_session, agent, {"amount": 150}), type="tool_limit", severity="high")
+    worse = run_with(db_session, agent, {"amount": 150})
+    make_anomaly(db_session, worse, type="tool_limit", severity="high")
+    make_anomaly(db_session, worse, type="outcome_mismatch", severity="critical")
+    result = backtest(db_client, agent, 100)
+    assert (result["good"]["blocked"], result["other"]["blocked"]) == (1, 1)
+
+
 @pytest.mark.parametrize(
     ("value", "blocked", "not_checked"),
     [
