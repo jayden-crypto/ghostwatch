@@ -243,6 +243,13 @@ export interface LimitBacktest {
   runs: { execution_id: ID; started_at: Timestamp; good: boolean; blocked: number; highest: number | null }[];
 }
 
+/** GET /executions/{execution_id}/limit-suggestions. `reason` says why there is none. */
+export interface LimitSuggestions {
+  /** `code` goes into `@gw.tool(limits=[...])`. `observed` is null for a number that JavaScript can't hold. */
+  suggestions: { step_id: ID; observed: number | null; code: string; backtest: LimitBacktest }[];
+  reason: "no_numbers" | "too_few_good_runs" | "nothing_unusual" | null;
+}
+
 // ── §4 Executions ───────────────────────────────────────────────────────────
 
 export interface ExecutionSummary {

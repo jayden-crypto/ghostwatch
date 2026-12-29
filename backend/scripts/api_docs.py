@@ -611,6 +611,32 @@ A new step event after the execution has ended:
 
 ## Traces
 
+### `GET /executions/{execution_id}/limit-suggestions`
+
+Limits that would have stopped a call of this run and none of the agent's earlier good runs. It only reads. It looks at every
+number that a tool got as an argument in this run, and compares it with the highest one in the good runs, which are the same
+as in the backtest of an agent.
+
+Each of the `suggestions` has these fields:
+
+- `step_id` is the call with the highest value, and `observed` that value.
+- `code` is the limit for the tool, such as `gw.max_value("amount", 189)`: the highest value of a good run.
+- `backtest` is what `GET /agents/{agent_id}/backtest` answers for that limit.
+
+Without a suggestion the list is empty, and `reason` says why. It is null otherwise.
+
+| `reason` | Meaning |
+|---|---|
+| `no_numbers` | No tool of this run got a number as an argument of its own |
+| `too_few_good_runs` | For each of its numbers, fewer than 5 earlier good runs had one in the same place |
+| `nothing_unusual` | No number was higher than in the good runs, so no limit would have separated this run from them |
+
+A bad run that raised no anomaly counts as a good one. So the backtest of its own suggestion lists this run among the good
+ones, and a second run with the same number gets no suggestion.
+
+A suggestion doesn't say that the number is why the run went wrong. An invoice number that goes up all the time looks the
+same. Only the first 20 arguments of a run are compared.
+
 ### `GET /executions/{execution_id}/trace`
 
 The execution, its steps as a flat list sorted by `ordinal`, the anomalies raised on it, and `event_count`.

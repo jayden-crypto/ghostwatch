@@ -4,8 +4,8 @@ from typing import Annotated
 
 from pydantic import StringConstraints
 
-from app.schemas.common import AgentId, ContractModel, ExecutionId, IngestedModel, Json, Timestamp
-from app.schemas.enums import AgentHealth
+from app.schemas.common import AgentId, ContractModel, ExecutionId, IngestedModel, Json, StepId, Timestamp
+from app.schemas.enums import AgentHealth, LimitSuggestionReason
 from app.schemas.executions import ExecutionSummary
 
 Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]+$", max_length=100)]
@@ -66,6 +66,20 @@ class LimitBacktest(ContractModel):
     good: BacktestGroup
     other: BacktestGroup
     runs: list[BacktestRun]
+
+
+class LimitSuggestion(ContractModel):
+    """A limit that would have stopped a call of this run, and no call of the earlier good runs."""
+
+    step_id: StepId  # the call with the highest value
+    observed: float | None  # that value; null if it is beyond what JSON readers take
+    code: str  # for `@gw.tool(limits=[...])`
+    backtest: LimitBacktest
+
+
+class LimitSuggestions(ContractModel):
+    suggestions: list[LimitSuggestion]
+    reason: LimitSuggestionReason | None  # why there is none; null if there is one
 
 
 class AgentUpsert(IngestedModel):

@@ -33,6 +33,7 @@ NO_KEY: set[tuple[str, str]] = {
     ("GET", "/executions/{execution_id}/control/changes"),
     ("GET", "/executions/{execution_id}/events"),
     ("GET", "/executions/{execution_id}/interventions"),
+    ("GET", "/executions/{execution_id}/limit-suggestions"),
     ("GET", "/executions/{execution_id}/presence"),
     ("POST", "/executions/{execution_id}/replay"),
     ("GET", "/executions/{execution_id}/share-links"),
