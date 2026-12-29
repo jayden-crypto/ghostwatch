@@ -142,6 +142,8 @@
   }
   body {
     @apply bg-background text-13 text-foreground;
+    /* Names, errors and URLs from agents can be one long word: it breaks rather than leaving its box. */
+    overflow-wrap: break-word;
   }
   /* One focus treatment everywhere: a 2 px ring in the running blue. */
   :focus-visible {

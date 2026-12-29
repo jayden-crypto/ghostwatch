@@ -30,7 +30,7 @@ export function TraceHeader({ execution, live }: { execution: ExecutionDetail; l
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-xl font-semibold tracking-tight">
+            <h1 className="text-xl font-semibold tracking-tight wrap-anywhere">
               <Link href={`/agents/${execution.agent_id}`} className="rounded-sm underline-offset-4 hover:underline">
                 {execution.agent_name}
               </Link>
