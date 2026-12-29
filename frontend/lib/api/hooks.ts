@@ -10,7 +10,7 @@
  * Polling stops by itself when the status is terminal.
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { awaitsLateEvents, isTimeoutAt, lateEventsOf, type LateEvents } from "@/lib/trace/late";
 import { useNow } from "@/lib/use-now";
@@ -106,6 +106,15 @@ export const useExecutions = (params: ExecutionListParams = {}, options: { enabl
     enabled: options.enabled,
     refetchInterval: pollEvery(options.refetchInterval),
   });
+
+/**
+ * The runs that are still going, for cards that only know a run's id. One request, however many cards ask.
+ * Undefined while that isn't known. With more than 200 running, some are missing here, and the API still refuses.
+ */
+export function useRunningExecutionIds(enabled: boolean): ReadonlySet<ID> | undefined {
+  const { data } = useExecutions({ status: ["running"], limit: 200 }, { enabled, refetchInterval: LIST_POLL_MS });
+  return useMemo(() => data && new Set(data.items.map((execution) => execution.id)), [data]);
+}
 
 export const useExecution = (id: ID) => useQuery({ queryKey: keys.execution(id), queryFn: () => api.getExecution(id) });
 

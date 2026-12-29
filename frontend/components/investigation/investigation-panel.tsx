@@ -87,7 +87,7 @@ export function InvestigationPanel({ executionId, steps }: { executionId: ID; st
       <EmptyState
         icon={FileSearch}
         title="This execution has not been investigated"
-        description="Investigations start automatically when a run fails, times out, or raises a high or critical anomaly. You can start one for any finished run."
+        description="Every failed or timed-out run is investigated automatically. So is a completed run with a high or critical anomaly, unless the agent's last investigated run had the same problems. You can start one for any finished run."
         action={
           <>
             <Button variant="outline" size="sm" disabled={create.isPending} onClick={() => create.mutate({})}>
