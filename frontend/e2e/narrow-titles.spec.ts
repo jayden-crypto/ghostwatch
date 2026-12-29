@@ -1,0 +1,28 @@
+import { expect, test } from "@playwright/test";
+
+/**
+ * A narrow window, such as a laptop zoomed in to 250%: the buttons beside a page's title go below it. They
+ * used to push it together until nothing was left of it.
+ */
+test.use({ viewport: { width: 480, height: 800 } });
+
+for (const path of [
+  "/",
+  "/executions",
+  "/agents",
+  "/agents/agt_00000000000000000000000000000001",
+  "/anomalies",
+  "/investigations",
+  "/investigations/exe_0000000000000000000000000000000a",
+  "/replays",
+  "/replays/rpl_00000000000000000000000000000001",
+]) {
+  test(`the title of ${path} has room for its words`, async ({ page }) => {
+    await page.goto(path);
+    const title = page.getByRole("heading", { level: 1 });
+    await expect(title).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('main [data-slot="skeleton"]')).toHaveCount(0, { timeout: 15_000 });
+    const [shown, needed] = await title.evaluate((element) => [element.clientWidth, element.scrollWidth]);
+    expect(shown).toBeGreaterThanOrEqual(needed);
+  });
+}
