@@ -131,7 +131,7 @@ test("the longest names stay on a phone's screen, wherever they are shown", asyn
   for (const page of [ann, ben]) {
     // The page clips what is too wide, so nothing scrolls sideways: look at the names and buttons themselves.
     const cut = await page.locator("main bdi, main button").evaluateAll((all) =>
-      all.filter((one) => one.getBoundingClientRect().right > window.innerWidth).map((one) => one.textContent),
+      all.filter((one) => !one.closest(".sr-only") && one.getBoundingClientRect().right > window.innerWidth).map((one) => one.textContent),
     );
     expect(cut).toEqual([]);
   }
