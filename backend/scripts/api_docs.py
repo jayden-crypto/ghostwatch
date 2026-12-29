@@ -556,6 +556,8 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
   - `seen`: the check found something. `expected` is what a successful call leads to, `observed` what is there.
   - `nothing`: the check found nothing. `expected` is optional.
   - `no_answer`: with the `reason` `error` (then `error` says what went wrong), `timeout` or `not_run`.
+  Values are the same if their JSON is. The order of a list counts, and the rounding error of a sum of floats (below 1e-9)
+  doesn't.
 
   The backend compares, and the step's `outcome` in the trace has the result. Both values are stored, so they should not
   hold more personal data than needed. A check has to come before the run's terminal event. With the Python SDK, a tool
