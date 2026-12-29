@@ -1,6 +1,8 @@
 """Contract §8 stale_execution: a running execution that stops sending events is timed out by the sweeper."""
 
 import asyncio
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -10,7 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.models import Anomaly, Event, Execution, Step
 from app.services import ingest
-from app.sweeper import end_replays_that_never_started, run_sweeper, sweep_stale_executions
+from app.services.anomaly import engine as anomaly_engine
+from app.sweeper import (
+    check_running_executions,
+    end_replays_that_never_started,
+    run_sweeper,
+    sweep_stale_executions,
+)
 from tests import events as ev
 from tests.events import new_step_id, post_events
 from tests.factories import T0, make_agent, make_execution, make_replay
@@ -237,7 +245,7 @@ def test_the_sweeper_loop_survives_a_failed_pass_and_stops_when_asked() -> None:
     async def scenario() -> None:
         stop = asyncio.Event()
 
-        def sweep() -> None:
+        def sweep(stopping: object) -> None:
             calls.append(len(calls) + 1)
             if len(calls) == 1:
                 raise RuntimeError("database is down")
@@ -256,7 +264,7 @@ def test_the_first_sweep_waits_one_interval() -> None:
 
     async def scenario() -> tuple[int, int]:
         stop, calls = asyncio.Event(), []
-        loop = asyncio.create_task(run_sweeper(0.2, stop, lambda: calls.append(1)))
+        loop = asyncio.create_task(run_sweeper(0.2, stop, calls.append))
         await asyncio.sleep(0.05)
         before = len(calls)
         await asyncio.sleep(0.3)
@@ -278,3 +286,70 @@ def test_the_sweeper_loop_stops_promptly_during_a_long_wait() -> None:
         return loop.time() - started
 
     assert asyncio.run(scenario()) < 2
+
+
+def test_a_sweep_can_ask_whether_it_should_stop() -> None:
+    async def scenario() -> list[bool]:
+        stop, answers = asyncio.Event(), []
+        loop = asyncio.get_running_loop()
+
+        def sweep(stopping: Callable[[], bool]) -> None:
+            answers.append(stopping())
+            loop.call_soon_threadsafe(stop.set)
+            deadline = time.monotonic() + 5
+            while not stopping() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            answers.append(stopping())
+
+        await asyncio.wait_for(run_sweeper(0.01, stop, sweep), timeout=6)
+        return answers
+
+    assert asyncio.run(scenario()) == [False, True]
+
+
+def stop_after(count: int) -> Callable[[], bool]:
+    """Says no `count` times, then yes."""
+    asked = iter([False] * count)
+    return lambda: next(asked, True)
+
+
+def test_a_sweep_that_is_told_to_stop_leaves_the_rest_for_later(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = [running(db_session, idle_ms=400_000) for _ in range(3)]
+    checked = []
+    monkeypatch.setattr(anomaly_engine, "evaluate_running", lambda session, id: checked.append(id) or [])
+    check_running_executions(db_session, stopping=stop_after(2))
+    assert len(checked) == 2
+    assert sweep_stale_executions(db_session, NOW, stop_after(1)) == 1
+    assert sorted(run.status for run in runs) == ["running", "running", "timed_out"]
+
+
+def test_a_run_is_only_checked_again_once_it_has_sent_something_new(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet, busy, failing = (running(db_session, idle_ms=1000) for _ in range(3))
+    checked: list[str] = []
+
+    def evaluate(session: Session, execution_id: str) -> list[Anomaly]:
+        checked.append(execution_id)
+        if execution_id == failing.id:
+            raise RuntimeError("boom")
+        return []
+
+    monkeypatch.setattr(anomaly_engine, "evaluate_running", evaluate)
+    seen: dict[str, datetime] = {}
+    db_session.commit()
+    check_running_executions(db_session, seen)
+    assert sorted(checked) == sorted([quiet.id, busy.id, failing.id])
+
+    busy.last_event_at = NOW
+    db_session.commit()
+    checked.clear()
+    check_running_executions(db_session, seen)
+    assert sorted(checked) == sorted([busy.id, failing.id])  # a check that went wrong is made again
+
+    quiet.status = "completed"
+    db_session.commit()
+    check_running_executions(db_session, seen)
+    assert seen.keys() == {busy.id}  # what has ended isn't remembered
