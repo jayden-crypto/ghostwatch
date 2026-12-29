@@ -228,7 +228,10 @@ export function ControlBar({
         <h2 className="font-medium">Control</h2>
         {!ended && <ControlStateBadge state={state} />}
         <p className="text-fg-muted">
-          {standing === "in_control" ? (
+          {ended ? (
+            // Now it is whoever had it last. Null can also mean that their link has ended since, so that says nothing.
+            control.controller && <>{standing === "in_control" ? "You" : nameOf(control.controller)} had control last.</>
+          ) : standing === "in_control" ? (
             <>You have control.</>
           ) : control.controller ? (
             <>{nameOf(control.controller)} has control.</>
