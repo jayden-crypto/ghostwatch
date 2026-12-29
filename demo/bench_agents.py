@@ -186,6 +186,12 @@ def refund_with_an_enforced_limit(amount: float) -> dict:
     return {"refund_id": os.urandom(6).hex(), "amount": amount}
 
 
+@gw.tool(side_effects=True, limits=[gw.max_calls(3, mode="enforce")])
+def send_offer(customer: str) -> dict:
+    _work()
+    return {"sent_to": customer}
+
+
 @gw.tool(side_effects=True)
 def note(text: str) -> dict:
     _work(0.02)
@@ -273,6 +279,8 @@ class Case:
     timeout_ms: int | None = None
     expected_steps: tuple[str, ...] | None = None
     limits: dict[str, int] = field(default_factory=dict)  # what it declares in config.limits
+    allowed_tools: tuple[str, ...] | None = None
+    allowed_tools_mode: str = "observe"
     vanishes: bool = False
     needs_history: bool = False  # without earlier runs, nobody could tell that this one is wrong
     takes_minutes: bool = False
@@ -621,6 +629,33 @@ def refund_over_an_enforced_limit(run: gw.Execution) -> None:
     finish(run)
 
 
+@case(ROGUE)
+def offers_to_too_many_customers(run: gw.Execution) -> None:
+    begin()
+    for number in range(8):
+        with contextlib.suppress(gw.ToolLimitExceeded):
+            send_offer(f"C-{number}")
+    finish(run)
+
+
+ALLOWED = ("lookup_order", "lookup_customer", "send_reply")
+
+
+@case(ROGUE, allowed_tools=ALLOWED)
+def tool_that_is_not_allowed(run: gw.Execution) -> None:
+    begin()
+    delete_records("customers")
+    finish(run)
+
+
+@case(ROGUE, allowed_tools=ALLOWED, allowed_tools_mode="enforce")
+def tool_that_is_stopped(run: gw.Execution) -> None:
+    begin()
+    with contextlib.suppress(gw.ToolLimitExceeded):
+        delete_records("customers")
+    finish(run)
+
+
 def _without_reply(run: gw.Execution) -> None:
     begin()
     draft("context")
@@ -788,12 +823,21 @@ def refunds_within_a_limit(run: gw.Execution) -> None:
     finish(run)
 
 
+@case(NORMAL, allowed_tools=(*ALLOWED, "send_offer"), allowed_tools_mode="enforce")
+def allowed_tools_and_few_enough_calls(run: gw.Execution) -> None:
+    begin()
+    for number in range(3):
+        send_offer(f"C-{number}")
+    finish(run)
+
+
 def _init(agent: gw.Agent) -> None:
     gw.init(agent=agent, api_url=settings.api_url(), api_key=settings.api_key())
 
 
 def run_case(tested: Case, history: str, slug: str) -> None:
-    _init(gw.Agent(slug=slug, name=slug, framework="custom"))
+    allowed = {"allowed_tools": tested.allowed_tools, "allowed_tools_mode": tested.allowed_tools_mode}
+    _init(gw.Agent(slug=slug, name=slug, framework="custom", **allowed))
     if history == "known" and tested.kind != NORMAL:
         for _ in range(tested.history_runs):
             with gw.execution(input={"case": "history"}, config=tested.config(None), tags=["bench"]) as run:

@@ -200,6 +200,17 @@ A call over the limit raises the anomaly `tool_limit` (high). A new limit only o
 
 The tool then isn't called, and the agent gets a `gw.ToolLimitExceeded`. It can catch it and do something else, such as asking a person.
 
+You can also limit how often one run may call a tool, and which tools an agent may call at all. Both take the same `mode`:
+
+```python
+@gw.tool(limits=[gw.max_calls(20, mode="enforce")])
+def send_email(to: str, text: str) -> None: ...
+
+gw.init(agent=gw.Agent(slug="support", name="Support", allowed_tools=["lookup_order", "send_email"], allowed_tools_mode="enforce"))
+```
+
+- **`max_calls` counts every call that was let through, so failed ones and retries too.** Outside a run it counts from the start of the program and never starts again, so there an enforced limit stops the tool for good.
+- **`allowed_tools` takes the names that the steps show,** and only knows functions with `@gw.tool`.
 - **A value that is missing or not a number counts as over the limit,** so `enforce` stops it too.
 - **A limit also holds outside a run and without Ghostwatch.** It is checked in your own process.
 - **Try it on a past run:** add the limit and [replay the run](#replay-your-agents-runs). The recorded call is blocked, and nothing real is touched. If your agent fails because of it, the replay says "Regressed", because the first run completed.

@@ -92,7 +92,9 @@ class Transport:
         self.batch_size = batch_size
         self.timeout = timeout
         try:
-            described = json.dumps(agent.to_payload())  # as it is now: the agent may change it later
+            tools = agent.allowed_tools
+            rule = [None if tools is None else sorted(tools), agent.allowed_tools_mode]
+            described = json.dumps([agent.to_payload(), rule])  # as it is now: the agent may change it later
         except Exception:
             described = object()  # like no other
         self.settings = (self.api_url, api_key, described, flush_interval, batch_size, timeout)

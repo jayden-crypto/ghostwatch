@@ -1,4 +1,4 @@
-"""Calls that went over a limit which the agent's code declares for a tool (`@gw.tool(limits=[...])`).
+"""Calls that went over a limit which the agent's code declares (`@gw.tool(limits=[...])`, `Agent(allowed_tools=[...])`).
 
 The SDK checks the limit before the call and writes what it found into the step's `metadata.limit`. With the mode
 `enforce` the call didn't run, with `observe` it did.
@@ -10,6 +10,12 @@ from typing import Any
 
 from app.models import Step
 
+REASONS = {
+    "max_value": ("over", "unreadable"),
+    "max_calls": ("over",),
+    "allowed_tools": ("not_allowed",),
+}
+
 SHOWN_CHARS = 40  # of a value inside a sentence
 
 
@@ -18,10 +24,10 @@ def limit_passed(step: Step) -> dict[str, Any] | None:
     limit = (step.metadata_ or {}).get("limit")
     if (
         isinstance(limit, dict)
-        and limit.get("kind") == "max_value"
-        and isinstance(limit.get("field"), str)
+        and isinstance(kind := limit.get("kind"), str)
+        and limit.get("reason") in REASONS.get(kind, ())
         and limit.get("mode") in ("observe", "enforce")
-        and limit.get("reason") in ("over", "unreadable")
+        and (kind != "max_value" or isinstance(limit.get("field"), str))
     ):
         return limit
     return None
@@ -42,6 +48,10 @@ def _shown(value: Any) -> str:
 
 def why(step: Step) -> str:
     limit = limit_passed(step)
+    if limit["kind"] == "allowed_tools":
+        return "it is not one of the agent's allowed tools"
+    if limit["kind"] == "max_calls":
+        return f"it is call {_shown(limit.get('value'))} of this run, and the limit is {_shown(limit.get('limit'))}"
     field, value, most = limit["field"][:SHOWN_CHARS], _shown(limit.get("value")), _shown(limit.get("limit"))
     if limit["reason"] == "over":
         return f"{field} is {value}, and its limit is {most}"
@@ -50,4 +60,8 @@ def why(step: Step) -> str:
 
 def what_happened(step: Step) -> str:
     """The end of a sentence that begins with the step."""
-    return f"{'was not run' if was_stopped(step) else 'ran, although it was over a limit'}: {why(step)}"
+    if was_stopped(step):
+        return f"was not run: {why(step)}"
+    if limit_passed(step)["kind"] == "allowed_tools":
+        return f"ran, although {why(step)}"
+    return f"ran, although it was over a limit: {why(step)}"
