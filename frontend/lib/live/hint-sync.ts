@@ -7,6 +7,8 @@
  *   broken stream. `hello` comes as soon as the stream opens, so a connect that hangs is given up sooner.
  * - A broken stream is reopened after RECONNECT_MS. After 2 failed reconnects it polls every POLL_MS
  *   and tries the stream again every STREAM_RETRY_MS; the first frame that arrives ends the polling.
+ *   It only says `polling` once a poll was answered: with nothing answering it is `offline`, and what the
+ *   page shows may be out of date.
  * - `EventSource` cannot see a 401, so a broken stream asks `/share/session`. A 401 there, or on a
  *   poll, means the link was revoked or expired.
  * - `resync()` is for a page that becomes visible again (a phone after a call): it reopens the stream
@@ -28,7 +30,10 @@ export type SyncMode =
   /** Waiting for the stream's first frame. */
   | "connecting"
   | "live"
+  /** The stream doesn't work, but polls are answered. */
   | "polling"
+  /** Neither the stream nor the newest poll got an answer. It goes on trying. */
+  | "offline"
   /** The run is terminal: the stream said `end`, or a poll saw a terminal status. */
   | "ended"
   /** The link was revoked or expired, or the session is gone. */
@@ -57,6 +62,9 @@ export function startHintSync({ api, onHint, onMode }: HintSyncOptions): HintSyn
   let silence: ReturnType<typeof setTimeout> | undefined;
   let reopen: ReturnType<typeof setTimeout> | undefined;
   let poller: ReturnType<typeof setInterval> | undefined;
+  /** Polls are numbered: one that hangs until its timeout says nothing once a later one is settled. */
+  let polls = 0;
+  let settled = 0;
 
   const setMode = (next: SyncMode) => {
     if (next === mode) return;
@@ -119,31 +127,39 @@ export function startHintSync({ api, onHint, onMode }: HintSyncOptions): HintSyn
   };
 
   const poll = () => {
+    const mine = ++polls;
+    /** The newest settled poll says whether anything answers, as long as the page depends on polls. */
+    const settle = (next: "polling" | "offline") => {
+      if (mine < settled) return;
+      settled = mine;
+      if (!finished && poller !== undefined) setMode(next);
+    };
     api.hint().then(
       (hint) => {
         if (finished) return;
         onHint(hint);
         if (hint.execution_status !== "running") finish("ended");
+        else settle("polling");
       },
       (error: unknown) => {
         if (isUnauthorized(error)) finish("revoked");
         // Anything else (an outage, a timeout) is tried again on the next tick.
+        else settle("offline");
       },
     );
   };
 
   const startPolling = () => {
     if (poller !== undefined) return;
-    setMode("polling");
-    poll();
     poller = setInterval(poll, POLL_MS);
+    poll();
   };
 
   function broke() {
     if (finished) return;
     dropStream();
     failures += 1;
-    // Not live any more; polling, if it starts, says so below.
+    // Not live any more; polling, if it starts and is answered, says so.
     if (mode === "live") setMode("connecting");
     // EventSource can't tell a revoked link from an outage.
     api.session().catch((error: unknown) => {
