@@ -199,7 +199,7 @@ SHARE_GATEWAY_URL=http://127.0.0.1:8002
 Then start both, each in its own terminal, after `npm run build`:
 
 ```bash
-cd backend && uv run uvicorn app.share_gateway:app --port 8002
+cd backend && uv run uvicorn app.share_gateway:app --port 8002 --timeout-graceful-shutdown 3
 ```
 ```bash
 cd frontend && npm run start:share
