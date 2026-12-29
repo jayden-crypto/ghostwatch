@@ -8,6 +8,7 @@ show the schema-change failure and the ghost-completion run. A demo replay worke
 fix must be running against the same server (`cd demo && uv run python replay.py worker --fixed`):
 the replay example is a real replay of that failure, run by the demo agent's own code. The share
 gateway must be running on the same database (`uv run uvicorn app.share_gateway:app --port 8002`).
+The backtest example needs earlier runs of the Refund Desk (`cd demo && uv run python share_demo.py`).
 
 The script makes a few real writes: it re-registers the research-assistant agent, records two
 short executions, shares one of them and steers it, requests one sandbox replay, and acknowledges
@@ -220,6 +221,8 @@ def build() -> str:
     failed = first("/executions?status=failed&is_replay=false&q=Research&limit=1")
     ghost = first("/anomalies?type=ghost_completion&limit=1")
     research = first("/agents?q=research-assistant")
+    refund_desk = first("/agents?q=refund-desk")
+    limit = "tool_name=issue_refund&field=amount&max_value=100"
 
     started_at = datetime.now(UTC) - timedelta(seconds=2)
 
@@ -301,6 +304,7 @@ def build() -> str:
         "health": example("GET", "/health"),
         "register": register,
         "agents": example("GET", "/agents?health=failing,degraded&sort=name"),
+        "backtest": example("GET", f"/agents/{refund_desk['id']}/backtest?{limit}", keep=2),
         "create": create,
         "ingest": example("POST", events_path, body=events, auth=True, keep=3),
         "ingest_again": example("POST", events_path, body=events, auth=True, keep=3),
@@ -465,6 +469,29 @@ every start. On an update, fields left out keep their stored value; an explicit 
 ### `GET /agents/{agent_id}`
 
 One agent, in the same shape as a list item. `404` if unknown.
+
+### `GET /agents/{agent_id}/backtest`
+
+What a limit such as `gw.max_value("amount", 100)` would have done to the agent's stored runs. It only reads, and it says
+nothing about how the agent would have reacted to a call that was stopped.
+
+| Query | Notes |
+|---|---|
+| `tool_name` | Required. The tool, as its steps name it |
+| `field` | Required. The argument that is limited, by its name in the step's `input` |
+| `max_value` | Required. The highest value it may have |
+
+{{backtest}}
+
+- `good` are the runs that completed without an anomaly of `medium` severity or above, except ones marked as `expected`.
+  `other` are the rest. Replays and runs that are still going are left out. A limit that fits blocks nothing in `good`.
+- `blocked` counts calls with a higher value, and calls whose value is `null`, true or false, a list or an object: a limit
+  stops those too.
+- `not_checked` counts calls whose value can't be told from what is stored. The input was over 64 KB, or it has no such
+  field, or the value is text. Text would be stopped, but a Python `Decimal` is stored as text as well.
+- `highest` is null if no call had a number, or if the number is too large for a 64-bit float.
+- `runs` lists the runs with a blocked call, the good ones first and then the newest, at most 50. The groups count all.
+- A tool that was never called gives zeros, not an error.
 
 ## Executions
 

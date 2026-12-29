@@ -23,6 +23,7 @@ NEEDS_KEY: set[tuple[str, str]] = {
 NO_KEY: set[tuple[str, str]] = {
     ("GET", "/agents"),
     ("GET", "/agents/{agent_id}"),
+    ("GET", "/agents/{agent_id}/backtest"),
     ("GET", "/anomalies"),
     ("GET", "/anomalies/{anomaly_id}"),
     ("PATCH", "/anomalies/{anomaly_id}"),

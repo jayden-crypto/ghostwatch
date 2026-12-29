@@ -222,6 +222,27 @@ export interface Agent {
   stats: AgentStats;
 }
 
+/** The calls of one tool in some of the agent's runs, and what the limit would have done to them. */
+export interface BacktestGroup {
+  runs: number;
+  calls: number;
+  blocked: number;
+  not_checked: number;
+  runs_blocked: number;
+  highest: number | null;
+}
+
+/** GET /agents/{agent_id}/backtest: what `gw.max_value(field, max_value)` would have done to the stored runs. */
+export interface LimitBacktest {
+  tool_name: string;
+  field: string;
+  max_value: number;
+  good: BacktestGroup;
+  other: BacktestGroup;
+  /** Runs with a blocked call, at most 50, good ones first. `good.runs_blocked + other.runs_blocked` is the total. */
+  runs: { execution_id: ID; started_at: Timestamp; good: boolean; blocked: number; highest: number | null }[];
+}
+
 // ── §4 Executions ───────────────────────────────────────────────────────────
 
 export interface ExecutionSummary {
