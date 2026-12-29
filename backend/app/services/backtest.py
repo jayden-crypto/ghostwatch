@@ -2,11 +2,10 @@
 
 import json
 import math
-from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Numeric, case, cast, false, func, or_, select, true
+from sqlalchemy import ColumnElement, Numeric, and_, case, cast, false, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.orm import Session
 
@@ -26,23 +25,32 @@ MAX_RUNS = 50  # listed one by one
 MAX_ARGUMENTS = 20  # of one run that are compared with the good runs
 
 
+def _finished_calls(agent_id: str) -> list[ColumnElement[bool]]:
+    return [
+        Execution.agent_id == agent_id,
+        Execution.replay_of.is_(None),
+        Execution.status.in_(TERMINAL_STATUSES),
+        Step.type == "tool_call",
+    ]
+
+
+def _good() -> ColumnElement[bool]:
+    """Whether a run is a good one here, which one that is only flagged by a limit (`tool_limit`) is as well.
+
+    Otherwise a limit that is too low and has been observing for a while would look harmless, because it had flagged all
+    the runs that speak against it.
+    """
+    return went_well(whatever=["tool_limit"])
+
+
 def backtest_max_value(
-    session: Session,
-    agent: Agent,
-    *,
-    tool_name: str,
-    field: str,
-    limit: Decimal,
-    before: datetime | None = None,
+    session: Session, agent: Agent, *, tool_name: str, field: str, limit: Decimal
 ) -> LimitBacktest:
-    """Counts every call that the agent made, also those that failed. `before` leaves out the runs from then on.
+    """Counts every call that the agent made, also those that failed.
 
     The SDK stops a value that is not a number as well, and so does this. But some calls can't be told from what is
     stored: an input above 64 KB is only stored as a preview, a Decimal is stored as text, and an argument may be
     stored under another name than the limit knows it by.
-
-    A run that is only flagged by a limit (`tool_limit`) is a good one here. Otherwise a limit that is too low and has been
-    observing for a while would look harmless, because it had flagged all the runs that speak against it.
     """
     value = Step.input[field]
     kind = func.jsonb_typeof(value)  # null if the input has no such field
@@ -51,7 +59,7 @@ def backtest_max_value(
         select(
             Step.execution_id,
             Execution.started_at,
-            went_well(whatever=["tool_limit"]).label("good"),
+            _good().label("good"),
             number.label("number"),
             or_(
                 func.coalesce(number > limit, false()), kind.in_(["null", "boolean", "array", "object"])
@@ -59,14 +67,7 @@ def backtest_max_value(
             or_(kind.is_(None), kind == "string").label("not_checked"),
         )
         .join(Execution, Execution.id == Step.execution_id)
-        .where(
-            Execution.agent_id == agent.id,
-            Execution.started_at < before if before else true(),
-            Execution.replay_of.is_(None),
-            Execution.status.in_(TERMINAL_STATUSES),
-            Step.type == "tool_call",
-            Step.tool_name == tool_name,
-        )
+        .where(*_finished_calls(agent.id), Step.tool_name == tool_name)
         .subquery()
     )
     runs = (
@@ -160,21 +161,47 @@ def suggest_limits(session: Session, execution: Execution) -> LimitSuggestions:
         .limit(MAX_ARGUMENTS)
     ).all()
 
+    if not numbers:
+        return LimitSuggestions(suggestions=[], reason="no_numbers")
+
+    # Only earlier runs. One that did something bad unnoticed counts as good, and would hide its own number.
+    columns: list[ColumnElement[Any]] = []
+    for tool_name, field, _, _ in numbers:
+        given = Step.input[field]
+        good_number = case(
+            (
+                and_(Step.tool_name == tool_name, func.jsonb_typeof(given) == "number"),
+                cast(given.astext, Numeric),
+            )
+        )
+        columns += [
+            func.max(good_number),
+            func.count(case((good_number.is_not(None), Step.execution_id)).distinct()),
+        ]
+    earlier = session.execute(
+        select(*columns)
+        .join(Execution, Execution.id == Step.execution_id)
+        .where(
+            *_finished_calls(execution.agent_id),
+            Step.tool_name.in_({row.tool_name for row in numbers}),
+            Execution.started_at < execution.started_at,
+            _good(),
+        )
+    ).one()
+
     agent = session.get_one(Agent, execution.agent_id)
     suggestions = []
     compared = 0
-    for tool_name, field, highest, step_id in numbers:
-        # Only earlier runs. One that did something bad unnoticed counts as good, and would hide its own number.
-        good = backtest_max_value(
-            session, agent, tool_name=tool_name, field=field, limit=highest, before=execution.started_at
-        ).good
-        if good.runs < MIN_BASELINE_RUNS or good.highest is None:
+    for (tool_name, field, highest, step_id), limit, runs in zip(
+        numbers, earlier[::2], earlier[1::2], strict=True
+    ):
+        if runs < MIN_BASELINE_RUNS or _as_float(limit) is None:
             continue
         compared += 1
-        limit = Decimal(repr(good.highest))
         if highest <= limit:
             continue
-        shown = int(limit) if limit == int(limit) else good.highest
+        # As it is stored: a float would round a large whole number, and the limit might stop the run it is from.
+        shown = int(limit) if limit == int(limit) else limit
         suggestions.append(
             LimitSuggestion(
                 step_id=step_id,
@@ -185,7 +212,7 @@ def suggest_limits(session: Session, execution: Execution) -> LimitSuggestions:
         )
     reason = None
     if not suggestions:
-        reason = "nothing_unusual" if compared else "too_few_good_runs" if numbers else "no_numbers"
+        reason = "nothing_unusual" if compared else "too_few_good_runs"
     return LimitSuggestions(suggestions=suggestions, reason=reason)
 
 

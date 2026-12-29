@@ -253,6 +253,30 @@ def test_the_suggested_limit_stops_no_good_run(
     assert (found["code"], found["observed"], found["backtest"]["good"]["blocked"]) == (code, None, 0)
 
 
+def test_a_whole_number_that_no_float_can_hold(
+    db_client: TestClient, db_session: Session, agent: Agent
+) -> None:
+    highest = 2**53 + 1
+    good_runs(db_session, agent, *[{"amount": highest}] * 5)
+    same = run_with(db_session, agent, {"amount": highest}, status="failed")
+    assert suggestions(db_client, same)["reason"] == "nothing_unusual"
+    (found,) = suggestions(db_client, run_with(db_session, agent, {"amount": highest + 1}, status="failed"))[
+        "suggestions"
+    ]
+    assert found["code"] == f'gw.max_value("amount", {highest})'
+    assert found["backtest"]["good"]["blocked"] == 0
+
+
+def test_good_runs_without_the_argument_say_nothing_about_it(
+    db_client: TestClient, db_session: Session, agent: Agent
+) -> None:
+    good_runs(db_session, agent, {"amount": 10, "discount": 5}, *[{"amount": 10}] * 4)
+    bad = run_with(db_session, agent, {"amount": 10, "discount": 6}, status="failed")
+    assert suggestions(db_client, bad)["reason"] == "nothing_unusual"  # `amount` could be compared
+    only = run_with(db_session, agent, {"discount": 6}, status="failed")
+    assert suggestions(db_client, only)["reason"] == "too_few_good_runs"
+
+
 def test_suggestions_for_an_unknown_run(db_client: TestClient) -> None:
     path = "/api/v1/executions/exe_00000000000000000000000000000000/limit-suggestions"
     assert db_client.get(path).status_code == 404

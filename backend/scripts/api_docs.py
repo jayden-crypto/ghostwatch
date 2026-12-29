@@ -628,7 +628,7 @@ Without a suggestion the list is empty, and `reason` says why. It is null otherw
 | `reason` | Meaning |
 |---|---|
 | `no_numbers` | No tool of this run got a number as an argument of its own |
-| `too_few_good_runs` | Fewer than 5 earlier good runs called such a tool |
+| `too_few_good_runs` | For each of its numbers, fewer than 5 earlier good runs had one in the same place |
 | `nothing_unusual` | No number was higher than in the good runs, so no limit would have separated this run from them |
 
 A bad run that raised no anomaly counts as a good one. So the backtest of its own suggestion lists this run among the good
