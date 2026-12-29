@@ -50,4 +50,4 @@ def why(step: Step) -> str:
 
 def what_happened(step: Step) -> str:
     """The end of a sentence that begins with the step."""
-    return f"{'was not run' if was_stopped(step) else 'ran, although it was over a limit'}: {why(step)}"
+    return f"{'was not run' if was_stopped(step) else 'went over a limit that only observes'}: {why(step)}"
