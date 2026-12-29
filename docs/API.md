@@ -25,8 +25,10 @@ Base URL: `http://localhost:8000/api/v1`.
 To let people join a run, start the share gateway next to it (see Share API):
 
 ```bash
-cd backend && uv run uvicorn app.share_gateway:app --port 8002
+cd backend && uv run uvicorn app.share_gateway:app --port 8002 --timeout-graceful-shutdown 3
 ```
+
+Without the last option, Ctrl+C doesn't stop it while somebody is watching a run.
 
 ## Conventions
 
