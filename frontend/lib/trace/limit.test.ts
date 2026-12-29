@@ -10,7 +10,7 @@ const passed = (limit: Json) => limitPassed({ metadata: { limit } });
 describe("limitPassed", () => {
   it.each<[Json, string, boolean, string]>([
     [over, "This call was not run: amount is 50000, and its limit is 189.", true, "over limit"],
-    [{ ...over, mode: "observe" }, "This call ran, although it was over a limit: amount is 50000, and its limit is 189.", false, "over limit"],
+    [{ ...over, mode: "observe" }, "This call went over a limit that only observes: amount is 50000, and its limit is 189.", false, "over limit"],
     [{ ...over, value: "lots", reason: "unreadable" }, 'This call was not run: amount has to be a number of at most 189, and it is "lots".', true, "over limit"],
     [{ ...over, kind: "max_calls", field: null, limit: 3, value: 4 }, "This call was not run: it is call 4 of this run, and the limit is 3.", true, "over limit"],
     [
@@ -21,7 +21,7 @@ describe("limitPassed", () => {
     ],
     [
       { ...over, kind: "allowed_tools", field: null, limit: ["search"], value: "refund", reason: "not_allowed", mode: "observe" },
-      "This call ran, although it is not one of the agent's allowed tools.",
+      "This tool was called, although it is not one of the agent's allowed tools.",
       false,
       "not allowed",
     ],

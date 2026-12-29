@@ -94,7 +94,7 @@ describe("StepInspector", () => {
   it("says that a limit stopped a call, or only noticed it", () => {
     const observed = overLimit.steps.find((step) => step.metadata.limit)!;
     const { unmount } = inspector(observed, "overview");
-    expect(screen.getByText("This call ran, although it was over a limit: total is 5600, and its limit is 5000.")).toBeInTheDocument();
+    expect(screen.getByText("This call went over a limit that only observes: total is 5600, and its limit is 5000.")).toBeInTheDocument();
     expect(screen.getAllByText("Completed").length).toBeGreaterThan(0);
     unmount();
 

@@ -2,7 +2,7 @@
  * A call that went over a limit which the agent's code declares (docs/API.md, `tool_limit`).
  *
  * The SDK writes what it found into the step's `metadata.limit`. With the mode `enforce` the call didn't run, with
- * `observe` it did. The words are the same as in the backend's `services/anomaly/limits.py`.
+ * `observe` the limit didn't stop it. The words are the same as in the backend's `services/anomaly/limits.py`.
  */
 import type { Json, Step } from "@/lib/api/types";
 import { isJsonObject } from "@/lib/json";
@@ -44,10 +44,11 @@ export function limitPassed(step: Pick<Step, "metadata">): LimitPassed | null {
   else why = `${short(field)} has to be a number of at most ${most}, and it is ${value}`;
 
   const stopped = mode === "enforce";
-  const ran = kind === "allowed_tools" ? `although ${why}` : `although it was over a limit: ${why}`;
+  // Not "it ran": the SDK checks the limit first, and a pause or a replay may still have kept the call from running.
+  const observed = kind === "allowed_tools" ? `This tool was called, although ${why}.` : `This call went over a limit that only observes: ${why}.`;
   return {
     stopped,
     tag: kind === "allowed_tools" ? "not allowed" : "over limit",
-    sentence: stopped ? `This call was not run: ${why}.` : `This call ran, ${ran}.`,
+    sentence: stopped ? `This call was not run: ${why}.` : observed,
   };
 }
