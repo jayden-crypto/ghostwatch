@@ -218,7 +218,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
                         className="absolute inset-y-0 flex items-center"
                         style={{ left: `${bar.left}%`, width: `max(2px, ${bar.width}%)` }}
                       >
-                        <span className={cn("h-2.5 w-full rounded-[2px]", BAR_TONE[step.status] ?? BAR_TONE.completed)} />
+                        <span data-bar className={cn("h-2.5 w-full rounded-[2px]", BAR_TONE[step.status] ?? BAR_TONE.completed)} />
                         <span
                           className={cn(
                             "num pointer-events-none absolute whitespace-nowrap font-mono text-[11px]",

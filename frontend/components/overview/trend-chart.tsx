@@ -42,7 +42,7 @@ function BucketTooltip({ point, bucket }: { point: TimeseriesPoint | undefined; 
         {SERIES.map((series) => (
           <div key={series.key} className="flex items-center justify-between gap-6">
             <dt className="flex items-center gap-1.5 text-fg-muted">
-              <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ background: series.color }} />
+              <span aria-hidden="true" className="size-2 rounded-[2px] forced-color-adjust-none" style={{ background: series.color }} />
               {series.label}
             </dt>
             <dd className="num font-mono">{formatCount(point[series.key])}</dd>
@@ -70,7 +70,7 @@ export function TrendChart({ data }: { data: StatsTimeseries }) {
       <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-muted">
         {SERIES.map((series) => (
           <span key={series.key} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ background: series.color }} />
+            <span aria-hidden="true" className="size-2 rounded-[2px] forced-color-adjust-none" style={{ background: series.color }} />
             {series.label}
           </span>
         ))}

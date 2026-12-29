@@ -208,3 +208,57 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Windows high-contrast mode replaces every background colour and removes every shadow. What the app shows only
+ * with those is drawn with the system's own colours here. Outside any layer, so that it wins over the utilities.
+ */
+@media (forced-colors: active) {
+  :focus-visible:not(main) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  [data-slot="dialog-content"],
+  [data-slot="popover-content"],
+  [data-slot="select-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="tooltip-content"] {
+    outline: 1px solid CanvasText;
+  }
+  /* The bars of the waterfall. Which one failed is said by the icon next to the step's name. */
+  [data-bar] {
+    background-color: CanvasText;
+  }
+  [role="treeitem"][data-cursor] {
+    outline: 1px dashed CanvasText;
+    outline-offset: -1px;
+  }
+  [role="treeitem"][aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  /* Their transparent border would be drawn, under every tab. */
+  [role="tab"]:not([aria-selected="true"]) {
+    border-bottom-width: 0;
+  }
+  [role="tab"][aria-selected="true"] {
+    border-color: Highlight;
+  }
+  label:has(> input[type="radio"]:checked) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  label:has(> input[type="radio"]:focus-visible) {
+    outline-offset: 2px;
+  }
+  a[aria-current="page"],
+  button[aria-pressed="true"],
+  [cmdk-item][data-selected="true"] {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+  :is(a[aria-current="page"], button[aria-pressed="true"], [cmdk-item][data-selected="true"]),
+  :is(a[aria-current="page"], button[aria-pressed="true"], [cmdk-item][data-selected="true"]) * {
+    color: HighlightText;
+  }
+}
