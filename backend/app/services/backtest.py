@@ -23,6 +23,9 @@ def backtest_max_value(
     The SDK stops a value that is not a number as well, and so does this. But some calls can't be told from what is
     stored: an input above 64 KB is only stored as a preview, a Decimal is stored as text, and an argument may be
     stored under another name than the limit knows it by.
+
+    A run that is only flagged by a limit (`tool_limit`) is a good one here. Otherwise a limit that is too low and has been
+    observing for a while would look harmless, because it had flagged all the runs that speak against it.
     """
     value = Step.input[field]
     kind = func.jsonb_typeof(value)  # null if the input has no such field
@@ -31,7 +34,7 @@ def backtest_max_value(
         select(
             Step.execution_id,
             Execution.started_at,
-            went_well().label("good"),
+            went_well(whatever=["tool_limit"]).label("good"),
             number.label("number"),
             or_(
                 func.coalesce(number > limit, false()), kind.in_(["null", "boolean", "array", "object"])

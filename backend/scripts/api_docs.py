@@ -483,12 +483,13 @@ nothing about how the agent would have reacted to a call that was stopped.
 
 {{backtest}}
 
-- `good` are the runs that completed without an anomaly of `medium` severity or above, except ones marked as `expected`.
+- `good` are the runs that completed without an anomaly of `medium` severity or above. Anomalies marked as `expected` don't
+  count, and neither does `tool_limit`: a limit that only observes would otherwise hide the runs that speak against it.
   `other` are the rest. Replays and runs that are still going are left out. A limit that fits blocks nothing in `good`.
 - `blocked` counts calls with a higher value, and calls whose value is `null`, true or false, a list or an object: a limit
   stops those too.
 - `not_checked` counts calls whose value can't be told from what is stored. The input was over 64 KB, or it has no such
-  field, or the value is text. Text would be stopped, but a Python `Decimal` is stored as text as well.
+  field (an argument that the function takes with `**kwargs` is stored inside that one), or the value is text. Text would be stopped, but a Python `Decimal` is stored as text as well.
 - `highest` is null if no call had a number, or if the number is too large for a 64-bit float.
 - `runs` lists the runs with a blocked call, the good ones first and then the newest, at most 50. The groups count all.
 - A tool that was never called gives zeros, not an error.
