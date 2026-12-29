@@ -788,6 +788,27 @@ def test_an_instruction_only_cancels_a_call_that_was_decided_without_it(live: St
         assert held(tools.refund, resume) == "refunded"
 
 
+def test_an_instruction_after_the_resume_leaves_the_held_call_alone(live: StubApi, tools: Tools) -> None:
+    """Also if both arrive in one poll, before the held thread has woken up."""
+    with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER) as run:
+        for number in range(1, 4):
+            live.command("pause")
+            polled(live)
+
+            def person(number: int = number) -> None:
+                wait_for(lambda: len(of_type(live.events(), "control.paused")) >= number)
+                live.command("resume")
+                live.command("instruct", "Be friendlier.")
+
+            helper = threading.Thread(target=person)
+            helper.start()
+            try:
+                assert tools.refund() == "refunded"
+            finally:
+                helper.join()
+            assert wait_for(lambda: run.instructions() == ["Be friendlier."])
+
+
 def test_an_unknown_command_is_skipped(live: StubApi, tools: Tools) -> None:
     with gw.execution(controllable=True) as run:
         live.command("take_control")  # from a newer server
