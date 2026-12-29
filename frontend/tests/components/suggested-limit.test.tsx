@@ -48,11 +48,11 @@ describe("SuggestedLimit", () => {
   it("shows the number, the line to copy and what the limit would have done", async () => {
     show(FOUND);
     const item = await screen.findByRole("listitem");
-    expect(item).toHaveTextContent("refund got amount = 50000. The highest before was 20.");
+    expect(item).toHaveTextContent("refund got amount = 50000. The highest in an earlier good run was 20.");
     expect(item).toHaveTextContent('@gw.tool(limits=[gw.max_value("amount", 20)])');
     expect(item).toHaveTextContent("it would have stopped a call in 3 of 9 good runs and 0 of 0 others");
     expect(screen.getByRole("button", { name: "Copy the limit" })).toBeInTheDocument();
-    expect(screen.getByText(/That may not be why the run went wrong/)).toBeInTheDocument();
+    expect(screen.getByText(/That doesn't mean that anything is wrong/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "refund" }));
     expect(onOpenStep).toHaveBeenCalledWith("stp_c45630e04cca469886dd3c0e0d02c3a2");
   });

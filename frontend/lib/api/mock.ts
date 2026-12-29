@@ -90,7 +90,6 @@ function sortBy<T>(items: T[], key: (item: T) => number | string | null, descend
   });
 }
 
-/** The dashboard mock and the share mock, on one set of tables. */
 /** The highest number that each tool of a run got, for each of its arguments. */
 function highestNumbers({ steps }: Trace): Map<string, number> {
   const numbers = new Map<string, number>();
@@ -104,6 +103,7 @@ function highestNumbers({ steps }: Trace): Map<string, number> {
   return numbers;
 }
 
+/** The dashboard mock and the share mock, on one set of tables. */
 export function createMockWorld(options: MockOptions = {}): { api: GhostwatchApi; share: ShareApi; browser: () => ShareApi } {
   const latency = options.latency ?? (() => 150 + Math.random() * 250);
   const state = options.state ?? stateFromUrl;

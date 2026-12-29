@@ -37,8 +37,8 @@ export function SuggestedLimit({ executionId, onOpenStep }: { executionId: ID; o
       ) : (
         <>
           <p className="mt-1 max-w-3xl text-fg-muted">
-            A tool of this run got a higher number than in all of the agent&apos;s earlier good runs. That may not be why the run went wrong:
-            an invoice number that goes up all the time looks the same.
+            A tool of this run got a higher number than in all of the agent&apos;s earlier good runs. That doesn&apos;t mean that anything is
+            wrong: an invoice number that goes up all the time looks the same.
           </p>
           <ul className="mt-3 flex flex-col gap-3">
             {data.suggestions.map(({ step_id, observed, code, backtest }) => (
@@ -48,7 +48,7 @@ export function SuggestedLimit({ executionId, onOpenStep }: { executionId: ID; o
                     {backtest.tool_name}
                   </button>{" "}
                   got <span className="font-mono text-xs">{backtest.field}</span> = {observed === null ? "a number too large to show" : String(observed)}.
-                  The highest before was {String(backtest.max_value)}.
+                  The highest in an earlier good run was {String(backtest.max_value)}.
                 </p>
                 <div className="relative mt-3">
                   <pre className="overflow-x-auto rounded-md border border-line-subtle bg-raised/50 p-3 pr-10 font-mono text-xs">
