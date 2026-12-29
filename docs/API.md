@@ -482,8 +482,6 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
   - `seen`: the check found something. `expected` is what a successful call leads to, `observed` what is there.
   - `nothing`: the check found nothing. `expected` is optional.
   - `no_answer`: with the `reason` `error` (then `error` says what went wrong), `timeout` or `not_run`.
-  Values are the same if their JSON is. The order of a list counts, and the rounding error of a sum of floats (below 1e-9)
-  doesn't.
 
   The backend compares, and the step's `outcome` in the trace has the result. Both values are stored, so they should not
   hold more personal data than needed. A check has to come before the run's terminal event.
@@ -586,7 +584,8 @@ replay's execution has `metadata.replay_source` (see Replays).
 | failed | anything else | `mismatch` |
 | either | no answer | `unknown`, with a `reason` |
 
-Numbers are compared as numbers: 45 and 45.0 are the same. A value above the size limit is cut when it is stored. A
+Numbers are compared as numbers: 45 and 45.0 are the same, and the rounding error of a sum of floats (below 1e-9) is no
+difference. The order of a list is one. A value above the size limit is cut when it is stored. A
 completed step with such a value is `unknown` with the reason `too_large`.
 
 This is the schema-change failure from the demo: `web_search` returned `data` and `meta`, and
