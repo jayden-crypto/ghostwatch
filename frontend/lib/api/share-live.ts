@@ -43,6 +43,8 @@ export function createLiveShareApi(
         cache: "no-store",
         credentials: "same-origin",
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        // The browser finishes a POST even if the tab is closed right after the click. Otherwise a pause could get lost.
+        keepalive: method === "POST",
       });
     } catch (error) {
       throw unreachable(error);

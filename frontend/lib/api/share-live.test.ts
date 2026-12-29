@@ -62,6 +62,16 @@ describe("live share adapter", () => {
     }
   });
 
+  it("lets what a person did arrive even if they close the tab at once", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => json(200, {}));
+    const api = createLiveShareApi(BASE, fetcher);
+    await api.createIntervention({ action: "pause", client_request_id: "req-1" });
+    await api.handOff("prt_2");
+    await api.releaseControl();
+    await api.control();
+    expect(fetcher.mock.calls.map(([, init]) => init?.keepalive)).toEqual([true, true, true, false]);
+  });
+
   it("joins with the link's token as a bearer token, and sends it nowhere else", async () => {
     const fetcher = vi.fn<typeof fetch>(async () => json(200, {}));
     const api = createLiveShareApi(BASE, fetcher);
