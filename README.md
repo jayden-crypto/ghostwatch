@@ -132,7 +132,7 @@ Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `w
 
 What is left to send goes out when the program ends, and when a child process of `multiprocessing` ends. If a process is killed, what it recorded in about the last half second is lost. That includes the workers of `with multiprocessing.Pool() as pool:`, which Python kills at the end of the block, so call `gw.flush()` at the end of their task.
 
-`gw.init` counts for the whole program: every run belongs to the agent that was named last, in all threads. Agents that work at the same time need a process each.
+`gw.init` counts for the whole program: a run belongs to the agent that was named last when it starts, in all threads. Agents that work at the same time need a process each.
 
 Inputs and outputs are recorded as they are. Nothing is blanked out, so a key or password that a tool takes as an argument is stored, and shown to everybody who can open the run.
 

@@ -236,8 +236,12 @@ def quick_retries(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def reset_sdk() -> Iterator[None]:
     yield
-    gw._sdk.transport.close(timeout=0.2)
+    for sender in gw._sdk.senders():
+        sender.flush(timeout=0.2)
+        sender.start_over_in_child()  # forget what is left
+        sender.close()
     gw._sdk.transport = NullTransport()
+    gw._sdk.replaced.clear()
     gw._sdk.clock = None
     gw._sdk.initialised = False
     gw._sdk.last_execution = None

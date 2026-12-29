@@ -103,8 +103,12 @@ def auth() -> dict[str, str]:
 
 def reset_sdk() -> None:
     """Stop the SDK's sender and forget the last run, so the next test starts from nothing."""
-    gw._sdk.transport.close(timeout=1)
+    for sender in gw._sdk.senders():
+        sender.flush(timeout=1)
+        sender.start_over_in_child()  # forget what is left
+        sender.close()
     gw._sdk.transport = NullTransport()
+    gw._sdk.replaced.clear()
     gw._sdk.initialised = False
     gw._sdk.last_execution = None
 
