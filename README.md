@@ -128,7 +128,7 @@ export GHOSTWATCH_API_KEY=change-me-local-ingest-key
 
 The key is the one in `.env`. Run the agent: its runs are on the dashboard's Executions page, or at `http://localhost:8000/api/v1/executions`. The third one fails, and a failed run is investigated by itself: open it to see the report. For any other finished run, press Investigate there.
 
-Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `demo/agents/` has four complete agents.
+Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `run.id` is the id you see on the dashboard; Ghostwatch assigns it in the background, so it is `None` until then. Call `gw.flush()` first if you need it right away. `demo/agents/` has four complete agents.
 
 What is left to send goes out when the program ends, and when a child process of `multiprocessing` ends. If a process is killed, what it recorded in about the last half second is lost. That includes the workers of `with multiprocessing.Pool() as pool:`, which Python kills at the end of the block, so call `gw.flush()` at the end of their task.
 
@@ -145,6 +145,44 @@ Ghostwatch never stops your agent when something is wrong with the recording. It
 | `wrong answer from http://...` | Something other than Ghostwatch listens at this address, for example another app on port 8000 |
 | `HTTP 401` or `no API key configured` | Set `GHOSTWATCH_API_KEY` to the value in the backend's `.env` |
 | `HTTP 500` | Is Postgres running (`docker compose up -d`), and is the database up to date (`cd backend && uv run alembic upgrade head`)? The backend's own output has the details |
+
+### Replay your agent's runs
+
+The dashboard's Replay button only asks for a replay. A **replay worker** does it: a program of its own that has your agent's code. Give it a function that takes a run's input and does the whole run:
+
+```python
+import ghostwatch as gw
+
+
+@gw.tool(side_effects=False)
+def find_price(item: str) -> dict:
+    return {"item": item, "price": {"chair": 40, "lamp": 15}[item]}
+
+
+@gw.tool
+def save_price(item: str, price: int) -> None:
+    print(f"saved {item}: {price}")
+
+
+def check_price(input: dict) -> None:
+    with gw.execution(input=input) as run:
+        found = find_price(input["item"])
+        save_price(input["item"], found["price"])
+        run.output = found
+
+
+worker = gw.ReplayWorker()
+worker.register(gw.Agent(slug="price-checker", name="Price checker"), check_price)
+worker.run_forever()
+```
+
+The slug must be the one of the recorded runs, and the worker needs the same two environment variables as the agent. A replay stays "Pending" until a worker for its agent runs.
+
+In a sandbox replay, a call gets what the same call returned in the original run, or fails as it did there. So a replay tests changes in `check_price`, the code around the tools. A change inside `find_price` has no effect there. Three things to know:
+
+- **Results come back as JSON.** A list, a text, a number and a dict whose keys are texts come back the same. A tuple or set comes back as a list, a dict's other keys as text, and anything else, such as a dataclass or a date, as text. So let decorated functions return plain values.
+- **A function that yields its results one by one** can't be replayed. Decorate one that returns the whole result.
+- **A tool with side effects that the original run never called is blocked,** and the replay fails there. So a fix that gets further than the original run can end at such a tool.
 
 ## Share and control a run
 
