@@ -5,7 +5,7 @@
  * appears here, under Overview, Input, Output, Error or Metadata.
  */
 import { X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { ReplaySourceBadge, StepOutcomeBadge, StepTypeBadge } from "@/components/data/badges";
 import { JsonViewer } from "@/components/data/json-viewer";
@@ -171,8 +171,9 @@ export function StepInspector({
     <aside
       aria-label={`Step ${step.name}`}
       data-testid="step-inspector"
-      className="relative flex shrink-0 flex-col border-l border-line bg-background"
-      style={{ width, maxWidth: "70%" }}
+      // On a phone there is no room beside the steps: it covers them until it is closed. Its container is `relative`.
+      className="relative flex w-(--inspector-width) max-w-[70%] shrink-0 flex-col border-l border-line bg-background max-sm:absolute max-sm:inset-0 max-sm:z-30 max-sm:w-auto max-sm:max-w-none max-sm:border-l-0"
+      style={{ "--inspector-width": `${width}px` } as CSSProperties}
     >
       <div
         role="separator"
@@ -194,7 +195,7 @@ export function StepInspector({
           if (event.key === "ArrowLeft") setWidth(width + 24);
           if (event.key === "ArrowRight") setWidth(width - 24);
         }}
-        className="absolute inset-y-0 -left-1 z-30 w-2 cursor-col-resize transition-colors duration-150 hover:bg-running/40 focus-visible:bg-running/40 focus-visible:outline-none"
+        className="absolute inset-y-0 -left-1 z-30 w-2 cursor-col-resize transition-colors duration-150 hover:bg-running/40 focus-visible:bg-running/40 focus-visible:outline-none max-sm:hidden"
       />
 
       <header className="flex shrink-0 items-start justify-between gap-3 px-4 pb-2 pt-3">
