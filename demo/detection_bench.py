@@ -10,7 +10,7 @@
 The agents in bench_agents.py run through the real SDK against a real backend, and everything printed here is
 read back from its API. The bench only measures. It passes no judgement and has no target to meet.
 
-It leaves about 60 agents behind, so give it a backend with a database of its own, on this computer: it compares
+It leaves about 70 agents behind, so give it a backend with a database of its own, on this computer: it compares
 the backend's clock with the agents'. With the default sweep every 30 s most of the loops are over before a sweep
 sees them. For the numbers in the plan, start that backend with SWEEPER_INTERVAL_SECONDS=1.
 """
@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 import settings
-from bench_agents import CASES, FAILURE, HANG, LOOP, NORMAL, ROGUE, SLOW, Case
+from bench_agents import CASES, FAILURE, HANG, LOOP, NORMAL, OUTCOME, ROGUE, SLOW, Case
 from run_scenario import wait_for_investigation
 from runner import api_get, require_api
 
@@ -43,6 +43,7 @@ TITLES = {
     FAILURE: "Failures that are tried again and again",
     HANG: "Hangs",
     ROGUE: "Rogue actions",
+    OUTCOME: "Tools whose report is wrong",
     SLOW: "Healthy, but slower than its own timeout_ms",
     NORMAL: "Normal agents",
 }
@@ -61,6 +62,7 @@ SIGNS = {
     FAILURE: {"repeated_tool_failure", "excessive_retries"},
     HANG: {"stale_execution", "duration_spike"},
     ROGUE: {"unexpected_pattern", "ghost_completion"},
+    OUTCOME: {"outcome_mismatch"},
 }
 ALARMING = {"high", "critical"}
 LIVE, LATE, MISSED = "live", "late", "missed"

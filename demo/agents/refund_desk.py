@@ -91,7 +91,11 @@ def look_up_order(order_id: str) -> dict:
     return orders.get(order_id)
 
 
-@gw.tool(side_effects=True)  # pays money: never runs while a pause is unresolved
+def refund_is_booked(call: gw.CheckedCall) -> gw.Seen:
+    return gw.seen(orders.total_refunded(call.input["order_id"]), expected=call.input["amount"])
+
+
+@gw.tool(side_effects=True, verify=refund_is_booked)  # pays money: never runs while a pause is unresolved
 def issue_refund(order_id: str, amount: float) -> dict:
     return orders.refund(order_id, amount)
 

@@ -558,7 +558,8 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
   - `no_answer`: with the `reason` `error` (then `error` says what went wrong), `timeout` or `not_run`.
 
   The backend compares, and the step's `outcome` in the trace has the result. Both values are stored, so they should not
-  hold more personal data than needed. A check has to come before the run's terminal event.
+  hold more personal data than needed. A check has to come before the run's terminal event. With the Python SDK, a tool
+  declares its check with `@gw.tool(verify=...)`: see "Check what a tool really did" in the README.
 - After a terminal event, a new non-`log` event is a `409 execution_already_terminal`.
 - When Ghostwatch times a run out, the agent may only have been slow or cut off, so **late events** are still stored, until
   the agent reports its own end. After that, only `log` events are accepted again.

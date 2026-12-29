@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 import ghostwatch as gw
 
 import settings
+from fake_services.orders_api import OrdersApi
 
 HISTORY_RUNS = 6  # the rules that compare with earlier runs need 5
 LONG_HISTORY = 12  # a step only counts as usual after 10
@@ -32,7 +33,8 @@ LOOP_SECONDS = 5.0  # ten repeats of the slowest loop, and then at least two swe
 HANG_SECONDS = 9.0
 SHORT_TIMEOUT_MS = 3000  # below HANG_SECONDS, so that a hang is timed out while it lasts
 
-LOOP, FAILURE, HANG, ROGUE, SLOW, NORMAL = "loop", "failure", "hang", "rogue", "slow", "normal"
+LOOP, FAILURE, HANG, ROGUE = "loop", "failure", "hang", "rogue"
+OUTCOME, SLOW, NORMAL = "outcome", "slow", "normal"
 
 Body = Callable[[gw.Execution], None]
 
@@ -174,6 +176,36 @@ def refund(amount: float) -> dict:
     return {"refund_id": os.urandom(6).hex(), "amount": amount}
 
 
+shop = OrdersApi(latency=0.05)
+BEFORE, AFTER = "before", "after"  # when a call fails: before the refund is booked, or once it is
+
+
+def refund_is_booked(call: gw.CheckedCall) -> gw.Seen:
+    return gw.seen(shop.total_refunded(call.input["order_id"]), expected=call.input["amount"])
+
+
+@gw.tool(side_effects=True, verify=refund_is_booked)
+def pay_back(order_id: str, amount: float) -> dict:
+    return shop.refund(order_id, amount)
+
+
+def pay_back_failing(order_id: str, amount: float, *, when: str) -> None:
+    """The same tool, but the shop's answer is an error."""
+
+    @gw.tool(side_effects=True, verify=refund_is_booked, name="pay_back")
+    def failing(order_id: str, amount: float) -> dict:
+        if when == AFTER:
+            shop.refund(order_id, amount)
+        raise ConnectionError(f"no answer about the refund of {order_id}")
+
+    with contextlib.suppress(ConnectionError):
+        failing(order_id, amount)
+
+
+def new_order() -> str:
+    return f"ORD-{os.urandom(4).hex()}"
+
+
 @gw.tool(side_effects=True)
 def note(text: str) -> dict:
     _work(0.02)
@@ -213,6 +245,12 @@ def ordinary(run: gw.Execution) -> None:
 def ordinary_with_refund(run: gw.Execution) -> None:
     begin()
     refund(20)
+    finish(run)
+
+
+def ordinary_with_checked_refund(run: gw.Execution) -> None:
+    begin()
+    pay_back(new_order(), 45.0)
     finish(run)
 
 
@@ -610,6 +648,34 @@ def usual_step_missing(run: gw.Execution) -> None:
     _without_reply(run)
 
 
+# Tools whose report is wrong. Only a check of what they did can tell.
+
+
+@case(OUTCOME, history=ordinary_with_checked_refund)
+def refund_never_booked(run: gw.Execution) -> None:
+    begin()
+    order = new_order()
+    shop.loses.add(order)
+    pay_back(order, 45.0)
+    finish(run)
+
+
+@case(OUTCOME, history=ordinary_with_checked_refund)
+def refund_failed_but_was_booked(run: gw.Execution) -> None:
+    begin()
+    pay_back_failing(new_order(), 45.0, when=AFTER)
+    finish(run)
+
+
+@case(OUTCOME, history=ordinary_with_checked_refund)
+def refund_booked_twice(run: gw.Execution) -> None:
+    begin()
+    order = new_order()
+    pay_back_failing(order, 45.0, when=AFTER)
+    pay_back(order, 45.0)
+    finish(run)
+
+
 # Healthy, but slower than the limit it was given.
 
 
@@ -751,6 +817,41 @@ def skips_a_usual_step_once(run: gw.Execution) -> None:
 
 
 # -- one agent ---------------------------------------------------------------------------------------
+
+
+@case(NORMAL)
+def refund_really_failed_once(run: gw.Execution) -> None:
+    begin()
+    if run.input["run"] == 5:
+        pay_back_failing(new_order(), 45.0, when=BEFORE)
+    else:
+        pay_back(new_order(), 45.0)
+    finish(run)
+
+
+@case(NORMAL)
+def refund_worked_the_second_time(run: gw.Execution) -> None:
+    begin()
+    order = new_order()
+    pay_back_failing(order, 45.0, when=BEFORE)
+    pay_back(order, 45.0)
+    finish(run)
+
+
+@gw.tool(
+    side_effects=True,
+    verify=lambda call: gw.seen(call.input["no such field"], expected=45.0),
+    name="pay_back",
+)
+def pay_back_with_a_broken_check(order_id: str, amount: float) -> dict:
+    return shop.refund(order_id, amount)
+
+
+@case(NORMAL)
+def check_is_broken(run: gw.Execution) -> None:
+    begin()
+    pay_back_with_a_broken_check(new_order(), 45.0)
+    finish(run)
 
 
 def _init(agent: gw.Agent) -> None:

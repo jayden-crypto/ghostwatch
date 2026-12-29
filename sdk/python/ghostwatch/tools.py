@@ -10,6 +10,7 @@ from typing import Any, TypeVar, overload
 
 from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import is_a, run_of_this_call, to_send
+from ghostwatch.outcomes import CheckedCall, Verify, copied, note_for_check
 from ghostwatch.replay import (
     BLOCKED,
     EXECUTED,
@@ -30,7 +31,15 @@ class _Call:
         self.result: Any = None
 
 
-def _recorded(function: F, *, step_type: str, name: str, model: str | None, info: dict[str, Any]) -> F:
+def _recorded(
+    function: F,
+    *,
+    step_type: str,
+    name: str,
+    model: str | None,
+    info: dict[str, Any],
+    verify: Verify | None = None,
+) -> F:
     signature = inspect.signature(function)
     is_tool = step_type == "tool_call"
     yields = inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function)
@@ -77,6 +86,14 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             metadata=metadata,
         )
         call = _Call(source)
+        checked_input = copied(call_input) if verify is not None else None  # before the tool can change it
+
+        def note(*, failed: bool) -> None:
+            # A sandbox replay leaves the outside world alone, and a check is code that may not.
+            if verify is not None and source == EXECUTED and not in_sandbox():
+                noted = CheckedCall(checked_input, None if failed else copied(call.result))
+                note_for_check(run, name, step.id, verify, noted, failed=failed)
+
         try:
             with step:  # raises SideEffectBlocked itself when a paused run may not make this call
                 if source == BLOCKED:
@@ -101,8 +118,10 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             raise  # the tool never ran, so this is neither a failed attempt nor a success
         except BaseException:
             run._record_tool_result(name, failed=True)
+            note(failed=True)
             raise
         run._record_tool_result(name, failed=False)
+        note(failed=False)
 
     if inspect.iscoroutinefunction(function):
 
@@ -129,12 +148,21 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
 def tool(func: F) -> F: ...
 @overload
 def tool(
-    *, side_effects: bool = True, name: str | None = None, may_repeat: bool = False
+    *,
+    side_effects: bool = True,
+    name: str | None = None,
+    may_repeat: bool = False,
+    verify: Verify | None = None,
 ) -> Callable[[F], F]: ...
 
 
 def tool(
-    func: Any = None, *, side_effects: bool = True, name: str | None = None, may_repeat: bool = False
+    func: Any = None,
+    *,
+    side_effects: bool = True,
+    name: str | None = None,
+    may_repeat: bool = False,
+    verify: Verify | None = None,
 ) -> Any:
     """Record calls of the decorated function as tool_call steps of the current execution.
 
@@ -146,15 +174,25 @@ def tool(
     pause cannot be resolved: a tool with side effects then fails with SideEffectBlocked.
     `may_repeat=True` is for a tool that is meant to be called again and again with the same arguments,
     such as one that asks whether a job is done. Ghostwatch then does not take it for a loop.
+    `verify` is a function that looks up what the call really did. It gets the call (`input`, `output`) and
+    returns `ghostwatch.seen(what is there now, or None, expected=what a successful call leads to)`. It has to
+    look up everything that was booked under the call's own key, so that a double booking shows. The checks run
+    when the agent has finished, for at most 10 seconds together. Ghostwatch raises a critical anomaly if one
+    saw something else than the tool had reported.
     Outside an execution the function runs exactly as if it were not decorated.
     """
+
+    if verify is not None and not callable(verify):
+        raise TypeError("verify must be a function that gets the call and returns ghostwatch.seen(...)")
 
     def decorate(function: F) -> F:
         tool_name = name or function.__name__
         info: dict[str, Any] = {"name": tool_name, "side_effects": side_effects}
         if may_repeat:
             info["may_repeat"] = True
-        return _recorded(function, step_type="tool_call", name=tool_name, model=None, info=info)
+        return _recorded(
+            function, step_type="tool_call", name=tool_name, model=None, info=info, verify=verify
+        )
 
     return decorate(func) if func is not None else decorate
 
