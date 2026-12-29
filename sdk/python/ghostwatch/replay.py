@@ -7,6 +7,15 @@ Sandbox rule (API contract §10):
   `side_effects=False`. Any other tool is never called; its step fails with SandboxRecordingMissing.
   A tool that does not declare `side_effects` counts as having them.
 
+The first execution that the agent's handler opens is the replay. One that is opened in a thread without the
+handler's context (`asyncio.to_thread` passes it on, a `ThreadPoolExecutor` does not) is never taken for the
+replay, because it could be a live agent's in the same program.
+
+A tool that may have side effects is also blocked when it is called outside the replay's execution, in whichever
+thread, while any sandbox replay runs in this program, and in processes that are started meanwhile. Such a call
+is not recorded. A process that was already there before the replay, such as a worker of a long-lived pool, is
+not covered.
+
 Every step of a replay carries `metadata.replay_source`: "recorded", "executed" or "blocked".
 
 The sandbox controls calls made through `@ghostwatch.tool` and `@ghostwatch.llm_call`. Anything an
@@ -21,6 +30,8 @@ import builtins
 import contextlib
 import contextvars
 import inspect
+import multiprocessing
+import os
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Iterator
@@ -128,16 +139,57 @@ def recorded_exception(error: dict[str, Any], function: Callable[..., Any]) -> B
 _pending: contextvars.ContextVar[ReplaySession | None] = contextvars.ContextVar(
     "ghostwatch_replay", default=None
 )
+_lock = threading.Lock()
+_active: list[ReplaySession] = []  # every replay that runs in this program now
+_marked_before = False  # whether this process was in a sandbox before the first of them
+
+# Set while a sandbox replay runs. Threads start without the context, so they look here, and so do the processes
+# that are started meanwhile.
+SANDBOX_VARIABLE = "GHOSTWATCH_IN_SANDBOX"
+
+
+def _process_config() -> dict[str, Any]:
+    """What `multiprocessing` hands on to each child. A "forkserver" child has the environment of a helper process
+    that can be older than the replay, so the variable alone would not reach it."""
+    return getattr(multiprocessing.current_process(), "_config", {})
+
+
+def _marked() -> bool:
+    return _process_config().get(SANDBOX_VARIABLE, SANDBOX_VARIABLE in os.environ)
+
+
+def _set_mark() -> None:
+    """Bring the mark in line with the replays that are running. Call it with the lock held."""
+    marked = any(session.mode != "live" for session in _active) if _active else _marked_before
+    _process_config()[SANDBOX_VARIABLE] = marked
+    if marked:
+        os.environ[SANDBOX_VARIABLE] = "1"
+    else:
+        os.environ.pop(SANDBOX_VARIABLE, None)
 
 
 @contextlib.contextmanager
 def replaying(session: ReplaySession) -> Iterator[ReplaySession]:
     """The first execution opened inside this block is the run of `session`'s replay."""
+    global _marked_before
     token = _pending.set(session)
+    with _lock:
+        if not _active:
+            _marked_before = _marked()
+        _active.append(session)
+        _set_mark()
     try:
         yield session
     finally:
+        with _lock:
+            _active.remove(session)
+            _set_mark()
         _pending.reset(token)
+
+
+def in_sandbox() -> bool:
+    session = _pending.get()
+    return _marked() if session is None else session.mode != "live"
 
 
 def take_pending() -> ReplaySession | None:

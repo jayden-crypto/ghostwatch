@@ -8,7 +8,14 @@ from collections.abc import Callable
 from typing import Any, TypeVar, overload
 
 from ghostwatch.execution import current_execution
-from ghostwatch.replay import BLOCKED, EXECUTED, RECORDED, SandboxRecordingMissing, recorded_exception
+from ghostwatch.replay import (
+    BLOCKED,
+    EXECUTED,
+    RECORDED,
+    SandboxRecordingMissing,
+    in_sandbox,
+    recorded_exception,
+)
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -20,7 +27,16 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
     @functools.wraps(function)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         run = current_execution()
+        source, recording, blocked_because = EXECUTED, None, None
+        if (run is None or run.replay is None) and info["side_effects"] and in_sandbox():
+            source, blocked_because = (
+                BLOCKED,
+                f"{name} was called outside the replayed run and is not declared side_effects=False, "
+                "so it is not run in a sandbox replay",
+            )
         if run is None:
+            if source == BLOCKED:
+                raise SandboxRecordingMissing(blocked_because)
             return function(*args, **kwargs)
         try:
             bound = signature.bind(*args, **kwargs)
@@ -29,10 +45,10 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
         except TypeError:
             call_input = {"args": list(args), "kwargs": kwargs}  # the call itself will raise below
         metadata: dict[str, Any] = {"side_effects": info["side_effects"]} if is_tool else {}
-        source, recording, blocked_because = EXECUTED, None, None
         if run.replay is not None:
             safe = not info["side_effects"]
             source, recording, blocked_because = run.replay.resolve(step_type, name, safe=safe)
+        if run.replay is not None or source == BLOCKED:
             metadata["replay_source"] = source
         step = run.step(
             name,
