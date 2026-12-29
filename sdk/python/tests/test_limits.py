@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 import ghostwatch as gw
+from ghostwatch import limits
 from tests.conftest import API_KEY, StubApi, wait_for, wait_until_open
 from tests.test_replay import claim, failure, recorded, replay
 
@@ -31,8 +32,9 @@ def watched(amount: Any = None) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def nothing_paid() -> None:
+def nothing_paid(monkeypatch: pytest.MonkeyPatch) -> None:
     paid.clear()
+    monkeypatch.setattr(limits, "outside_a_run", limits.CallCounts("program"))
 
 
 def steps(api: StubApi) -> list[tuple[dict[str, Any], dict[str, Any]]]:
@@ -243,8 +245,6 @@ def test_a_pause_comes_before_the_limit(sdk: StubApi, expired: bool) -> None:
 
 
 def limited(limit: int, mode: str = "enforce", **options: Any) -> Any:
-    """A new tool each time: outside a run, its calls are counted as long as the program lives."""
-
     @gw.tool(limits=[gw.max_calls(limit, mode=mode), *options.pop("limits", [])], **options)
     def send(to: Any = None) -> str:
         paid.append(to)
@@ -329,6 +329,12 @@ def test_calls_outside_a_run_are_counted_together() -> None:
     assert attempts(send, 1, 2, 3) == [True, True, False]
     with pytest.raises(gw.ToolLimitExceeded, match="call 3 of this program"):
         send()
+
+
+def test_functions_with_the_same_tool_name_share_one_count(sdk: StubApi) -> None:
+    with gw.execution():
+        assert attempts(limited(2), 1, 2) + attempts(limited(2), 3, 4) == [True, True, False, False]
+    assert attempts(limited(2), 1, 2) + attempts(limited(2), 3, 4) == [True, True, False, False]
 
 
 def test_a_call_that_a_pause_refused_is_not_counted(sdk: StubApi) -> None:

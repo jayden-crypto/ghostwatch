@@ -12,7 +12,7 @@ from typing import Any, TypeVar, overload
 from ghostwatch import limits as limits_module
 from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import is_a, run_of_this_call, to_send
-from ghostwatch.limits import CallCounts, Limit, ToolLimitExceeded, ToolLimits
+from ghostwatch.limits import Limit, ToolLimitExceeded, ToolLimits
 from ghostwatch.replay import (
     BLOCKED,
     EXECUTED,
@@ -45,7 +45,6 @@ def _recorded(
 ) -> F:
     signature = inspect.signature(function)
     tool_limits = ToolLimits(name, limits, signature)
-    outside_a_run = CallCounts("program")
     warned: set[str] = set()  # the kinds of limit
     is_tool = step_type == "tool_call"
     yields = inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function)
@@ -70,7 +69,7 @@ def _recorded(
         except TypeError:
             arguments = None  # the call itself will raise below
         agent = limits_module.program_agent if run is None else getattr(run._sender, "agent", None)
-        counts = outside_a_run if run is None else run._tool_calls
+        counts = limits_module.outside_a_run if run is None else run._tool_calls
         over_limit = tool_limits.passed(arguments, agent if is_tool else None, counts)
         if run is None:
             if over_limit is not None and over_limit.stops:

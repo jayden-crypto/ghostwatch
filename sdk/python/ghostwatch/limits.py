@@ -210,6 +210,9 @@ class CallCounts:
             self._calls[tool] -= 1
 
 
+outside_a_run = CallCounts("program")
+
+
 class ToolLimits:
     """The limits of one tool."""
 

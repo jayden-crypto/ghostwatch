@@ -211,7 +211,7 @@ gw.init(agent=gw.Agent(slug="support", name="Support", allowed_tools=["lookup_or
 
 - **`max_calls` counts every call that was let through, so failed ones and retries too.** Outside a run it counts from the start of the program and never starts again, so there an enforced limit stops the tool for good.
 - **`allowed_tools` takes the names that the steps show,** and only knows functions with `@gw.tool`.
-- **A value that is missing or not a number counts as over the limit,** so `enforce` stops it too.
+- **For `max_value`, a value that is missing or not a number counts as over the limit,** so `enforce` stops it too.
 - **Only a highest value can be declared.** A negative amount is below it, so check for that in the tool itself.
 - **A limit also holds outside a run and without Ghostwatch.** It is checked in your own process.
 - **Try it on a past run:** add the limit and [replay the run](#replay-your-agents-runs). The recorded call is blocked, and nothing real is touched. If your agent fails because of it, the replay says "Regressed", because the first run completed.
