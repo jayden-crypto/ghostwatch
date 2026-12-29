@@ -12,6 +12,7 @@ const schemaChange = fixtures["executions.trace.exe_0000000000000000000000000000
 const tokenSpike = fixtures["executions.trace.exe_00000000000000000000000000000007"];
 const rateLimit = fixtures["executions.trace.exe_00000000000000000000000000000048"];
 const ghost = fixtures["executions.trace.exe_00000000000000000000000000000028"];
+const overLimit = fixtures["executions.trace.exe_0000000000000000000000000000002b"];
 const intervened = fixtures["executions.trace.exe_0000000000000000000000000000006b"];
 
 const traces = new Map<string, Trace>();
@@ -42,6 +43,14 @@ const wrap = (ui: ReactElement) =>
 
 const inspector = (step: Step, tab: "overview" | "input" | "output" | "error" | "metadata", attempts = 1) =>
   render(<StepInspector step={step} attempts={attempts} tab={tab} onTabChange={() => undefined} onClose={() => undefined} onSelectStep={() => undefined} />);
+
+const stoppedByLimit = (step: Step): Step => ({
+  ...step,
+  status: "failed",
+  output: null,
+  error: { type: "ToolLimitExceeded", message: "over its limit", stacktrace: null },
+  metadata: { ...step.metadata, limit: { ...(step.metadata.limit as object), mode: "enforce" } },
+});
 
 describe("StepInspector", () => {
   it("shows every scalar field of a step on Overview", () => {
@@ -79,6 +88,19 @@ describe("StepInspector", () => {
     const blocked = intervened.steps.find((step) => step.error?.type === "SideEffectBlocked")!;
     render(<StepInspector step={blocked} attempts={1} tab="overview" onTabChange={() => undefined} onClose={() => undefined} onSelectStep={() => undefined} />);
     expect(screen.getAllByText("Blocked by a pause").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Failed")).not.toBeInTheDocument();
+  });
+
+  it("says that a limit stopped a call, or only noticed it", () => {
+    const observed = overLimit.steps.find((step) => step.metadata.limit)!;
+    const { unmount } = inspector(observed, "overview");
+    expect(screen.getByText("This call went over a limit that only observes: total is 5600, and its limit is 5000.")).toBeInTheDocument();
+    expect(screen.getAllByText("Completed").length).toBeGreaterThan(0);
+    unmount();
+
+    inspector(stoppedByLimit(observed), "overview");
+    expect(screen.getByText("This call was not run: total is 5600, and its limit is 5000.")).toBeInTheDocument();
+    expect(screen.getAllByText("Stopped by a limit").length).toBeGreaterThan(0);
     expect(screen.queryByText("Failed")).not.toBeInTheDocument();
   });
 

@@ -15,6 +15,7 @@ import type { ID, Step } from "@/lib/api/types";
 import { DASH, formatDuration } from "@/lib/format";
 import { replaySourceOf } from "@/lib/json";
 import { LATE_STEP_HINT, type LateStep } from "@/lib/trace/late";
+import { limitPassed } from "@/lib/trace/limit";
 import { cn } from "@/lib/utils";
 
 export const INSPECTOR_TABS = ["overview", "input", "output", "error", "metadata"] as const;
@@ -165,6 +166,7 @@ export function StepInspector({
   onSelectStep: (id: ID) => void;
 }) {
   const [width, setWidth] = useResizableWidth();
+  const limit = limitPassed(step);
   const drag = useRef<{ startX: number; startWidth: number } | null>(null);
 
   return (
@@ -208,6 +210,7 @@ export function StepInspector({
             <Duration ms={step.duration_ms} />
           </div>
           {late && <p className="mt-1 text-xs text-timed-out">{LATE_STEP_HINT[late]}</p>}
+          {limit && <p className="mt-1 break-words text-xs text-timed-out">{limit.sentence}</p>}
         </div>
         <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close step inspector" title="Close (Esc)">
           <X aria-hidden="true" />

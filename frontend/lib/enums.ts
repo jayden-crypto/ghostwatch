@@ -61,6 +61,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { limitPassed } from "@/lib/trace/limit";
 import type {
   AgentHealth,
   AnomalyStatus,
@@ -369,9 +370,23 @@ export const BLOCKED_BY_PAUSE: EnumMeta = {
 export const isBlockedByPause = (step: Pick<Step, "status" | "error">) =>
   step.status === "failed" && step.error?.type === "SideEffectBlocked";
 
-/** How a step's status is shown: a failure a pause caused looks like one, not like an ordinary failure. */
-export const stepStatusMeta = (step: Pick<Step, "status" | "error">) =>
-  isBlockedByPause(step) ? BLOCKED_BY_PAUSE : metaOf(STEP_STATUS, step.status, "StepStatus");
+/** The same for a call that a limit of the tool or of the agent stopped (docs/API.md, `tool_limit`). */
+export const STOPPED_BY_LIMIT: EnumMeta = {
+  label: "Stopped by a limit",
+  icon: Gauge,
+  tone: "timed-out",
+  hint: "A failed step: the tool was not run because the call went over a limit that the agent's code declares.",
+};
+
+/** Why a failed step never ran its tool, or null if it ran, or simply failed. */
+export const blockOf = (step: Pick<Step, "status" | "error" | "metadata">): EnumMeta | null => {
+  if (isBlockedByPause(step)) return BLOCKED_BY_PAUSE;
+  return step.status === "failed" && limitPassed(step)?.stopped ? STOPPED_BY_LIMIT : null;
+};
+
+/** How a step's status is shown: a call that was kept from running doesn't look like an ordinary failure. */
+export const stepStatusMeta = (step: Pick<Step, "status" | "error" | "metadata">) =>
+  blockOf(step) ?? metaOf(STEP_STATUS, step.status, "StepStatus");
 
 const reported = new Set<string>();
 
