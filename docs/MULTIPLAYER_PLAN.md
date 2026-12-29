@@ -247,9 +247,8 @@ Jayden and Adit agreed on these on 2026-12-26 (#66). They were in the API contra
 The types already exist in `backend/app/schemas/run_control.py` and `frontend/lib/api/types.ts`. Once a part is built, the
 code and `docs/API.md` describe it: take it out here.
 
-**Interventions in investigations (J12, A11).** J12 is built. The rules are in `docs/API.md`, "Investigations", under
-"Runs that people stepped into". The dashboard's part (A11) is not: `investigations.get.intervened.json` in the
-frontend's sample data shows such a report.
+Nothing is left here: every part of M2 is built. The rules for interventions in investigations (J12, A11) are in
+`docs/API.md`, "Investigations", under "Runs that people stepped into".
 
 Sources:
 - [Cloudflare: Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)

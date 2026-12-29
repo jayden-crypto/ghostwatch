@@ -94,7 +94,7 @@ export function ReplayBody({ replay }: { replay: Replay }) {
             "No error was recorded."
           )}
         </p>
-        <p className="text-xs text-fg-subtle">The worker reported that it could not start the replay. This says nothing about the agent: there is no replay run to compare.</p>
+        <p className="text-xs text-fg-subtle">This says nothing about the agent: there is no replay run to compare.</p>
       </div>
     );
   }

@@ -120,7 +120,7 @@ export function ControllerTools({
                 <div className="flex gap-2">
                   {!away && (
                     <Button size="xs" variant="outline" disabled={busy} onClick={() => onHandOff(request.participant)}>
-                      Hand off to {request.participant.display_name}
+                      Hand off to <bdi>{request.participant.display_name}</bdi>
                     </Button>
                   )}
                   <Button size="xs" variant="ghost" onClick={() => onNotNow(request)}>

@@ -208,6 +208,7 @@ describe("ControlBar", () => {
     expect(screen.getByTestId("control-request")).toHaveTextContent("Sam (name not verified) asked for control");
     expect(region()).not.toHaveTextContent("hidden");
     expect(button("Hand off to Sam")).toBeEnabled();
+    expect(button("Hand off to Sam").querySelector("bdi")).toHaveTextContent("Sam");
   });
 
   it("offers the hand-off until an answer sent after the request says that person isn't here", () => {

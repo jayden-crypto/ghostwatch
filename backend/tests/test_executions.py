@@ -1,5 +1,6 @@
 """Contract §4: Executions."""
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -102,6 +103,24 @@ def test_create_execution_with_defaults_and_explicit_start(
     assert body["started_at"] == "2026-11-10T10:00:00.000Z"
     assert body["config"] == {"model": None, "params": {}, "expected_steps": None, "timeout_ms": None}
     assert (body["input"], body["tags"]) == (None, [])
+
+
+def test_a_run_can_start_with_text_the_database_cannot_store(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    body = {
+        "agent_id": make_agent(db_session).id,
+        "input": {"file": "PK\x00\x03"},
+        "config": {"model": "m\x00", "note": "\ud800"},
+        "tags": ["a\x00"],
+    }
+    response = db_client.post(
+        "/api/v1/executions", content=json.dumps(body), headers={**auth, "Content-Type": "application/json"}
+    )
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["input"] == {"file": "PK\ufffd\x03"}
+    assert (run["config"]["model"], run["config"]["note"], run["tags"]) == ("m\ufffd", "\ufffd", ["a\ufffd"])
 
 
 def test_create_replay_execution(db_client: TestClient, db_session: Session, auth: dict) -> None:

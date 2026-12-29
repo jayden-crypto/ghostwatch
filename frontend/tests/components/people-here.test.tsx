@@ -27,6 +27,12 @@ describe("PeopleHere", () => {
     expect(row().textContent!.match(/not verified/g)).toHaveLength(1);
   });
 
+  it("isolates each name, so a right-to-left one can't reorder the words around it", () => {
+    const names = ["\u05d3\u05e0\u05d4", "Sam"];
+    render(<PeopleHere people={[person(1, names[0]), person(2, names[1])]} controllerId={person(1).id} youId={null} />);
+    expect([...row().querySelectorAll("bdi")].map((name) => name.textContent)).toEqual(names);
+  });
+
   it("says you have control when you do", () => {
     const you = person(1, "Dana");
     render(<PeopleHere people={[you, person(2, "Sam")]} controllerId={you.id} youId={you.id} />);

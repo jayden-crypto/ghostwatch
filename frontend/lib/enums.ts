@@ -259,6 +259,7 @@ export const ROOT_CAUSE_STATUS: Record<RootCauseStatus, EnumMeta> = {
   confirmed: { label: "Confirmed", icon: ShieldCheck, tone: "completed", hint: "Matched by a deterministic signature." },
   probable: { label: "Hypothesis", icon: CircleHelp, tone: "timed-out", hint: "A hypothesis; not confirmed." },
   insufficient_evidence: { label: "Insufficient evidence", icon: CircleDashed, tone: "muted", hint: "The recorded evidence does not determine a root cause." },
+  no_problem_found: { label: "No problem found", icon: CircleCheck, tone: "muted", hint: "The run completed, with no failed step and no anomaly." },
 };
 
 export const EVIDENCE_KIND: Record<EvidenceKind, EnumMeta> = {

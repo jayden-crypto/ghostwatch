@@ -63,6 +63,7 @@ Routine healthy runs that form the baselines:
 | `investigations.get.timeout.json` | `timed_out` | Confirmed by signature `timeout_in_step`; has an evidence gap (too few baseline runs) |
 | `investigations.get.probable.json` | `token_spike` | Provider `fable`: two LLM hypotheses, one with a contradicting fact; root cause `probable` |
 | `investigations.get.insufficient_evidence.json` | `replay_different_failure` | No signature matched and no hypothesis: `insufficient_evidence` |
+| `investigations.get.no_problem_found.json` | `healthy` | Trigger `manual` on a run with nothing wrong in its record: `no_problem_found`. Not in `investigations.list.json`: it is from after this snapshot |
 | `investigations.get.intervened.json` | `steered` | Trigger `manual`: one fact per intervention, with evidence of kind `intervention`; no root cause. Not in `investigations.list.json`: it is from after this snapshot |
 | `investigations.get.failed.json` | `fetch_failed` | The investigation itself failed |
 | `investigations.create.json`, `.get.queued`, `.get.running`, `.get.manual_result` | `rate_limit` | One manual investigation in the states a client polls through. Not in `investigations.list.json`: in this snapshot nobody has started it |
@@ -120,8 +121,13 @@ Four files show `exe_…4a` a little after it. "Omar" joins with a second contro
   run that asks `retrieve_kb` the same question ten times and is flagged while it is still running: repeated_step and,
   because it declares `limits.max_steps`, run_limit_exceeded (both high).
   It is from after this snapshot, so it is in neither `executions.list.json` nor `anomalies.list.json` and has no events
-  file. Mock mode doesn't show it anywhere yet: a page that needs it has to add it to the lists. Both files were recorded
-  from a real backend; only the ids and times were changed.
+  file. Mock mode opens its trace by id (`/executions/exe_0000000000000000000000000000004c`), moved to "now" like every
+  running run; its Raw events tab says that there are none recorded. Both files were recorded from a real backend; only
+  the ids and times were changed.
+- `executions.trace.exe_0000000000000000000000000000004e.json` and its events: a `ticket-digest` run that Ghostwatch timed
+  out while `fetch_tickets` was slow. Its end and the start of `summarize` arrived afterwards, and the agent has not
+  reported an end. **Written by hand** from the `timed_out` run, following "late events" in `docs/API.md`, and not
+  recorded from a backend. It is in no list, and has no investigation, which a real one would have.
 - `anomalies.list.expected.json`, and the trace and the investigation of `exe_0000000000000000000000000000004d`: an
   `invoice-processor` run that uses a tool with side effects for the first time (`unexpected_pattern`, high), which somebody
   then marked as `expected`. Recorded and left out of the lists in the same way.

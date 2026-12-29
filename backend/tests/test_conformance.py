@@ -196,6 +196,9 @@ def test_investigation_reports_must_be_internally_consistent() -> None:
         "insufficient evidence with a hypothesis": investigation_with(
             root_cause={**root_cause, "status": "insufficient_evidence", "signature": None}
         ),
+        "no problem found with a hypothesis": investigation_with(
+            root_cause={**root_cause, "status": "no_problem_found", "signature": None}
+        ),
         "duplicate fact ids": investigation_with(facts=[examples.REPORT["facts"][0]] * 2),
         "completed without a report": {**examples.INVESTIGATION, "report": None},
         "queued with a report": {**examples.INVESTIGATION, "status": "queued"},

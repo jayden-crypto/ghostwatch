@@ -202,6 +202,7 @@ def _control_requests(session: Session, execution_id: str) -> list[ControlReques
             still_seated(utcnow()),
         )
         .order_by(models.Participant.control_requested_at, models.Participant.id)
+        .execution_options(populate_existing=True)  # they may have asked again since this session saw them
     )
     return [
         ControlRequest(participant=participant_ref(person), requested_at=person.control_requested_at)

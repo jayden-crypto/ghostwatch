@@ -37,7 +37,7 @@ def demo(live_api: str, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     modules = SimpleNamespace(**{name: importlib.import_module(name) for name in names})
     modules.timing = importlib.import_module("fake_services.timing").timing
     modules.invoices = importlib.import_module("agents.invoice_processor").invoices
-    modules.invoices.submitted.clear()
+    modules.invoices.bookings.clear()
     modules.research = importlib.import_module("agents.research_assistant")
     modules.http = httpx2.Client(base_url=live_api)
     yield modules
@@ -147,8 +147,8 @@ def test_schema_change_scenario_fails_on_the_missing_key(demo: SimpleNamespace) 
         "missing_key_in_upstream_output",
     )
     assert report["root_cause"]["statement"] == (
-        "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) "
-        "does not contain. That output's keys are: data, meta."
+        "Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool "
+        "call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta."
     )
     assert report["failing_step_id"] == parse.id
     assert report["relevant_step_ids"] == [search.id, parse.id]  # one click from the claim to the proof

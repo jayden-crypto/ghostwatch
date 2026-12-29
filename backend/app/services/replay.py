@@ -123,7 +123,8 @@ def build_bundle(session: Session, replay: models.Replay) -> ReplayBundle:
     """The original execution and its recorded tool and LLM calls, in the order they happened.
 
     `occurrence` numbers the calls that share a step type and a tool name (or step name, for LLM
-    calls), so the worker can match the n-th call of a tool to the n-th recording.
+    calls), so the worker can match the n-th call of a tool to the n-th recording. A call that never ended
+    counts, but is left out: nothing is known of its result.
     """
     original = session.get(models.Execution, replay.original_execution_id)
     steps = session.scalars(
@@ -136,6 +137,8 @@ def build_bundle(session: Session, replay: models.Replay) -> ReplayBundle:
     for step in steps:
         key = (step.type, step.tool_name or step.name)
         seen[key] += 1
+        if step.status == "running":
+            continue
         recorded_calls.append(
             {
                 "step_name": step.name,

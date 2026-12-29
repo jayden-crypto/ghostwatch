@@ -24,6 +24,9 @@ export function evidenceHref(evidence: Evidence, executionId: ID | null): string
       return `/executions/${evidence.ref_id}`;
     case "anomaly":
       return `/anomalies?anomaly=${evidence.ref_id}`;
+    case "intervention":
+      // The control tab lists every pause, resume and instruction of the run; it has no link per row.
+      return executionId ? `/executions/${executionId}?tab=control` : null;
     default:
       return null;
   }
@@ -34,7 +37,11 @@ const LINK_LABEL: Partial<Record<Evidence["kind"], string>> = {
   event: "Open event",
   execution: "Open execution",
   anomaly: "Open anomaly",
+  intervention: "Open who did what",
 };
+
+/** The backend keeps this many characters of an excerpt (docs/API.md, "Runs that people stepped into"). */
+const EXCERPT_MAX = 500;
 
 /** A stored value on one line: strings as they are, everything else as compact JSON. */
 const inline = (value: Json): string => (typeof value === "string" ? value : JSON.stringify(value));
@@ -85,8 +92,13 @@ export function EvidenceItem({
         <Value label="observed" value={evidence.observed} />
         {evidence.expected !== null && <Value label="expected" value={evidence.expected} className="text-fg-muted" />}
       </dl>
+      {evidence.kind === "intervention" && evidence.excerpt !== null && (
+        <p className="text-xs text-fg-subtle">
+          The instruction, as it was typed{[...evidence.excerpt].length >= EXCERPT_MAX && ` (first ${EXCERPT_MAX} characters)`}
+        </p>
+      )}
       {evidence.excerpt !== null && (
-        <blockquote className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 border-line pl-2.5 font-mono text-xs text-fg-muted">
+        <blockquote dir={evidence.kind === "intervention" ? "auto" : undefined} className="max-h-40 overflow-auto whitespace-pre-wrap break-words border-l-2 border-line pl-2.5 font-mono text-xs text-fg-muted">
           {evidence.excerpt}
         </blockquote>
       )}

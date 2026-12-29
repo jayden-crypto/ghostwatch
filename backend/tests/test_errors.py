@@ -1,6 +1,9 @@
 """Every non-2xx response uses the contract's envelope: {"error": {code, message, details}}."""
 
-from fastapi import Depends, FastAPI
+import asyncio
+
+import pytest
+from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
@@ -90,6 +93,30 @@ def test_unhandled_exception_is_a_500_without_leaking(app: FastAPI, client: Test
     assert response.headers["access-control-allow-origin"] == ORIGIN
 
 
+def test_somebody_who_hangs_up_in_the_middle_of_a_request_is_not_an_error(
+    app: FastAPI, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A phone that loses its connection, for example."""
+
+    @app.post("/api/v1/_read")
+    async def read(request: Request) -> None:
+        async for _ in request.stream():
+            pass
+
+    received = iter([{"type": "http.request", "body": b"{", "more_body": True}, {"type": "http.disconnect"}])
+    sent = []
+
+    async def receive() -> dict:
+        return next(received)
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/api/v1/_read", "query_string": b"", "headers": []}
+    asyncio.run(app(scope, receive, send))
+    assert (sent, caplog.records) == ([], [])
+
+
 def test_api_key_guard(app: FastAPI, client: TestClient) -> None:
     @app.post("/api/v1/_guarded", dependencies=[Depends(require_api_key)])
     def guarded() -> dict:
@@ -127,3 +154,25 @@ def test_cors_allows_the_dashboard_origin_only(client: TestClient) -> None:
 
     other = client.get("/api/v1/health", headers={"Origin": "http://evil.example"})
     assert "access-control-allow-origin" not in other.headers
+
+
+BAD_ADDRESSES = [
+    ("/api/v1/executions?offset=3000000000", 422, "validation_error"),
+    (f"/api/v1/executions?offset={10**30}", 422, "validation_error"),
+    ("/api/v1/executions/exe_1/commands?after_ordinal=3000000000", 422, "validation_error"),
+    ("/api/v1/executions/exe_%00", 400, "bad_request"),
+    ("/api/v1/executions?agent_id=a%00", 400, "bad_request"),
+]
+
+
+@pytest.mark.parametrize(("address", "status", "code"), BAD_ADDRESSES)
+def test_an_address_the_database_cannot_use_is_the_callers_error(
+    db_client: TestClient, auth: dict, address: str, status: int, code: str
+) -> None:
+    response = db_client.get(address, headers=auth)
+    assert response.status_code == status, response.text
+    assert_envelope(response.json(), code)
+
+
+def test_a_percent_sign_before_two_zeros_is_no_nul(db_client: TestClient) -> None:
+    assert db_client.get("/api/v1/executions?agent_id=a%2500").status_code == 200

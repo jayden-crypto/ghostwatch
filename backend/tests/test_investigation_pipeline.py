@@ -93,6 +93,13 @@ def ghost_anomaly(step_id: str | None = None) -> Anomaly:
     )  # fmt: skip
 
 
+def spike_anomaly() -> Anomaly:
+    return Anomaly(
+        id="anm_" + "b" * 32, type="duration_spike", severity="medium", rule_id="duration_spike.v3",
+        title="Took longer than usual", explanation="The execution took ...", evidence=[],
+    )  # fmt: skip
+
+
 def asked(
     ordinal: int, action: str = "pause", status: str = "confirmed", *, by: str = "Priya", **values: Any
 ) -> tuple[Intervention, str]:
@@ -111,6 +118,22 @@ def fact_statements(ctx: InvestigationContext) -> dict[str, str]:
 
 
 # ---- facts ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Execution timed out after 200 ms.", "Execution timed out after 200 ms."),
+        ("'results'", "'results'."),
+        ("still waiting...", "still waiting..."),
+    ],
+)
+def test_a_sentence_that_ends_with_an_error_has_one_full_stop(message: str, expected: str) -> None:
+    ctx = context("failed", [step(1, "plan")], error={"type": "TimeoutError", "message": message})
+    assert (
+        fact_statements(ctx)["execution_error"]
+        == f"The execution ended with the error TimeoutError: {expected}"
+    )
 
 
 def test_facts_of_the_schema_change_failure() -> None:
@@ -158,10 +181,25 @@ def test_failing_step_is_the_step_the_execution_error_escaped_from() -> None:
 
     assert failing(context("failed", steps, error=inner_error)).name == "inner"
     assert failing(context("failed", steps, error={"type": "Other", "message": "x"})).name == "cleanup"
+    # The agent went on after it: with another step, or in the step around it.
+    other = {"type": "Other", "message": "x"}
+    assert failing(context("failed", [*steps, step(5, "next")], error=other)) is None
+    caught = [step(1, "outer"), step(2, "inner", "failed", error=inner_error, parent_step_id=steps[0].id)]
+    assert failing(context("failed", caught, error=other)) is None
     assert failing(context("failed", [step(1, "fine")], error=KEY_ERROR)) is None
     assert failing(context("completed", steps)) is None
     running = [step(1, "a"), step(2, "b", "running"), step(3, "c", "running")]
     assert failing(context("timed_out", running)).name == "c"
+
+
+def test_the_failing_step_is_found_by_a_direct_cause_that_ends_with_a_full_stop() -> None:
+    cause = {"type": "ValueError", "message": "No such row."}
+    steps = [step(1, "read", "failed", error=cause), step(2, "clean up")]
+    chained = (
+        "ValueError: No such row.\n\nThe above exception was the direct cause of the following exception:"
+    )
+    error = {"type": "ReportError", "message": "no report", "stacktrace": chained}
+    assert find_failing_step(context("failed", steps, error=error).execution, steps) is steps[0]
 
 
 def test_facts_cover_retries_http_statuses_running_and_expected_steps() -> None:
@@ -263,12 +301,22 @@ def test_missing_key_in_upstream_output_matches_the_schema_change() -> None:
     match = signatures.missing_key_in_upstream_output(ctx, facts)
     assert match.signature == "missing_key_in_upstream_output"
     assert match.statement == (
-        "Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) "
-        "does not contain. That output's keys are: data, meta."
+        "Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool "
+        "call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta."
     )
     assert match.supporting_fact_ids == ["F3", "F5"]  # the failing step and the tool output
     assert match.step_ids == [ctx.steps[1].id, ctx.steps[2].id]
-    assert "data, meta" in match.action
+    # The recording shows neither that the step read this output nor that the output ever had the key.
+    assert match.reasoning.endswith(
+        "They do not show that the step read this output, or whether the output ever had the key."
+    )
+    assert match.action == (
+        "Check where parse_results reads the key 'results'. If it is in the output of web_search (keys: data, meta), "
+        "make parse_results handle that shape, or pin the response format of web_search."
+    )
+    assert match.rationale == (
+        "parse_results needed the key 'results', and the recorded output of web_search does not have it."
+    )
     assert matched(ctx) == ["missing_key_in_upstream_output"]
 
 
@@ -342,7 +390,7 @@ def test_missing_key_handles_integer_keys_and_uses_the_nearest_tool() -> None:
     ]
     ctx = context("failed", steps, error=error)
     match = signatures.missing_key_in_upstream_output(ctx, build_facts(ctx))
-    assert "read the key 3" in match.statement and "Step 2 lookup" in match.statement
+    assert "the key 3 was missing" in match.statement and "Step 2 lookup" in match.statement
     assert len(match.supporting_fact_ids) == 2  # the tool output is a fact even though it is 4 steps back
 
 
@@ -374,6 +422,52 @@ def test_retry_exhaustion() -> None:
     single = [tool(1, "retrieve_kb", "failed", error=HTTP_429)]
     ctx = context("failed", single, error=HTTP_429)
     assert signatures.retry_exhaustion(ctx, build_facts(ctx)) is None  # never retried
+
+
+def test_retry_exhaustion_of_a_tool_that_had_worked_before() -> None:
+    """An agent that works through a list calls the same tool for every item."""
+    steps = [
+        tool(1, "issue_refund", "failed", error=HTTP_429),
+        tool(2, "issue_refund", attempt=2, output={"paid": 40}),
+        tool(3, "issue_refund", "failed", error=HTTP_429),
+        tool(4, "issue_refund", "failed", attempt=2, error=HTTP_429),
+    ]
+    ctx = context("failed", steps, error=HTTP_429)
+    match = signatures.retry_exhaustion(ctx, build_facts(ctx))
+    assert match is not None
+    assert match.statement == (
+        "issue_refund failed on all 2 attempts since it last completed; the last one (Step 4 issue_refund "
+        "(attempt 2)) failed with RateLimited: HTTP 429 Too Many Requests, and the execution failed."
+    )
+    assert match.step_ids == [s.id for s in steps[2:]]
+
+    once = context("failed", steps[:3], error=HTTP_429)
+    assert signatures.retry_exhaustion(once, build_facts(once)) is None  # that call was not retried
+
+
+def test_a_report_stays_short_however_often_a_tool_failed() -> None:
+    paid = [tool(n, "pay", output={"ok": True}) for n in range(1, 31)]
+    failed = [tool(30 + n, "pay", "failed", attempt=n, error=HTTP_429) for n in range(1, 201)]
+    after = [tool(231 + n, "fetch", output={"status": 503}) for n in range(20)]
+    ctx = context("failed", [*paid, *failed, *after], error=HTTP_429)
+    facts = build_facts(ctx)
+    by_id = {fact["id"]: fact for fact in facts.facts}
+
+    retries = by_id[facts.ids["retry:pay"]]
+    assert retries["statement"].startswith(
+        "pay was attempted 230 times. The last 10: attempt 191 failed (RateLimited)"
+    )
+    assert [item["ref_id"] for item in retries["evidence"]] == [s.id for s in failed[-10:]]
+
+    http = [key for key in facts.ids if key.startswith("http:")]
+    assert http == [f"http:{s.id}" for s in failed[-10:]]  # those that led to the failure
+    assert (
+        "220 tool calls reported an HTTP error. Only 10 of them are listed as facts (210 left out)."
+        in facts.gaps
+    )
+    match = signatures.tool_http_error(ctx, facts)
+    assert facts.ids[f"http:{failed[-1].id}"] in match.supporting_fact_ids
+    assert signatures.retry_exhaustion(ctx, facts).step_ids == [s.id for s in failed[-10:]]
 
 
 def test_tool_http_error() -> None:
@@ -637,8 +731,12 @@ def test_only_the_last_ten_interventions_are_facts_and_the_report_says_so() -> N
 
 @pytest.mark.parametrize(
     "ctx",
-    [schema_change(), context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})])],
-    ids=["confirmed", "insufficient_evidence"],
+    [
+        schema_change(),
+        context("timed_out", [step(1, "plan")]),
+        context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})]),
+    ],
+    ids=["confirmed", "insufficient_evidence", "no_problem_found"],
 )
 def test_interventions_add_facts_and_change_nothing_else(
     ctx: InvestigationContext, request: pytest.FixtureRequest
@@ -709,6 +807,66 @@ def test_rule_based_report_without_a_signature_says_insufficient_evidence() -> N
     assert (report.hypotheses, report.recommendations) == ([], [])
     assert len(report.facts) >= 3 and report.failing_step_id == ctx.steps[1].id
     assert report.summary.endswith("The recorded evidence is not sufficient to determine a root cause.")
+
+
+def test_a_run_with_nothing_wrong_in_its_record_is_reported_as_that() -> None:
+    ctx = context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})])
+    report, *_ = build_report(ctx, RuleBasedProvider())
+    assert report.root_cause.model_dump() == {
+        "status": "no_problem_found",
+        "statement": (
+            "The run completed, none of its steps failed and no anomaly was raised on it. "
+            "Ghostwatch does not check whether the result itself is right."
+        ),
+        "hypothesis_id": None,
+        "signature": None,
+    }
+    assert (report.hypotheses, report.recommendations, report.failing_step_id) == ([], [], None)
+    assert report.summary == (
+        "The execution completed. Anomalies raised on it: none. The recorded evidence shows no problem."
+    )
+
+
+def test_a_problem_that_only_the_model_sees_is_not_called_no_problem() -> None:
+    ctx = context("completed", [step(1, "plan"), tool(2, "web_search", output={"results": []})])
+    stub = StubProvider(
+        {
+            "hypotheses": [
+                hypothesis(
+                    statement="The search returned nothing, so the answer has no source.",
+                    supporting_fact_ids=["F2"],
+                    relevant_step_ids=[ctx.steps[1].id],
+                )
+            ],
+            "recommendations": [],
+            "root_cause": {"hypothesis_index": None, "status": "insufficient_evidence"},
+            "evidence_gaps": ["The recording does not show whether an empty result was expected."],
+        }
+    )
+    report, *_ = build_report(ctx, stub)
+    assert len(report.hypotheses) == 1
+    assert report.root_cause.status == "insufficient_evidence"
+    assert "no problem" not in report.summary
+
+
+@pytest.mark.parametrize(
+    ("status", "steps", "anomalies"),
+    [
+        ("completed", [step(1, "plan")], [spike_anomaly()]),
+        # the agent got over the failure, but it is still something that went wrong
+        ("completed", [tool(1, "search", "failed", error=HTTP_429), tool(2, "search", attempt=2)], []),
+        ("completed", [step(1, "plan"), step(2, "report", "running")], []),
+        ("timed_out", [step(1, "plan")], []),
+        ("failed", [step(1, "plan")], []),
+    ],
+    ids=["anomaly", "failure-it-got-over", "step-still-running", "timed-out", "failed"],
+)
+def test_a_run_with_anything_wrong_in_its_record_is_not_called_fine(
+    status: str, steps: list[Step], anomalies: list[Anomaly]
+) -> None:
+    error = {"type": "RuntimeError", "message": "no", "stacktrace": None} if status == "failed" else None
+    report, *_ = build_report(context(status, steps, error=error, anomalies=anomalies), RuleBasedProvider())
+    assert (report.root_cause.status, report.root_cause.statement) == ("insufficient_evidence", NO_ROOT_CAUSE)
 
 
 def test_llm_hypotheses_are_added_but_cannot_override_a_signature() -> None:
