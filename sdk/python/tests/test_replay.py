@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import multiprocessing
+import os
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -422,3 +430,169 @@ def test_outside_a_worker_a_session_applies_to_the_next_execution_only(sdk: Stub
     with gw.execution(input={}) as later:
         assert web_search("q") == {"results": ["live-q"]}
     assert later.replay is None
+
+
+# --- Calls that don't come from the replayed run's own thread ---
+
+
+def in_a_pool(function: Any, *args: Any) -> Any:
+    """Call it the way a parallel agent does: from a thread that was not given the caller's context."""
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(function, *args).result()
+
+
+def with_asyncio(function: Any, *args: Any) -> Any:
+    async def main() -> Any:
+        return await asyncio.to_thread(function, *args)
+
+    return asyncio.run(main())
+
+
+def refused(function: Any, *args: Any) -> bool:
+    try:
+        function(*args)
+    except gw.SandboxRecordingMissing:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("call", [in_a_pool, with_asyncio])
+def test_the_sandbox_covers_calls_from_other_threads(api: StubApi, call: Any) -> None:
+    seen = []
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.append(refused(call, submit_invoice, {"id": 7}))
+            seen.append(refused(call, send_email, "a@example.test"))
+            seen.append(call(web_search, "q"))
+
+    replay(api, claim([]), agent)
+
+    assert seen == [True, True, {"results": ["live-q"]}]
+    assert calls == ["web_search"]  # declared free of side effects
+
+
+def test_the_sandbox_covers_an_agent_that_runs_in_a_thread_of_its_own(api: StubApi) -> None:
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            submit_invoice({"id": 7})
+
+    replay(api, claim([]), lambda input: in_a_pool(agent, input))
+
+    assert calls == []
+    (created,) = api.posts("/executions")
+    assert created["replay_id"] == RPL
+    assert steps(api) == [("submit_invoice", "blocked", "failed")]
+
+
+@pytest.mark.parametrize("call", [lambda function, *args: function(*args), in_a_pool])
+def test_the_sandbox_covers_calls_outside_the_replayed_run(api: StubApi, call: Any) -> None:
+    seen = []
+
+    def agent(input: dict) -> None:
+        seen.append(refused(call, send_email, "before@example.test"))
+        with gw.execution(input=input):
+            pass
+        seen.append(refused(call, send_email, "after@example.test"))
+        with gw.execution(input={"follow": "up"}):
+            seen.append(refused(call, send_email, "second@example.test"))
+
+    replay(api, claim([]), agent)
+
+    assert seen == [True, True, True]
+    assert calls == []
+
+
+def test_an_authorized_live_replay_still_runs_tools_in_threads(api: StubApi) -> None:
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            in_a_pool(send_email, "a@example.test")
+
+    replay(api, claim([], mode="live", authorized=True), agent)
+
+    assert calls == ["send_email"]
+
+
+def test_tools_in_threads_run_as_before_once_the_replay_is_over(api: StubApi) -> None:
+    replay(api, claim([]), lambda input: None)
+
+    thread = threading.Thread(target=send_email, args=("a@example.test",))
+    thread.start()
+    thread.join()
+
+    assert calls == ["send_email"]
+    assert "GHOSTWATCH_IN_SANDBOX" not in os.environ
+
+
+CHILD_AGENT = """
+import multiprocessing, sys
+import ghostwatch as gw
+from ghostwatch.replay import ReplaySession, replaying
+
+@gw.tool
+def pay(what):
+    print("PAID", what, flush=True)
+
+def child(what):
+    try:
+        pay(what)
+    except gw.SandboxRecordingMissing:
+        print("BLOCKED", what, flush=True)
+
+if __name__ == "__main__":
+    method, mode = sys.argv[1:]
+    gw.init(agent=gw.Agent(slug="parent", name="Parent"))
+    session = ReplaySession({
+        "replay": {"id": "rpl_1", "mode": mode, "side_effects_authorized": mode == "live"},
+        "bundle": {"original_execution": {"id": "exe_1", "input": {}}, "recorded_calls": []},
+    })
+    for what, block in (("before", None), ("in-replay", replaying(session)), ("afterwards", None)):
+        if block is not None:
+            block.__enter__()
+        process = multiprocessing.get_context(method).Process(target=child, args=(what,))
+        process.start()
+        process.join(20)
+        if block is not None:
+            block.__exit__(None, None, None)
+"""
+
+
+@pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
+@pytest.mark.parametrize(("mode", "in_replay"), [("sandbox", "BLOCKED"), ("live", "PAID")])
+def test_the_sandbox_covers_processes_the_agent_starts(
+    api: StubApi, tmp_path: Path, method: str, mode: str, in_replay: str
+) -> None:
+    script = tmp_path / "agent.py"
+    script.write_text(CHILD_AGENT, encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-W", "ignore", str(script), method, mode],
+        env={**os.environ, "GHOSTWATCH_API_URL": api.url, "GHOSTWATCH_API_KEY": API_KEY},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert done.stdout.splitlines() == [
+        "PAID before",
+        f"{in_replay} in-replay",
+        "PAID afterwards",
+    ], done.stderr
+
+
+def test_a_program_the_agent_starts_is_in_the_sandbox_too(api: StubApi, tmp_path: Path) -> None:
+    script = tmp_path / "program.py"
+    script.write_text(
+        "import ghostwatch as gw\n\n@gw.tool\ndef pay():\n    print('PAID')\n\ntry:\n    pay()\n"
+        "except gw.SandboxRecordingMissing:\n    print('BLOCKED')\n",
+        encoding="utf-8",
+    )
+    printed = []
+
+    def agent(input: Any = None) -> None:
+        done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, encoding="utf-8")
+        printed.append(done.stdout.strip())
+
+    replay(api, claim([]), agent)
+    agent()
+
+    assert printed == ["BLOCKED", "PAID"]
