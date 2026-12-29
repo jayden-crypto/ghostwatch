@@ -480,6 +480,7 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
   - Late step events start and end their steps, and count in `step_count`. The run itself stays as it ended: `status`,
     `ended_at`, `duration_ms`, `error`, `output`, token totals, cost, anomalies and run control don't change.
   - The timeout is an `execution.timed_out` event with the payload `{"ended_by": "ghostwatch"}` and the next free `seq`.
+    Its `timestamp` is told by the agent's clock: that of the newest event, plus the time since Ghostwatch got it.
     The agent doesn't know of it and uses that `seq` too, so its events from there on are stored **one higher** than it
     sent them. Resending them is as safe as before. `details.rejected_seq` is always the number that was sent.
   - When the agent's own end arrives, the run is investigated once more, with the late events as a fact.

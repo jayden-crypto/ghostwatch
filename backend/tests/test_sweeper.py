@@ -35,7 +35,7 @@ def test_a_stale_execution_is_timed_out_through_an_event(
 ) -> None:
     execution = running(db_session, idle_ms=0)
     step = new_step_id()
-    post_events(db_client, auth, execution.id, [ev.step_started(1, step, 100), ev.log(2, 200)])
+    post_events(db_client, auth, execution.id, [ev.step_started(1, step, 100), ev.log(2, 287550)])
     execution.last_event_at = NOW - timedelta(milliseconds=312450)  # the process died 312 s ago
     db_session.flush()
     last_event_at = execution.last_event_at
@@ -80,7 +80,7 @@ def test_a_stale_execution_is_timed_out_through_an_event(
         1,
     )
     # What the agent sends later is tested in test_late_events.py. A retry of old events is still fine.
-    assert post_events(db_client, auth, execution.id, [ev.log(2, 200)]).json()["duplicates"] == 1
+    assert post_events(db_client, auth, execution.id, [ev.log(2, 287550)]).json()["duplicates"] == 1
 
 
 @pytest.mark.parametrize(
@@ -105,12 +105,46 @@ def test_staleness_is_measured_against_the_executions_timeout(
     )
 
 
-def test_a_run_that_seems_to_have_started_in_1970_can_time_out(db_session: Session) -> None:
-    execution = running(db_session, idle_ms=400_000)
+def test_a_run_that_seems_to_have_started_in_1970_can_time_out(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    """The clock was set while the run went on, so its first and last event are decades apart."""
+    execution = running(db_session, idle_ms=0)
     execution.started_at = datetime(1970, 1, 1, tzinfo=UTC)
+    post_events(db_client, auth, execution.id, [ev.log(1, 200_000)])
+    execution.last_event_at = NOW - timedelta(milliseconds=400_000)
     db_session.flush()
     assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
     assert execution.duration_ms == (NOW - execution.started_at) // timedelta(milliseconds=1)
+
+
+@pytest.mark.parametrize("hours_off", [-2, 2])
+def test_a_wrong_clock_on_the_agents_computer_does_not_change_how_long_a_run_took(
+    db_client: TestClient, db_session: Session, auth: dict, hours_off: int
+) -> None:
+    """The agent's clock says when the run started, so the end is told by the same clock."""
+    execution = running(db_session, idle_ms=0)
+    execution.started_at = T0 + timedelta(hours=hours_off)
+    started_ms = hours_off * 3_600_000
+    post_events(db_client, auth, execution.id, [ev.step_started(1, new_step_id(), started_ms + 200_000)])
+    execution.last_event_at = NOW - timedelta(milliseconds=400_000)
+    db_session.flush()
+
+    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
+    assert execution.duration_ms == 200_000 + 400_000
+    assert execution.ended_at == NOW + timedelta(hours=hours_off)
+    assert execution.error["message"] == "Execution timed out after 600000 ms."
+
+
+def test_a_run_whose_clock_is_at_the_end_of_time_can_time_out(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    execution = running(db_session, idle_ms=0)
+    last = {**ev.log(1, 0), "timestamp": "9999-12-31T23:59:59.000Z"}
+    assert post_events(db_client, auth, execution.id, [last]).status_code == 202
+    execution.last_event_at = NOW - timedelta(milliseconds=400_000)
+    db_session.flush()
+    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
 
 
 def test_terminal_and_unknown_executions_are_left_alone(db_session: Session) -> None:
