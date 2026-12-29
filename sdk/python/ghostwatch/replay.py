@@ -2,7 +2,7 @@
 
 Sandbox rule (API contract §10):
 - A tool or LLM call the original execution recorded returns its recorded output (or raises its
-  recorded error). The function is not called.
+  recorded error). The function is not called. Which recording a call gets: see `ReplaySession.resolve`.
 - A call the original never made, or that never ended there, runs for real only if it is an LLM call or a tool declared
   `side_effects=False`. Any other tool is never called; its step fails with SandboxRecordingMissing.
   A tool that does not declare `side_effects` counts as having them.
@@ -29,8 +29,10 @@ import builtins
 import contextlib
 import contextvars
 import inspect
+import json
 import multiprocessing
 import os
+import re
 import threading
 from collections import defaultdict
 from collections.abc import Callable, Iterator
@@ -59,6 +61,11 @@ def _is_truncated(value: Any) -> bool:
     return isinstance(value, dict) and value.get("_truncated") is True
 
 
+def _comparable(value: Any) -> Any:
+    """An input without the addresses in texts such as "<Shop object at 0x10>", which differ in each run."""
+    return json.loads(re.sub(r" at 0x[0-9a-fA-F]+", "", json.dumps(value)))
+
+
 class ReplaySession:
     """One claimed replay: its mode and the original execution's recorded calls."""
 
@@ -73,9 +80,12 @@ class ReplaySession:
         self._next: dict[tuple[str, str], int] = defaultdict(int)
         # By the call's number among those of the same name. One that never ended is missing.
         self._recordings: dict[tuple[str, str], dict[int, dict[str, Any]]] = defaultdict(dict)
+        self._inputs: dict[tuple[str, str], dict[int, Any]] = defaultdict(dict)  # of those not used yet
         for call in bundle["recorded_calls"]:
             name = call["tool_name"] or call["step_name"]
-            self._recordings[(call["step_type"], name)][call["occurrence"]] = call
+            key = (call["step_type"], name)
+            self._recordings[key][call["occurrence"]] = call
+            self._inputs[key][call["occurrence"]] = _comparable(call.get("input"))
 
     def unlock_in_child(self) -> None:
         """This process is a fork: the lock may be a copy of a held one."""
@@ -90,21 +100,29 @@ class ReplaySession:
         return None
 
     def resolve(
-        self, step_type: str, name: str, *, safe: bool, yields: bool = False
+        self, step_type: str, name: str, call_input: Any, *, safe: bool, yields: bool = False
     ) -> tuple[str, dict[str, Any] | None, str | None]:
         """Decide how the next call of `name` is handled: (replay_source, recording, why blocked).
 
+        It gets the first unused recording of a call with the same input, because calls that run in parallel start
+        in another order each time. If there is none, it gets the recording with its own number, unless that is used.
+        `call_input` is the input as it is sent to Ghostwatch.
         `safe` is True for an LLM call and for a tool declared `side_effects=False`. `yields` is True for a
         generator function: of what it returns, only a text like "<generator object ...>" was recorded.
         """
         if self.mode == "live":
             return EXECUTED, None, None
         key = (step_type, name)
+        wanted = _comparable(call_input)
+        recordings = self._recordings.get(key, {})
         with self._lock:
             self._next[key] += 1
             number = self._next[key]
-        recordings = self._recordings.get(key, {})
-        recording = recordings.get(number)
+            unused = self._inputs.get(key, {})
+            if not _is_truncated(wanted):  # only the beginning of it is known
+                number = min((n for n, recorded in unused.items() if recorded == wanted), default=number)
+            recording = recordings[number] if number in unused else None
+            unused.pop(number, None)
         if recording is not None:
             if recording["error"] is None and _is_truncated(recording["output"]):
                 reason = (
@@ -125,6 +143,11 @@ class ReplaySession:
             f"{name} has no recording for call {number} (the original execution has {len(recordings)}) "
             "and is not declared side_effects=False, so it is not run in a sandbox replay"
         )
+        if number in recordings:
+            reason = (
+                f"the original execution has no call of {name} with this input, the recording of call {number} went "
+                "to another call, and it is not declared side_effects=False, so it is not run in a sandbox replay"
+            )
         return BLOCKED, None, reason
 
 
