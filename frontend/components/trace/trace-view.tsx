@@ -243,7 +243,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
         )}
       </div>
 
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-60 flex-1">
         <div className="min-w-0 flex-1" role="tabpanel">
           {tab === "waterfall" &&
             (steps.length === 0 ? (
