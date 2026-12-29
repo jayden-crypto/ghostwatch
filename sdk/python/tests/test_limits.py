@@ -112,6 +112,44 @@ def test_a_number_that_fails_when_it_is_compared_does_not_disturb_the_agent(sdk:
     assert started["metadata"]["limit"]["reason"] == "unreadable"
 
 
+class OtherReal(Fraction):
+    """A number type that isn't a float, as numpy's are, and that is not a number at the moment."""
+
+    def __eq__(self, other: object) -> bool:
+        return False
+
+    def __gt__(self, other: object) -> bool:
+        return False
+
+    __hash__ = Fraction.__hash__
+
+
+def test_no_kind_of_nan_gets_past_the_limit(sdk: StubApi) -> None:
+    with gw.execution(), pytest.raises(gw.ToolLimitExceeded, match="has to be a number"):
+        refund(OtherReal(1))
+    assert paid == []
+
+
+@pytest.mark.parametrize("amount", [10**5000, -(10**5000), Fraction(10**400, 3)], ids=["high", "low", "part"])
+def test_a_number_too_large_to_be_shown(sdk: StubApi, amount: Any) -> None:
+    with gw.execution():
+        assert watched(amount) == {"ok": True}  # it only observes, so it never disturbs the agent
+        if amount > 0:
+            with pytest.raises(gw.ToolLimitExceeded):
+                refund(amount)
+    assert paid == [amount]
+    assert len(steps(sdk)) == (2 if amount > 0 else 1)
+
+
+def test_a_limit_too_large_to_be_shown(sdk: StubApi) -> None:
+    @gw.tool(limits=[gw.max_value("amount", 10**5000)])
+    def pay(amount: Any) -> int:
+        return 1
+
+    with gw.execution():
+        assert pay(10**5001) == pay("a lot") == 1
+
+
 def test_a_stopped_call_is_neither_a_failure_nor_an_attempt(sdk: StubApi) -> None:
     with gw.execution():
         for amount in (500, 500, 5):

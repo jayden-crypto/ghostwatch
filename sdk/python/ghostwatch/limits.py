@@ -53,21 +53,27 @@ class ToolLimitExceeded(Exception):
 def _is_number(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, (numbers.Real, Decimal)):
         return False
-    return not (
-        value.is_nan() if isinstance(value, Decimal) else isinstance(value, float) and math.isnan(value)
-    )
+    try:
+        return bool(value == value)  # NaN is not, in every number type
+    except Exception:  # Decimal's signalling NaN, or a number type of the agent's own
+        return False
 
 
 def _shown(value: Any) -> Any:
-    """A value as it goes into the step's metadata."""
+    """A value as it goes into the step's metadata and into messages. Never raises."""
     if value is None or isinstance(value, bool):
         return value
-    if _is_number(value):
-        if isinstance(value, numbers.Integral):
-            return int(value) if abs(value) < 2**63 else str(value)[:SHOWN_CHARS]
-        number = float(value)
-        return number if math.isfinite(number) else str(value)
-    return value[:SHOWN_CHARS] if isinstance(value, str) else f"<{type(value).__name__}>"
+    if isinstance(value, str):
+        return value[:SHOWN_CHARS]
+    try:
+        if _is_number(value):
+            if isinstance(value, numbers.Integral):
+                return int(value) if abs(value) < 2**63 else str(value)[:SHOWN_CHARS]
+            number = float(value)
+            return number if math.isfinite(number) else str(value)
+    except Exception:  # Python doesn't write out or convert a number of thousands of digits
+        return f"<{type(value).__name__} too large to show>"
+    return f"<{type(value).__name__}>"
 
 
 @dataclass(frozen=True)
@@ -98,9 +104,9 @@ class MaxValue:
             over = None
         if over is None:
             reason = UNREADABLE
-            why = f"{self.field} has to be a number of at most {self.limit}, and it is {_shown(value)!r}"
+            why = f"{self.field} has to be a number of at most {_shown(self.limit)}, and it is {_shown(value)!r}"
         elif over:
-            reason, why = OVER, f"{self.field} is {_shown(value)}, and its limit is {self.limit}"
+            reason, why = OVER, f"{self.field} is {_shown(value)}, and its limit is {_shown(self.limit)}"
         else:
             return None
         record = {
@@ -120,7 +126,7 @@ def max_value(field: str, limit: float | Decimal, *, mode: str = OBSERVE) -> Max
     With `mode="observe"` the call runs, and its step records that it was over the limit. With `mode="enforce"`
     it doesn't run and raises ToolLimitExceeded.
     """
-    if not _is_number(limit) or math.isinf(limit):
+    if not _is_number(limit) or abs(limit) == math.inf:
         raise ValueError(f"the limit of {field!r} must be a number, not {limit!r}")
     return MaxValue(field, limit, checked_mode(mode))
 
