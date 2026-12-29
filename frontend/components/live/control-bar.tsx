@@ -21,6 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
 import type { ID, Intervention, InterventionCreateBody, ParticipantRef, RunControl, ShareSession } from "@/lib/api/types";
+import type { Silence } from "@/lib/live/agent-silence";
 import { allows, controllerNamed, newRequestId, refusal, stagesOf, standingOf, stateNote, unanswered } from "@/lib/live/control";
 import { offerOf, shownRequests, type Lease, type Present } from "@/lib/live/handover";
 import { cn } from "@/lib/utils";
@@ -105,6 +106,7 @@ export function ControlBar({
   ended,
   onSent,
   onControl,
+  silence,
   lease,
   present,
   onCheckAway,
@@ -123,6 +125,8 @@ export function ControlBar({
   onSent: () => void;
   /** `/share/control` as a request about control answered it: show it now, then refetch. */
   onControl: (control: RunControl) => void;
+  /** The agent has not asked for requests for a while (lib/live/agent-silence); null when it has. */
+  silence: Silence | null;
   /** The newest heartbeat answer's lease, while it is about the controller `control` names. */
   lease: Lease | null;
   /** Who is here, by the newest heartbeat answer, or null when that isn't known. */
@@ -255,6 +259,20 @@ export function ControlBar({
             )}
           </p>
         )
+      )}
+
+      {!ended && silence && (
+        <p data-testid="agent-silent" className="text-sm text-timed-out">
+          {silence.lastPollAt === null ? (
+            <>The agent hasn&apos;t checked for requests yet.</>
+          ) : (
+            <>
+              The agent hasn&apos;t checked for requests for at least <Duration ms={silence.ms} /> (last at{" "}
+              <Timestamp value={silence.lastPollAt} mode="time" /> UTC).
+            </>
+          )}{" "}
+          It normally does about once a second. Until it does, nothing sent from here reaches it.
+        </p>
       )}
 
       {!ended && standing === "viewer" && (
