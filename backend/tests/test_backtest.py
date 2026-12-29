@@ -151,3 +151,96 @@ def test_an_unknown_agent(db_client: TestClient) -> None:
         ).status_code
         == 404
     )
+
+
+# -- suggested limits -----------------------------------------------------------------------------
+
+
+def suggestions(client: TestClient, execution: Execution) -> dict[str, Any]:
+    response = client.get(f"/api/v1/executions/{execution.id}/limit-suggestions")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def good_runs(session: Session, agent: Agent, *inputs: Any) -> None:
+    """Before T0, when the others start."""
+    for number, value in enumerate(inputs, 1):
+        run_with(session, agent, value, started_at=T0 - timedelta(hours=number))
+
+
+def test_a_number_higher_than_in_every_good_run(
+    db_client: TestClient, db_session: Session, agent: Agent
+) -> None:
+    good_runs(
+        db_session, agent, *({"order": "A", "amount": amount, "days": 3} for amount in (20, 45, 189, 5, 7))
+    )
+    bad = run_with(db_session, agent, {"amount": 60, "days": 3}, {"amount": 50_000}, status="failed")
+    result = suggestions(db_client, bad)
+    assert result["reason"] is None
+    (found,) = result["suggestions"]  # not for `days`
+    assert (found["observed"], found["code"]) == (50_000, 'gw.max_value("amount", 189)')
+    trace = db_client.get(f"/api/v1/executions/{bad.id}/trace").json()
+    assert found["step_id"] == trace["steps"][1]["id"]
+    assert found["backtest"] == backtest(db_client, agent, 189)
+    assert (found["backtest"]["good"]["blocked"], found["backtest"]["other"]["blocked"]) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("good", "value", "reason"),
+    [
+        (5, {"amount": 100}, "nothing_unusual"),
+        (5, {"amount": -100}, "nothing_unusual"),  # only a highest value can be declared
+        (4, {"amount": 50_000}, "too_few_good_runs"),
+        (5, {"total": 50_000}, "too_few_good_runs"),
+        (5, {"order": "A", "paid": True, "lines": [50_000], "amount": "50000"}, "no_numbers"),
+        (5, {"_truncated": True, "original_bytes": 70_000, "preview": "{"}, "no_numbers"),
+        (5, [50_000], "no_numbers"),
+        (5, 50_000, "no_numbers"),
+        (5, None, "no_numbers"),
+    ],
+)
+def test_why_there_is_no_suggestion(
+    db_client: TestClient, db_session: Session, agent: Agent, good: int, value: Any, reason: str
+) -> None:
+    good_runs(db_session, agent, *[{"amount": 100}] * good)
+    bad = run_with(db_session, agent, value, status="failed")
+    assert suggestions(db_client, bad) == {"suggestions": [], "reason": reason}
+
+
+def test_a_bad_run_that_nobody_noticed(db_client: TestClient, db_session: Session, agent: Agent) -> None:
+    """It completed without an anomaly, so it counts as good. That must not hide what is unusual about it."""
+    good_runs(db_session, agent, *[{"amount": 100}] * 5)
+    bad = run_with(db_session, agent, {"amount": 50_000})
+    (found,) = suggestions(db_client, bad)["suggestions"]
+    assert found["code"] == 'gw.max_value("amount", 100)'
+    assert [run["execution_id"] for run in found["backtest"]["runs"]] == [bad.id]
+    assert found["backtest"]["good"]["blocked"] == 1  # it is this run
+
+    again = run_with(db_session, agent, {"amount": 50_000}, started_at=T0 + timedelta(hours=1))
+    assert (
+        suggestions(db_client, bad)["suggestions"][0]["code"] == found["code"]
+    )  # a later run changes nothing
+    assert suggestions(db_client, again)["reason"] == "nothing_unusual"  # the first one counts as good
+
+
+@pytest.mark.parametrize(
+    ("highest", "code"),
+    [
+        (0.1, 'gw.max_value("amount", 0.1)'),
+        (100.0, 'gw.max_value("amount", 100)'),
+        (-5, 'gw.max_value("amount", -5)'),
+    ],
+)
+def test_the_suggested_limit_stops_no_good_run(
+    db_client: TestClient, db_session: Session, agent: Agent, highest: float, code: str
+) -> None:
+    good_runs(db_session, agent, *[{"amount": highest}] * 5)
+    (found,) = suggestions(db_client, run_with(db_session, agent, {"amount": 10**400}, status="failed"))[
+        "suggestions"
+    ]
+    assert (found["code"], found["observed"], found["backtest"]["good"]["blocked"]) == (code, None, 0)
+
+
+def test_suggestions_for_an_unknown_run(db_client: TestClient) -> None:
+    path = "/api/v1/executions/exe_00000000000000000000000000000000/limit-suggestions"
+    assert db_client.get(path).status_code == 404

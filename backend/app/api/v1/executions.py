@@ -5,8 +5,10 @@ from pydantic import AwareDatetime
 
 from app.api.deps import PageDep, SessionDep, require_api_key
 from app.api.responses import errors
+from app.schemas.agents import LimitSuggestions
 from app.schemas.common import Page
 from app.schemas.executions import ExecutionCreate, ExecutionDetail, ExecutionSummary
+from app.services import backtest
 from app.services import executions as service
 
 router = APIRouter(prefix="/executions", tags=["executions"])
@@ -93,3 +95,17 @@ def list_executions(
 def get_execution(execution_id: str, session: SessionDep) -> ExecutionDetail:
     """The execution with its input, output, config and token totals."""
     return service.build_detail(session, service.get_execution(session, execution_id))
+
+
+@router.get(
+    "/{execution_id}/limit-suggestions",
+    response_model=LimitSuggestions,
+    responses=errors(404),
+    summary="Limits that would have stopped a call of this run and none of the earlier good runs",
+)
+def suggest_limits(execution_id: str, session: SessionDep) -> LimitSuggestions:
+    """Looks for a number in a tool call that is higher than in all of the agent's earlier good runs. Only reads.
+
+    Each suggestion has its backtest and the code to copy. Without one, `reason` says why.
+    """
+    return backtest.suggest_limits(session, service.get_execution(session, execution_id))

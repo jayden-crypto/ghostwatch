@@ -58,3 +58,4 @@ ControlChangeReason = Literal["joined", "taken", "handed_off", "released"]
 EXECUTION_STATUSES: tuple[str, ...] = get_args(ExecutionStatus)
 TERMINAL_STATUSES: tuple[str, ...] = ("completed", "failed", "timed_out")
 AGENT_HEALTHS: tuple[str, ...] = get_args(AgentHealth)
+LimitSuggestionReason = Literal["no_numbers", "too_few_good_runs", "nothing_unusual"]

@@ -1,24 +1,41 @@
 """What a limit on a tool would have done to the agent's stored runs (`@gw.tool(limits=[gw.max_value(...)])`)."""
 
+import json
 import math
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Numeric, case, cast, false, func, or_, select
+from sqlalchemy import Numeric, case, cast, false, func, or_, select, true
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.orm import Session
 
 from app.models import Agent, Execution, Step
-from app.schemas.agents import BacktestGroup, BacktestRun, LimitBacktest
+from app.schemas.agents import (
+    BacktestGroup,
+    BacktestRun,
+    LimitBacktest,
+    LimitSuggestion,
+    LimitSuggestions,
+)
 from app.schemas.enums import TERMINAL_STATUSES
 from app.services.anomaly.baseline import went_well
+from app.services.anomaly.thresholds import MIN_BASELINE_RUNS
 
 MAX_RUNS = 50  # listed one by one
+MAX_ARGUMENTS = 20  # of one run that are compared with the good runs
 
 
 def backtest_max_value(
-    session: Session, agent: Agent, *, tool_name: str, field: str, limit: Decimal
+    session: Session,
+    agent: Agent,
+    *,
+    tool_name: str,
+    field: str,
+    limit: Decimal,
+    before: datetime | None = None,
 ) -> LimitBacktest:
-    """Counts every call that the agent made, also those that failed.
+    """Counts every call that the agent made, also those that failed. `before` leaves out the runs from then on.
 
     The SDK stops a value that is not a number as well, and so does this. But some calls can't be told from what is
     stored: an input above 64 KB is only stored as a preview, a Decimal is stored as text, and an argument may be
@@ -41,6 +58,7 @@ def backtest_max_value(
         .join(Execution, Execution.id == Step.execution_id)
         .where(
             Execution.agent_id == agent.id,
+            Execution.started_at < before if before else true(),
             Execution.replay_of.is_(None),
             Execution.status.in_(TERMINAL_STATUSES),
             Step.type == "tool_call",
@@ -107,6 +125,65 @@ def backtest_max_value(
             for row in listed
         ],
     )
+
+
+def suggest_limits(session: Session, execution: Execution) -> LimitSuggestions:
+    """Limits that would have stopped a call of this run and none of the agent's earlier good runs.
+
+    A number that is higher than in all of those is suggested with the highest good value as the limit. Whether that
+    is why the run went wrong, nobody knows from this: an invoice number that goes up all the time looks the same.
+    """
+    entry = func.jsonb_each(case((func.jsonb_typeof(Step.input) == "object", Step.input))).table_valued(
+        "key", "value", joins_implicitly=True
+    )
+    value = cast(entry.c.value, JSONB)
+    number = case((func.jsonb_typeof(value) == "number", cast(value[()].astext, Numeric)))
+    numbers = session.execute(
+        select(
+            Step.tool_name,
+            entry.c.key.label("field"),
+            func.max(number).label("highest"),
+            func.array_agg(aggregate_order_by(Step.id, number.desc(), Step.ordinal))[1].label("step_id"),
+        )
+        .where(
+            Step.execution_id == execution.id,
+            Step.type == "tool_call",
+            Step.tool_name.is_not(None),
+            ~Step.input.contains({"_truncated": True}),
+            func.jsonb_typeof(value) == "number",
+        )
+        .group_by(Step.tool_name, entry.c.key)
+        .order_by(Step.tool_name, entry.c.key)
+        .limit(MAX_ARGUMENTS)
+    ).all()
+
+    agent = session.get_one(Agent, execution.agent_id)
+    suggestions = []
+    compared = 0
+    for tool_name, field, highest, step_id in numbers:
+        # Only earlier runs. One that did something bad unnoticed counts as good, and would hide its own number.
+        good = backtest_max_value(
+            session, agent, tool_name=tool_name, field=field, limit=highest, before=execution.started_at
+        ).good
+        if good.runs < MIN_BASELINE_RUNS or good.highest is None:
+            continue
+        compared += 1
+        limit = Decimal(repr(good.highest))
+        if highest <= limit:
+            continue
+        shown = int(limit) if limit == int(limit) else good.highest
+        suggestions.append(
+            LimitSuggestion(
+                step_id=step_id,
+                observed=_as_float(highest),
+                code=f"gw.max_value({json.dumps(field, ensure_ascii=False)}, {shown})",
+                backtest=backtest_max_value(session, agent, tool_name=tool_name, field=field, limit=limit),
+            )
+        )
+    reason = None
+    if not suggestions:
+        reason = "nothing_unusual" if compared else "too_few_good_runs" if numbers else "no_numbers"
+    return LimitSuggestions(suggestions=suggestions, reason=reason)
 
 
 def _as_float(value: Any) -> float | None:
