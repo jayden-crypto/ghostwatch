@@ -34,6 +34,8 @@ import logging
 import multiprocessing.util
 import os
 import threading
+import time
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -89,6 +91,7 @@ class Agent:
 class _Sdk:
     def __init__(self) -> None:
         self.transport: Any = NullTransport()
+        self.replaced: weakref.WeakSet[Any] = weakref.WeakSet()  # senders that may still have runs to finish
         self.clock: Callable[[], datetime] | None = None
         self.initialised = False
         self.last_execution: Execution | None = None
@@ -98,6 +101,10 @@ class _Sdk:
 
     def now(self) -> datetime:
         return self.clock() if self.clock is not None else datetime.now(timezone.utc)
+
+    def senders(self) -> list[Any]:
+        with self._lock:
+            return [self.transport, *self.replaced]
 
     def warn_once(self, message: str) -> None:
         with self._lock:
@@ -114,7 +121,8 @@ _flushes_at_the_end_of: int | None = None  # the id of the process that has been
 def _after_fork_in_child() -> None:
     _sdk._lock = threading.Lock()
     _sdk.starting = threading.Lock()
-    _sdk.transport.start_over_in_child()
+    for sender in _sdk.senders():
+        sender.start_over_in_child()
     after_fork_in_child()
 
 
@@ -144,8 +152,10 @@ def init(
             api_url, api_key, agent, flush_interval=flush_interval, batch_size=batch_size, timeout=timeout
         )
         if transport.settings != _sdk.transport.settings:  # some programs call this for every job
-            _sdk.transport.close()
-            _sdk.transport = transport
+            with _sdk._lock:
+                replaced, _sdk.transport = _sdk.transport, transport
+                _sdk.replaced.add(replaced)
+            replaced.close()
     _sdk.clock = clock
     _sdk.initialised = True
     if not api_key:
@@ -216,11 +226,10 @@ def flush(timeout: float = 5.0) -> bool:
     """Send everything recorded so far, waiting at most `timeout` seconds.
 
     True if nothing is waiting any more. What Ghostwatch refuses is dropped with a warning, not kept.
-    This doesn't cover what was recorded before an `init()` with other settings: that is still being sent in
-    the background, and is lost if the program ends first.
     """
+    deadline = time.monotonic() + timeout
     try:
-        return _sdk.transport.flush(timeout)
+        return all([sender.flush(max(deadline - time.monotonic(), 0)) for sender in _sdk.senders()])
     except Exception:
         _sdk.warn_once("flush failed; the agent continues")
         return False
@@ -229,5 +238,6 @@ def flush(timeout: float = 5.0) -> bool:
 def _flush_at_exit() -> None:
     if not flush(timeout=5.0):
         logger.warning(
-            "Ghostwatch: %d event(s) could not be sent before exit", _sdk.transport.pending_count()
+            "Ghostwatch: %d event(s) could not be sent before exit",
+            sum(sender.pending_count() for sender in _sdk.senders()),
         )

@@ -654,12 +654,48 @@ def test_threads_that_start_the_sdk_at_once_share_one_sender(
     assert len(senders) == 4 and len(set(senders)) == 1
 
 
+def test_a_run_keeps_the_sender_it_started_with(
+    api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two senders for one run may send its end first, and Ghostwatch then takes nothing more of it."""
+    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
+    api.outage = 503  # so that nothing of the run has been sent when the second one comes
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    with gw.execution() as run:
+        with run.step("before"):
+            pass
+        gw.init(agent=gw.Agent("another", "Another"), api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+        with run.step("after"):
+            pass
+    api.outage = None
+    assert wait_for(lambda: len(api.events()) >= 5)
+    assert gw.flush() is True
+    assert [agent["slug"] for agent in api.posts("/agents")] == [AGENT.slug]
+    assert len(api.posts("/executions")) == 1
+    assert [event["seq"] for event in api.events()] == [1, 2, 3, 4, 5]
+
+
+def test_flush_waits_for_what_was_recorded_before_the_settings_changed(
+    api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
+    api.outage = 503
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    with gw.execution(input="before"):
+        pass
+    start = time.monotonic()
+    gw.init(agent=gw.Agent("another", "Another"), api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    assert time.monotonic() - start < 1  # the agent doesn't wait for Ghostwatch
+    assert gw.flush(timeout=0.2) is False
+    api.outage = None
+    assert gw.flush() is True
+    assert [created["input"] for created in api.posts("/executions")] == ["before"]
+
+
 def test_what_waits_when_the_settings_change_is_still_sent(
     api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
-    close = client.Transport.close
-    monkeypatch.setattr(client.Transport, "close", lambda self, timeout=0.05: close(self, 0.05))
     api.outage = 503
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
     with gw.execution(input="before"):
@@ -672,7 +708,7 @@ def test_what_waits_when_the_settings_change_is_still_sent(
     api.outage = None
     assert wait_for(lambda: replaced.pending_count() == 0 and gw._sdk.transport.pending_count() == 0)
     assert sorted(created["input"] for created in api.posts("/executions")) == ["after", "before"]
-    assert wait_for(lambda: not replaced._thread.is_alive())
+    assert wait_for(lambda: replaced._thread is None)
 
 
 def test_an_outage_before_the_first_event_costs_nothing(api: StubApi, quick_retries: None) -> None:

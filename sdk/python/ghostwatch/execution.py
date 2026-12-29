@@ -329,6 +329,7 @@ class Execution:
         self._consecutive_failures: dict[str, int] = {}
         self._started_at: datetime | None = None
         self.thread_id: int | None = None  # the thread that opened it
+        self._sender = sdk.transport
         self._in_child = False  # this is a copy in a forked process: the parent goes on recording the run
         self._token: contextvars.Token[Execution | None] | None = None
 
@@ -428,7 +429,8 @@ class Execution:
     def _open(self) -> None:
         """Show the run in Ghostwatch at once. Otherwise one that hangs before its first step never appears."""
         try:
-            self._sdk.transport.open(self)
+            self._sender = self._sdk.transport  # for the whole run: two of them could send its end first
+            self._sender.open(self)
         except Exception:
             self._sdk.warn_once("could not open the run early; it appears with its first event")
 
@@ -475,7 +477,7 @@ class Execution:
                     "timestamp": format_timestamp(self._sdk.now()),
                     "payload": payload,
                 }
-                self._sdk.transport.enqueue(self, event, terminal=terminal)
+                self._sender.enqueue(self, event, terminal=terminal)
         except Exception:
             self._sdk.warn_once("could not record an event; the agent continues")
 

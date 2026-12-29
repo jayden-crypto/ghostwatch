@@ -211,23 +211,27 @@ class Transport:
         with self._buffer_lock:
             return sum(len(state.pending) for state in self._states)
 
-    def close(self, timeout: float = 5.0) -> bool:
-        sent = self.flush(timeout)
+    def close(self) -> None:
+        """Another sender takes the runs that start from now on. This one stops when the last of its own is sent."""
         self._stop.set()
         self._wake.set()
-        return sent
 
     # -- background thread ---------------------------------------------------------------------
 
     def _ensure_thread(self) -> None:
-        if self._thread is None or not self._thread.is_alive():
+        thread = self._thread
+        if thread is None or not thread.is_alive():
             with self._buffer_lock:
                 if self._thread is None or not self._thread.is_alive():
                     self._thread = threading.Thread(target=self._loop, name="ghostwatch-flush", daemon=True)
                     self._thread.start()
 
     def _loop(self) -> None:
-        while not self._stop.is_set() or self.pending_count():  # one that was replaced finishes its work
+        while True:
+            with self._buffer_lock:
+                if self._stop.is_set() and not self._states and not self._flushes:
+                    self._thread = None  # a run that still starts here starts a new one
+                    return
             self._wake.wait(self.flush_interval)
             self._wake.clear()
             try:
@@ -435,5 +439,5 @@ class NullTransport:
     def pending_count(self) -> int:
         return 0
 
-    def close(self, timeout: float = 5.0) -> bool:
-        return True
+    def close(self) -> None:
+        pass

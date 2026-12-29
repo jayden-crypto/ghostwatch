@@ -164,7 +164,7 @@ class ControlSession:
                     )
 
     def _poll(self) -> None:
-        batch = self._run._sdk.transport.get(
+        batch = self._run._sender.get(
             f"/executions/{self._run.id}/commands?after_ordinal={self._last_ordinal}"
         )
         commands = sorted(
