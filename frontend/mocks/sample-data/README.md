@@ -124,6 +124,9 @@ Four files show `exe_…4a` a little after it. "Omar" joins with a second contro
   file. Mock mode opens its trace by id (`/executions/exe_0000000000000000000000000000004c`), moved to "now" like every
   running run; its Raw events tab says that there are none recorded. Both files were recorded from a real backend; only
   the ids and times were changed.
+- `anomalies.list.outcome_mismatch.json`, `executions.trace.exe_0000000000000000000000000000002a.json` and its events: an
+  `invoice-processor` run whose `submit_invoice` reported success, while its check found no such invoice (`outcome.checked`).
+  Derived from a healthy run; the texts of its anomaly come from the backend's own rule.
 - `executions.trace.exe_0000000000000000000000000000004e.json` and its events: a `ticket-digest` run that Ghostwatch timed
   out while `fetch_tickets` was slow. Its end and the start of `summarize` arrived afterwards, and the agent has not
   reported an end. **Written by hand** from the `timed_out` run, following "late events" in `docs/API.md`, and not

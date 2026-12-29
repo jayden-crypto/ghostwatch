@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "id": "anm_00000000000000000000000000000014",
+      "type": "outcome_mismatch",
+      "severity": "critical",
+      "status": "open",
+      "agent_id": "agt_00000000000000000000000000000002",
+      "agent_name": "Invoice Processor",
+      "execution_id": "exe_0000000000000000000000000000002a",
+      "detected_at": "2026-11-14T17:40:22.700Z",
+      "rule_id": "outcome_mismatch.v1",
+      "title": "submit_invoice reported success, but its check found nothing",
+      "explanation": "Step 3 submit_invoice reported success, but the check invoice_is_booked found nothing (expected: 5600). Rule fires when the check of a tool call (`verify`) finds another value than the call should have led to, nothing at all, or something although the call failed.",
+      "evidence": [
+        {
+          "kind": "step",
+          "label": "Step 3 submit_invoice reported success, but the check invoice_is_booked found nothing (expected: 5600)",
+          "ref_id": "stp_00000000000000000000000000002a03",
+          "field": "outcome.observed",
+          "observed": null,
+          "expected": 5600,
+          "excerpt": null
+        }
+      ]
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}
