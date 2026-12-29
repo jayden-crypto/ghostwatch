@@ -17,6 +17,7 @@ AnomalyType = Literal[
     "unexpected_pattern",
     "repeated_step",
     "run_limit_exceeded",
+    "outcome_mismatch",
 ]
 AnomalyStatus = Literal["open", "acknowledged", "expected", "resolved"]
 AgentHealth = Literal["healthy", "degraded", "failing", "idle"]
@@ -46,7 +47,10 @@ EventType = Literal[
     "control.pause_expired",
     "control.instruction_received",
     "control.instruction_read",
+    "outcome.checked",
 ]
+OutcomeResult = Literal["match", "mismatch", "unknown"]
+OutcomeReason = Literal["error", "timeout", "not_run", "too_large"]  # why it is unknown
 # Multiplayer (contract v1.3 and v1.4), including the control.* event types above.
 ShareRole = Literal["viewer", "controller"]
 ControlState = Literal["running", "pause_requested", "paused", "resume_requested", "pause_expired"]

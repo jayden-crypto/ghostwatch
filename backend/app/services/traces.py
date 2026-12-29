@@ -76,6 +76,7 @@ def get_trace(session: Session, execution_id: str) -> Trace:
                 tokens_output=step.tokens_output,
                 attempt=step.attempt,
                 metadata=step.metadata_,
+                outcome=step.outcome,
             )
             for step in steps
         ],

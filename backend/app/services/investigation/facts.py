@@ -16,6 +16,7 @@ from app.services.evidence import evidence_item, json_excerpt
 from app.services.executions import tokens_total
 from app.services.investigation.context import InvestigationContext
 from app.services.late_events import LateReport
+from app.services.outcomes import MATCH, expected_value, has_result, what_the_check_saw
 
 PRECEDING_STEPS = 3
 MAX_EVIDENCE_PER_FACT = 10
@@ -23,6 +24,7 @@ MAX_EVIDENCE_PER_FACT = 10
 _DIRECT_CAUSE = "\n\nThe above exception was the direct cause of the following exception:"
 MAX_INTERVENTIONS = 10  # the last ones; evidence_gaps says how many were left out
 MAX_HTTP_ERRORS = 10  # the same
+MAX_OUTCOMES = 10  # the first ones; the same
 _HTTP_STATUS_KEYS = ("status", "status_code", "http_status")
 # "HTTP 503", "HTTPError 429 ..." or "status code: 404". Deliberately strict: a number that merely
 # appears near the word HTTP ("HTTP timeout after 500 ms") must not be read as a status.
@@ -520,6 +522,27 @@ def build_facts(context: InvestigationContext) -> FactSet:
 
     if context.late is not None:
         _add_late_report(facts, context.late)
+
+    told = [step for step in context.checked if not has_result(step, MATCH)]
+    for step in told[:MAX_OUTCOMES]:
+        facts.add(
+            f"outcome_check:{step.id}",
+            f"{step_label(step)} {what_the_check_saw(step)}.",
+            [
+                evidence_item(
+                    "step",
+                    f"What the check {step.outcome['check']} saw",
+                    ref_id=step.id,
+                    field="outcome.observed",
+                    observed=step.outcome["observed"],
+                    expected=expected_value(step),
+                )
+            ],
+        )
+    if len(told) > MAX_OUTCOMES:
+        facts.gaps.append(
+            f"{len(told)} checks found a mismatch or gave no answer. Only the first {MAX_OUTCOMES} are listed as facts."
+        )
 
     # Context only: no signature reads these, so what people did never confirms a root cause.
     for row, name in context.interventions[-MAX_INTERVENTIONS:]:

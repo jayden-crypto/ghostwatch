@@ -16,21 +16,26 @@ from app.errors import ApiError, not_found
 from app.models import Anomaly, Event, Execution, Investigation, RunControl, Step
 from app.schemas import events as schemas
 from app.services import control as control_service
-from app.services import late_events, live, pricing
+from app.services import late_events, live, outcomes, pricing
 from app.services import replay as replay_service
 from app.services.anomaly import engine as anomaly_engine
 from app.services.anomaly.rules import StaleInfo
 from app.services.anomaly.thresholds import DEFAULT_TIMEOUT_MS, SEVERITY_RANK
 from app.services.investigation import engine as investigation_engine
 from app.services.payloads import cap_error, cap_text, truncate_json
-from app.timeutil import milliseconds_between, utcnow
+from app.timeutil import format_timestamp, milliseconds_between, utcnow
 
 TERMINAL_EVENT_STATUS = {
     "execution.completed": "completed",
     "execution.failed": "failed",
     "execution.timed_out": "timed_out",
 }
-_STEP_PAYLOADS = (schemas.StepStartedPayload, schemas.StepCompletedPayload, schemas.StepFailedPayload)
+_STEP_PAYLOADS = (
+    schemas.StepStartedPayload,
+    schemas.StepCompletedPayload,
+    schemas.StepFailedPayload,
+    schemas.OutcomeCheckedPayload,
+)
 LATEST = datetime.max.replace(tzinfo=UTC)
 
 
@@ -218,6 +223,8 @@ def _apply(
             _start_step(session, execution, known_steps, index, event, payload)
         elif isinstance(event, schemas.StepCompleted | schemas.StepFailed):
             _end_step(execution, known_steps, index, event, payload)
+        elif isinstance(event, schemas.OutcomeChecked):
+            _check_step(execution, known_steps, index, event, payload)
         elif isinstance(event, schemas.ControlEvent):
             control_service.apply_event(
                 session, control, known_interventions, index, event, received_at, is_late=is_late
@@ -240,10 +247,10 @@ def _apply(
 def _stored_payload(event: schemas.IngestEvent) -> dict[str, Any]:
     """The payload as stored in the event log: defaults filled in, oversized fields truncated."""
     payload = event.payload.model_dump(mode="json")
-    for field in ("input", "output", "metadata"):
+    for field in ("input", "output", "metadata", "expected", "observed"):
         if field in payload:
             payload[field] = truncate_json(payload[field])
-    if "error" in payload:
+    if payload.get("error") is not None:
         payload["error"] = cap_error(payload["error"])
     if isinstance(event, schemas.Log):
         payload["message"] = cap_text(payload["message"], keep="head")
@@ -312,6 +319,23 @@ def _end_step(
     else:
         step.status = "failed"
         step.error = payload["error"]
+
+
+def _check_step(
+    execution: Execution,
+    known_steps: dict[str, Step],
+    index: int,
+    event: schemas.OutcomeChecked,
+    payload: dict[str, Any],
+) -> None:
+    step = known_steps.get(event.payload.step_id)
+    if step is None or step.execution_id != execution.id:
+        raise _invalid_step(index, f"step {event.payload.step_id} was never started in this execution")
+    if step.status == "running":
+        raise _invalid_step(index, f"step {event.payload.step_id} has not ended, so it can't be checked yet")
+    if step.outcome is not None:
+        raise _invalid_step(index, f"step {event.payload.step_id} has already been checked")
+    step.outcome = outcomes.outcome_of(step.status, payload, format_timestamp(event.timestamp))
 
 
 def _merged_metadata(started: dict[str, Any], completed: dict[str, Any]) -> dict[str, Any]:

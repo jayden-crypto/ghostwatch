@@ -87,5 +87,5 @@ def load_late_report(session: Session, execution: Execution, steps: Sequence[Ste
 def _still_open(step: Step) -> Step:
     """A copy, which is never stored, of a step without what its end brought."""
     values = {column.key: getattr(step, column.key) for column in inspect(Step).column_attrs}
-    of_the_end = ("ended_at", "duration_ms", "output", "error", "tokens_input", "tokens_output")
+    of_the_end = ("ended_at", "duration_ms", "output", "error", "tokens_input", "tokens_output", "outcome")
     return Step(**{**values, **dict.fromkeys(of_the_end), "status": "running"})

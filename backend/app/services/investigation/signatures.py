@@ -13,6 +13,7 @@ from app.services.anomaly.blocked import is_blocked
 from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from app.services.investigation.context import InvestigationContext
 from app.services.investigation.facts import MAX_EVIDENCE_PER_FACT, FactSet, error_text, step_label
+from app.services.outcomes import MISMATCH, has_result, what_the_check_saw
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,34 @@ def timeout_in_step(context: InvestigationContext, facts: FactSet) -> SignatureM
     )
 
 
+def outcome_mismatch(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
+    """A tool's check found something else than the tool had reported."""
+    wrong = [step for step in context.checked if has_result(step, MISMATCH)]
+    if not wrong:
+        return None
+    first = wrong[0]
+    more = f" The same goes for {len(wrong) - 1} more checked call(s)." if len(wrong) > 1 else ""
+    if first.status == "failed":
+        action = f"Don't repeat {first.name} as it is: it went through, and another call could do it twice."
+    else:
+        action = f"Look up in the system behind {first.name} what really happened, and correct it there."
+    return SignatureMatch(
+        signature="outcome_mismatch",
+        statement=f"{step_label(first)} {what_the_check_saw(first)}.{more}",
+        reasoning=(
+            "Signature outcome_mismatch: the check that the tool declares looked up the result of the call, and it "
+            "doesn't fit what the tool reported. The check is code of the agent's developer. This doesn't show why "
+            "the two differ."
+        ),
+        supporting_fact_ids=facts.cite(
+            *(f"outcome_check:{step.id}" for step in wrong), "anomaly:outcome_mismatch"
+        ),
+        step_ids=[step.id for step in wrong[:MAX_EVIDENCE_PER_FACT]],
+        action=action,
+        rationale="What the agent reported about this call can't be relied on.",
+    )
+
+
 def ghost_completion(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
     """The ghost_completion anomaly was raised: the agent reported success the recorded steps contradict."""
     anomaly = next((a for a in context.anomalies if a.type == "ghost_completion"), None)
@@ -268,6 +297,7 @@ SIGNATURES: tuple[Callable[[InvestigationContext, FactSet], SignatureMatch | Non
     tool_http_error,
     stuck_in_loop,
     timeout_in_step,
+    outcome_mismatch,
     ghost_completion,
 )
 
