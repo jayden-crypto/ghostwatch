@@ -128,7 +128,7 @@ export GHOSTWATCH_API_KEY=change-me-local-ingest-key
 
 The key is the one in `.env`. Run the agent: its runs are on the dashboard's Executions page, or at `http://localhost:8000/api/v1/executions`. The third one fails, and a failed run is investigated by itself: open it to see the report. For any other finished run, press Investigate there.
 
-Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `demo/agents/` has four complete agents.
+Also useful: `@gw.llm_call(model="...")` records a model call and its tokens, `with run.step("plan", type="reasoning"):` records anything that is not a function, and `run.log("...")` adds a line. `run.id` is the id you see on the dashboard; Ghostwatch assigns it in the background, so it is `None` until then. Call `gw.flush()` first if you need it right away. `demo/agents/` has four complete agents.
 
 What is left to send goes out when the program ends, and when a child process of `multiprocessing` ends. If a process is killed, what it recorded in about the last half second is lost. That includes the workers of `with multiprocessing.Pool() as pool:`, which Python kills at the end of the block, so call `gw.flush()` at the end of their task.
 
