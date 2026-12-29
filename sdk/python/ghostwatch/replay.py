@@ -162,6 +162,17 @@ def unlock_sandbox_in_child() -> None:
     _lock = threading.Lock()
 
 
+class _Mark:
+    """Whether this process is in a sandbox now. `multiprocessing` copies it into each `Process` when that is built, and
+    pickles it when the process starts. So the child gets the state of that moment, as a plain bool."""
+
+    def __reduce__(self) -> tuple[type[bool], tuple[bool]]:
+        return bool, (_sandboxed,)
+
+
+_mark = _Mark()
+
+
 def _process_config() -> dict[str, Any]:
     """What `multiprocessing` hands on to each child. A "forkserver" child has the environment of a helper process
     that can be older than the replay, so the variable alone would not reach it."""
@@ -169,17 +180,27 @@ def _process_config() -> dict[str, Any]:
 
 
 def _marked() -> bool:
-    return _process_config().get(SANDBOX_VARIABLE, SANDBOX_VARIABLE in os.environ)
+    mark = _process_config().get(SANDBOX_VARIABLE, SANDBOX_VARIABLE in os.environ)
+    return _sandboxed if mark is _mark else mark
 
 
-def _set_mark() -> None:
-    """Bring the mark in line with the replays that are running. Call it with the lock held."""
-    marked = any(session.mode != "live" for session in _active) if _active else _marked_before
-    _process_config()[SANDBOX_VARIABLE] = marked
-    if marked:
+def _set_mark(sandboxed: bool) -> None:
+    global _sandboxed
+    _sandboxed = sandboxed
+    _process_config()[SANDBOX_VARIABLE] = _mark
+    if sandboxed:
         os.environ[SANDBOX_VARIABLE] = "1"
     else:
         os.environ.pop(SANDBOX_VARIABLE, None)
+
+
+def _follow_active() -> None:
+    """Bring the mark in line with the replays that are running. Call it with the lock held."""
+    _set_mark(any(session.mode != "live" for session in _active) if _active else _marked_before)
+
+
+_sandboxed = False
+_set_mark(_marked())  # at once, so that a `Process` that is built before the first replay has it as well
 
 
 @contextlib.contextmanager
@@ -191,13 +212,13 @@ def replaying(session: ReplaySession) -> Iterator[ReplaySession]:
         if not _active:
             _marked_before = _marked()
         _active.append(session)
-        _set_mark()
+        _follow_active()
     try:
         yield session
     finally:
         with _lock:
             _active.remove(session)
-            _set_mark()
+            _follow_active()
         _pending.reset(token)
 
 
