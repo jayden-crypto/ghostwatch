@@ -32,6 +32,8 @@ class StubApi:
         self.outage: int | None = None  # answer every request with this status instead
         self.hang_s = 0.0  # wait this long before answering a poll
         self.known_agents: set[str] | None = None  # if set, runs of any other agent get a 404
+        self.lost_answers = 0  # so many runs are created without the SDK hearing of it
+        self.keys: list[str | None] = []  # the Idempotency-Key of each POST /executions
         self.timed_out_at: int | None = None  # an older backend's timeout took this seq
         self._failures: list[int] = []
         self._lock = threading.Lock()
@@ -127,6 +129,12 @@ class StubApi:
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 body = json.loads(raw) if raw else {}
                 path = self.path.removeprefix("/api/v1")
+                if path == "/executions":
+                    api.keys.append(self.headers.get("Idempotency-Key"))
+                    if api.lost_answers:
+                        api.lost_answers -= 1
+                        self.close_connection = True
+                        return
                 self._send(*api._respond(path, body, self.headers.get("Authorization")))
 
             def _send(self, status: int, response: dict[str, Any]) -> None:

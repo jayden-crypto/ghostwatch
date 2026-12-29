@@ -335,15 +335,19 @@ class Transport:
         except Exception as exc:  # it never can be sent, and trying again would hold up every other run
             raise _Rejected(f"its start can't be described: {type(exc).__name__}") from None
         try:
-            return self._create("/executions", {"agent_id": self._agent_id, **payload}, deadline)
+            return self._create(
+                "/executions", {"agent_id": self._agent_id, **payload}, deadline, key=run.start_key
+            )
         except _NotFound:
             self._agent_id = None
             if not known_before:
                 raise
         return self._create_execution(run, deadline)  # the database was emptied: register the agent again
 
-    def _create(self, path: str, body: dict[str, Any], deadline: float | None) -> str:
-        created = self._post(path, body, deadline).get("id")
+    def _create(
+        self, path: str, body: dict[str, Any], deadline: float | None, *, key: str | None = None
+    ) -> str:
+        created = self._request("POST", path, body, deadline, key).get("id")
         if not isinstance(created, str):
             raise _Unavailable(f"wrong answer from {self.api_url}{path}: it has no id")
         return created
@@ -356,7 +360,12 @@ class Transport:
         return self._request("POST", path, body, deadline)
 
     def _request(
-        self, method: str, path: str, body: dict[str, Any] | None, deadline: float | None
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None,
+        deadline: float | None,
+        key: str | None = None,
     ) -> dict[str, Any]:
         try:
             data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -365,10 +374,13 @@ class Transport:
         timeout = self.timeout
         if deadline is not None:
             timeout = max(min(timeout, deadline - time.monotonic()), 0.1)
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"}
+        if key is not None:
+            headers["Idempotency-Key"] = key
         request = urllib.request.Request(
             self.api_url + path,
             data=data,
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
+            headers=headers,
             method=method,
         )
         try:
