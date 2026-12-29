@@ -71,7 +71,7 @@ export function EvidenceItem({
   const self = onExecutionPage && evidence.kind === "execution" && evidence.ref_id === executionId;
   const href = self ? null : evidenceHref(evidence, executionId);
   return (
-    <div className={cn("flex flex-col gap-1.5 rounded-md border border-line-subtle bg-background/40 px-3 py-2", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-1.5 rounded-md border border-line-subtle bg-background/40 px-3 py-2", className)}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-baseline gap-2">
           <EvidenceKindBadge kind={evidence.kind} iconOnly className="translate-y-0.5" />
