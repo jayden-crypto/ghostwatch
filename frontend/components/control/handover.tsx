@@ -107,6 +107,20 @@ export function ControllerTools({
 
   return (
     <div className="flex flex-col gap-2 text-sm">
+      {/* Always there, so that a screen reader says a new request. Not the list itself: its times change all the time. */}
+      <p role="status" className="sr-only">
+        {requests.length > 0 && (
+          <>
+            Asking for control:{" "}
+            {requests.map(({ participant }, index) => (
+              <span key={participant.id}>
+                {index > 0 && ", "}
+                <PersonName person={participant} />
+              </span>
+            ))}
+          </>
+        )}
+      </p>
       {requests.length > 0 && (
         <ol aria-label="Requests for control" className="flex flex-col gap-2">
           {requests.map((request) => {

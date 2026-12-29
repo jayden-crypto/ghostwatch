@@ -223,7 +223,8 @@ export function ControlBar({
 
   return (
     <section aria-label="Run control" className="flex flex-col gap-3 rounded-md border border-line p-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      {/* A status: others change it too, so a screen reader has to say when the run is paused or control changes hands. */}
+      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <h2 className="font-medium">Control</h2>
         {!ended && <ControlStateBadge state={state} />}
         <p className="text-fg-muted">
