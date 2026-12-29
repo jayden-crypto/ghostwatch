@@ -19,7 +19,12 @@ CONFIG = {"model": None, "expected_steps": ["extract_fields", "validate", "submi
 invoices = InvoiceApi()
 
 
-@gw.tool(side_effects=True)
+def invoice_is_booked(call: gw.CheckedCall) -> gw.Seen:
+    invoice = call.input["invoice"]
+    return gw.seen(invoices.total_submitted(invoice["invoice_number"]), expected=invoice["total"])
+
+
+@gw.tool(side_effects=True, verify=invoice_is_booked)
 def submit_invoice(invoice: dict) -> dict:
     return invoices.submit(invoice)
 

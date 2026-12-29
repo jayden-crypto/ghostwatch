@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import ghostwatch as gw
 
+from agents.invoice_processor import invoices
 from fake_services.timing import timing
 from runner import api_get, require_api, run_agent, use_agent
 from scenarios import AGENTS, SCENARIOS, healthy_input
@@ -39,6 +40,7 @@ def seed(
             first_start = now - timedelta(days=days) + timedelta(minutes=7 * agent_index)
             for index in range(runs_per_agent):
                 timing.use_simulated_time(first_start + index * interval)
+                invoices.bookings.clear()  # the few sample invoices stand for new ones every time
                 result = run_agent(slug, healthy_input(slug, index), seed=index)
                 if result.error is not None:
                     raise SystemExit(
@@ -49,6 +51,7 @@ def seed(
                 scenario = SCENARIOS[name]
                 if scenario.agent == slug:
                     timing.use_simulated_time(now - timedelta(minutes=minutes_ago))
+                    invoices.bookings.clear()
                     run_agent(slug, scenario.input, disturb=scenario.disturb, seed=1000)
                     sent += 1
             if not gw.flush(timeout=120):

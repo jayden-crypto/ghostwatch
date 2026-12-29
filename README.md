@@ -146,6 +146,31 @@ Ghostwatch never stops your agent when something is wrong with the recording. It
 | `HTTP 401` or `no API key configured` | Set `GHOSTWATCH_API_KEY` to the value in the backend's `.env` |
 | `HTTP 500` | Is Postgres running (`docker compose up -d`), and is the database up to date (`cd backend && uv run alembic upgrade head`)? The backend's own output has the details |
 
+### Check what a tool really did
+
+A tool can answer "refund paid" although nothing was booked, or fail although the money is gone. The trace then shows what the tool said. If you tell Ghostwatch how to look it up, it compares the two:
+
+```python
+def refund_is_booked(call):
+    booked = bank.total_refunded(call.input["order_id"])  # everything booked for this order
+    return gw.seen(booked, expected=call.input["amount"])
+
+
+@gw.tool(verify=refund_is_booked)
+def refund(order_id: str, amount: float) -> dict:
+    return bank.refund(order_id, amount)
+```
+
+If the check finds something else than the tool reported, the run gets a critical anomaly `outcome_mismatch`, also if the run says it completed. The step's `outcome` in the trace has both values.
+
+- **Look up everything under the call's own key,** here the order. Then a refund that was paid twice shows as twice the amount. A key that several different calls share makes them look wrong.
+- **`gw.seen(None, expected=...)` means that nothing is there.** After a call that failed, `0`, `False` and an empty list count as nothing too, unless that is what you expected.
+- **The checks run when the agent has finished,** one after the other, before `gw.execution()` returns. They have 10 seconds together. The run's duration doesn't include them.
+- **Of several calls with the same input, one is checked:** the last that succeeded, or the last if none did.
+- **A check that fails, hangs or forgets its `return` counts as "couldn't check".** It never disturbs the agent and raises no anomaly.
+- **It is your code, and it runs with your agent's access.** It must only read. Ghostwatch gets the two values it returns, so leave out personal data. Nothing is checked in a sandbox replay.
+- **Update the backend first.** An older one refuses the events of these checks, and with them the end of the run.
+
 ## Share and control a run
 
 Other people can watch a run live in their browser, and pause it, resume it or send it instructions. Two kinds of link exist: a viewer link only watches, a controller link also steers. One person at a time has control; others can ask for it. People type a name to join, and nobody checks it.

@@ -39,5 +39,5 @@ class OrdersApi:
 
     def total_refunded(self, order_id: str) -> float:
         """Everything booked for this order. An order that was refunded twice shows twice the amount."""
-        timing.wait(self.latency)
+        timing.wait(self.latency * 0.2)  # looking it up is quicker than paying
         return sum(booking["amount"] for booking in self.bookings if booking["order_id"] == order_id)

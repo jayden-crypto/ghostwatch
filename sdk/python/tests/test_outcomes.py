@@ -284,13 +284,13 @@ def test_nothing_is_checked_in_a_sandbox_replay(sdk: StubApi) -> None:
     def look_up() -> int:
         return 1
 
-    def handler(input: Any, config: dict) -> None:
+    def handler(input: Any) -> None:
         with gw.execution(input=input):
             refund("A", 45)  # comes from the recording
             look_up()  # has no recording, and runs because it is safe
 
     replay(sdk, claim([recorded("refund", {"ok": True})]), handler)
-    assert "step.completed" in [event["type"] for event in sent(sdk)]
+    assert [event["type"] for event in sent(sdk)].count("step.completed") == 2, sent(sdk)
     assert checks(sdk) == [] and bank.booked == []
 
 
