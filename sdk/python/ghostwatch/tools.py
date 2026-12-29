@@ -33,6 +33,7 @@ class _Call:
 def _recorded(function: F, *, step_type: str, name: str, model: str | None, info: dict[str, Any]) -> F:
     signature = inspect.signature(function)
     is_tool = step_type == "tool_call"
+    yields = inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function)
 
     @contextlib.contextmanager
     def recording_of(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Iterator[_Call]:
@@ -61,7 +62,7 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             metadata["may_repeat"] = True
         if run.replay is not None:
             safe = not info["side_effects"]
-            source, recording, blocked_because = run.replay.resolve(step_type, name, safe=safe)
+            source, recording, blocked_because = run.replay.resolve(step_type, name, safe=safe, yields=yields)
         if run.replay is not None or source == BLOCKED:
             metadata["replay_source"] = source
         step = run.step(
