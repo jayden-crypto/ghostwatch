@@ -806,6 +806,8 @@ A `live` replay without authorization:
 
 Poll every 2 s while `status` is `pending` or `claimed`. `comparison` is `null` until the replay's execution
 has ended. A replay whose agent fails again is still `completed`: `outcome` says how the two runs compare.
+`failed` means that a worker took the replay and started no run within 5 minutes; `error` says so, and there is
+nothing to compare. If the run starts after all, the replay is `claimed` again.
 
 | `outcome` | Original | Replay |
 |---|---|---|
