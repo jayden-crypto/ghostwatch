@@ -131,7 +131,7 @@ export function OverviewView() {
         {stats.error ? (
           <ErrorState error={stats.error} onRetry={() => void stats.refetch()} title="Totals could not be loaded" compact className="rounded-lg border border-failed/30" />
         ) : (
-          <div className={cn("grid grid-cols-4 gap-3 min-[1400px]:grid-cols-8", stats.isPlaceholderData && "opacity-60")}>
+          <div className={cn("grid grid-cols-2 gap-3 min-[820px]:grid-cols-4 min-[1400px]:grid-cols-8", stats.isPlaceholderData && "opacity-60")}>
             {stats.data ? <Tiles stats={stats.data} window={window} /> : Array.from({ length: 8 }, (_, index) => <StatTileSkeleton key={index} />)}
           </div>
         )}
