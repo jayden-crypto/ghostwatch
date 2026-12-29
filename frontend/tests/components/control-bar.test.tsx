@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import type { ShareApi } from "@/lib/api/share-client";
 import type { ID, Intervention, RunControl, ShareSession } from "@/lib/api/types";
+import type { Silence } from "@/lib/live/agent-silence";
 import { requestKey, type Lease, type Present } from "@/lib/live/handover";
 import { fixtures } from "@/mocks/fixtures";
 
@@ -34,6 +35,7 @@ interface BarOptions {
   instructionsError?: unknown;
   lease?: Lease | null;
   present?: Present | null;
+  silence?: Silence | null;
 }
 
 function bar(options: BarOptions = {}) {
@@ -53,6 +55,7 @@ function barElement({
   instructionsError = null,
   lease = null,
   present = null,
+  silence = null,
 }: BarOptions) {
   return (
     <ControlBar
@@ -68,6 +71,7 @@ function barElement({
       onControl={onControl}
       lease={lease}
       present={present}
+      silence={silence}
       onCheckAway={onCheckAway}
     />
   );
@@ -287,6 +291,7 @@ describe("ControlBar", () => {
         onControl={() => {}}
         lease={null}
         present={null}
+        silence={null}
         onCheckAway={() => {}}
       />,
     );
@@ -396,5 +401,32 @@ describe("ControlBar", () => {
     ]);
     expect(first).toHaveTextContent(`From ${INSTRUCTION.actor.display_name} (name not verified)`);
     expect(within(second).getByText("Not applied")).toBeInTheDocument();
+  });
+});
+
+describe("an agent that stopped asking for requests", () => {
+  const SILENCE: Silence = { ms: 40_000, lastPollAt: "2026-12-28T12:26:46.736Z" };
+
+  it("says for how long, beside what the server says about the pause, and to viewers too", () => {
+    const { rerender } = bar({ control: { ...CONTROL, state: "paused" }, silence: SILENCE });
+    const text =
+      "The agent hasn't checked for requests for at least 40.0 s (last at 12:26:46.736 UTC). " +
+      "It normally does about once a second. Until it does, nothing sent from here reaches it.";
+    expect(screen.getByTestId("agent-silent")).toHaveTextContent(text);
+    expect(screen.getByTestId("control-note")).toHaveTextContent("Paused");
+    rerender({ session: { ...SESSION, participant: { ...ME, role: "viewer" } } });
+    expect(screen.getByTestId("agent-silent")).toHaveTextContent(text);
+  });
+
+  it("gives no time for an agent that has never asked", () => {
+    bar({ silence: { ms: 20_000, lastPollAt: null } });
+    expect(screen.getByTestId("agent-silent")).toHaveTextContent(/^The agent hasn't checked for requests yet\. It normally/);
+  });
+
+  it("says nothing while it asks, or once the run has ended", () => {
+    const { rerender } = bar();
+    expect(screen.queryByTestId("agent-silent")).not.toBeInTheDocument();
+    rerender({ silence: SILENCE, ended: true });
+    expect(screen.queryByTestId("agent-silent")).not.toBeInTheDocument();
   });
 });
