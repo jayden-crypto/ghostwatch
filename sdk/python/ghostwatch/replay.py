@@ -9,9 +9,13 @@ Sandbox rule (API contract §10):
 
 Every step of a replay carries `metadata.replay_source`: "recorded", "executed" or "blocked".
 
-The first execution the agent opens is the replay. A tool that may have side effects is also blocked when it is
-called outside that execution, in whichever thread, until the agent's handler has returned, and in processes
-that the agent starts meanwhile.
+The first execution that the agent's handler opens is the replay. One that is opened in a thread without the
+handler's context (`asyncio.to_thread` passes it on, a `ThreadPoolExecutor` does not) is never taken for the
+replay, because it could be a live agent's in the same program.
+
+A tool that may have side effects is also blocked when it is called outside the replay's execution, in whichever
+thread, while any sandbox replay runs in this program, and in processes that are started meanwhile. A process
+that was already there before the replay, such as a worker of a long-lived pool, is not covered.
 
 The sandbox controls calls made through `@ghostwatch.tool` and `@ghostwatch.llm_call`. Anything an
 agent does outside those decorators runs as ordinary code in every mode, so side effects belong
@@ -25,6 +29,7 @@ import builtins
 import contextlib
 import contextvars
 import inspect
+import multiprocessing
 import os
 import threading
 from collections import defaultdict
@@ -142,39 +147,89 @@ def recorded_exception(error: dict[str, Any], function: Callable[..., Any]) -> B
 _pending: contextvars.ContextVar[ReplaySession | None] = contextvars.ContextVar(
     "ghostwatch_replay", default=None
 )
-_running: ReplaySession | None = None  # the same for every thread: a new one starts without the context
-SANDBOX_VARIABLE = "GHOSTWATCH_IN_SANDBOX"  # and the same for processes that the agent starts meanwhile
+_lock = threading.Lock()
+_active: list[ReplaySession] = []  # every replay that runs in this program now
+_marked_before = False  # whether this process was in a sandbox before the first of them
+
+# Set while a sandbox replay runs. Threads start without the context, so they look here, and so do the processes
+# that are started meanwhile.
+SANDBOX_VARIABLE = "GHOSTWATCH_IN_SANDBOX"
+
+
+def unlock_sandbox_in_child() -> None:
+    """A lock that another thread held is locked for good here. The replays stay in the list: their sandbox goes on."""
+    global _lock
+    _lock = threading.Lock()
+
+
+class _Mark:
+    """Whether this process is in a sandbox now. `multiprocessing` copies it into each `Process` when that is built, and
+    pickles it when the process starts. So the child gets the state of that moment, as a plain bool."""
+
+    def __reduce__(self) -> tuple[type[bool], tuple[bool]]:
+        return bool, (_sandboxed,)
+
+
+_mark = _Mark()
+
+
+def _process_config() -> dict[str, Any]:
+    """What `multiprocessing` hands on to each child. A "forkserver" child has the environment of a helper process
+    that can be older than the replay, so the variable alone would not reach it."""
+    return getattr(multiprocessing.current_process(), "_config", {})
+
+
+def _marked() -> bool:
+    mark = _process_config().get(SANDBOX_VARIABLE, SANDBOX_VARIABLE in os.environ)
+    return _sandboxed if mark is _mark else mark
+
+
+def _set_mark(sandboxed: bool) -> None:
+    global _sandboxed
+    _sandboxed = sandboxed
+    _process_config()[SANDBOX_VARIABLE] = _mark
+    if sandboxed:
+        os.environ[SANDBOX_VARIABLE] = "1"
+    else:
+        os.environ.pop(SANDBOX_VARIABLE, None)
+
+
+def _follow_active() -> None:
+    """Bring the mark in line with the replays that are running. Call it with the lock held."""
+    _set_mark(any(session.mode != "live" for session in _active) if _active else _marked_before)
+
+
+_sandboxed = False
+_set_mark(_marked())  # at once, so that a `Process` that is built before the first replay has it as well
 
 
 @contextlib.contextmanager
 def replaying(session: ReplaySession) -> Iterator[ReplaySession]:
     """The first execution opened inside this block is the run of `session`'s replay."""
-    global _running
-    token, before = _pending.set(session), _running
-    variable = os.environ.pop(SANDBOX_VARIABLE, None)
-    _running = session
-    if session.mode != "live":
-        os.environ[SANDBOX_VARIABLE] = "1"
+    global _marked_before
+    token = _pending.set(session)
+    with _lock:
+        if not _active:
+            _marked_before = _marked()
+        _active.append(session)
+        _follow_active()
     try:
         yield session
     finally:
-        _running = before
-        os.environ.pop(SANDBOX_VARIABLE, None)
-        if variable is not None:
-            os.environ[SANDBOX_VARIABLE] = variable
+        with _lock:
+            _active.remove(session)
+            _follow_active()
         _pending.reset(token)
 
 
 def in_sandbox() -> bool:
-    session = _pending.get() or _running
-    if session is None:
-        return SANDBOX_VARIABLE in os.environ
-    return session.mode != "live"
+    session = _pending.get()
+    return _marked() if session is None else session.mode != "live"
 
 
 def take_pending() -> ReplaySession | None:
     """The replay session waiting for an execution, if any. Each session is handed out once."""
-    session = _pending.get() or _running
+    session = _pending.get()
     if session is None or session.started:
         return None
     session.started = True

@@ -289,14 +289,138 @@ def test_the_sandbox_covers_processes_the_agent_starts(api: StubApi, tmp_path: P
 
         def main():
             init()
+            finish(in_child(child, method="{method}"))  # a "forkserver" starts here, before the replay
             with replaying(ReplaySession(CLAIM)), gw.execution():
                 finish(in_child(child, method="{method}"))
+            finish(in_child(child, method="{method}"))
             gw.flush()
             pay("after the replay")
         """,
     )
     assert [line for line in printed if not line.startswith("LOG")] == [
+        "PAID in the child",
+        "CHILD 0",
         "BLOCKED",
         "CHILD 0",
+        "PAID in the child",
+        "CHILD 0",
         "PAID after the replay",
+    ]
+
+
+@pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
+def test_a_child_after_the_replay_is_not_in_the_sandbox(api: StubApi, tmp_path: Path, method: str) -> None:
+    """Also if the replay was the first to start one, so that a "forkserver" was born inside the sandbox."""
+    printed = run_agent(
+        api,
+        tmp_path,
+        f"""
+        from ghostwatch.replay import ReplaySession, replaying
+
+        def claim(mode):
+            return {{
+                "replay": {{"id": "rpl_1", "mode": mode, "side_effects_authorized": mode == "live"}},
+                "bundle": {{"original_execution": {{"id": "exe_1", "input": None}}, "recorded_calls": []}},
+            }}
+
+        def child(when):
+            try:
+                pay(when)
+            except gw.SandboxRecordingMissing:
+                print("BLOCKED", when, flush=True)
+
+        def main():
+            init()
+            for mode in ("sandbox", "live"):
+                with replaying(ReplaySession(claim(mode))):
+                    in_child(child, mode, method="{method}").join(20)
+            in_child(child, "afterwards", method="{method}").join(20)
+        """,
+    )
+    assert [line for line in printed if not line.startswith("LOG")] == [
+        "BLOCKED sandbox",
+        "PAID live",
+        "PAID afterwards",
+    ]
+
+
+@forks
+def test_a_forked_child_can_replay_while_another_thread_of_the_parent_starts_one(
+    api: StubApi, tmp_path: Path
+) -> None:
+    printed = run_agent(
+        api,
+        tmp_path,
+        """
+        from ghostwatch import replay
+
+        def child():
+            with replay.replaying(replay.ReplaySession({
+                "replay": {"id": "rpl_1", "mode": "sandbox", "side_effects_authorized": False},
+                "bundle": {"original_execution": {"id": "exe_1", "input": {}}, "recorded_calls": []},
+            })):
+                try:
+                    pay("in the child")
+                except gw.SandboxRecordingMissing:
+                    print("BLOCKED", flush=True)
+
+        def main():
+            init()
+            with replay._lock:  # what another thread holds at that moment
+                process = in_child(child)
+            finish(process)
+        """,
+    )
+    assert printed == ["BLOCKED", "CHILD 0"]
+
+
+@pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
+def test_what_counts_for_a_process_is_when_it_starts_not_when_it_was_built(
+    api: StubApi, tmp_path: Path, method: str
+) -> None:
+    printed = run_agent(
+        api,
+        tmp_path,
+        f"""
+        from ghostwatch.replay import ReplaySession, replaying
+
+        def session():
+            return ReplaySession({{
+                "replay": {{"id": "rpl_1", "mode": "sandbox", "side_effects_authorized": False}},
+                "bundle": {{"original_execution": {{"id": "exe_1", "input": None}}, "recorded_calls": []}},
+            }})
+
+        def child(when):
+            try:
+                pay(when)
+            except gw.SandboxRecordingMissing:
+                print("BLOCKED", when, flush=True)
+
+        def build(when):
+            return multiprocessing.get_context("{method}").Process(target=child, args=(when,))
+
+        def run(process):
+            process.start()
+            process.join(20)
+
+        def main():
+            init()
+            run(build("without a replay"))  # a "forkserver" starts here
+            before = build("built before the first replay")
+            with replaying(session()):
+                run(before)
+                during = build("built in a replay, started after it")
+            run(during)
+            between = build("built between two replays")
+            with replaying(session()):
+                run(between)
+            run(build("after both"))
+        """,
+    )
+    assert [line for line in printed if not line.startswith("LOG")] == [
+        "PAID without a replay",
+        "BLOCKED built before the first replay",
+        "PAID built in a replay, started after it",
+        "BLOCKED built between two replays",
+        "PAID after both",
     ]

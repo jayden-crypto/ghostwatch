@@ -1248,9 +1248,12 @@ What runs during a replay depends on `mode`:
   - A call the original never made, or that never ended there, runs for real only if it is a model call or a
     tool declared `side_effects=False`. Any other tool is blocked: its step fails with error type
     `SandboxRecordingMissing`. A tool that does not declare `side_effects` counts as having them.
-  - The first execution the agent opens is the replay. A tool that may have side effects is also blocked outside
-    it, in every thread, and in processes the agent starts, until the agent's handler has returned. Don't leave a
-    thread running after that.
+  - The first execution the agent's handler opens is the replay. Open it in the handler itself or through
+    `asyncio.to_thread`: one that is opened in a `ThreadPoolExecutor` is not taken for the replay, which then fails.
+  - A tool that may have side effects is also blocked outside that execution, in every thread of the program, and in
+    processes started meanwhile, until the agent's handler has returned. Don't leave a thread running after that.
+  - Give the worker a program of its own. A live agent in the same program is refused its tools with side effects
+    meanwhile, and a tool called in a thread outside any execution can be answered from the replay's recording.
 - **`live`**: every tool runs for real. It is refused unless the request says `authorize_side_effects: true`.
 
 Every step of a replay's execution carries `metadata.replay_source`:

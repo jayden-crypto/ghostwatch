@@ -79,7 +79,7 @@ cd demo && uv run python replay.py request <execution_id>
 
 With `--fixed` the worker runs the agent with its parser fix and the outcome is `fixed`. Without it the agent runs as it shipped and the outcome is `same_failure`.
 
-A sandbox replay never runs a tool with side effects. Calls the original run made return their recorded outputs. A call it never made runs only if it is a model call or a tool declared free of side effects; any other tool is blocked.
+A sandbox replay never runs a tool with side effects. Calls the original run made return their recorded outputs. A call it never made runs only if it is a model call or a tool declared free of side effects; any other tool is blocked. That includes calls from threads and processes that the agent starts during the replay. Give the replay worker a program of its own: while it runs a sandbox replay, such tools are refused for every agent in its program.
 
 ## Connect your own agent
 
