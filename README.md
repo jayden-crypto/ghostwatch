@@ -201,6 +201,7 @@ A call over the limit raises the anomaly `tool_limit` (high). A new limit only o
 The tool then isn't called, and the agent gets a `gw.ToolLimitExceeded`. It can catch it and do something else, such as asking a person.
 
 - **A value that is missing or not a number counts as over the limit,** so `enforce` stops it too.
+- **Only a highest value can be declared.** A negative amount is below it, so check for that in the tool itself.
 - **A limit also holds outside a run and without Ghostwatch.** It is checked in your own process.
 - **Try it on a past run:** add the limit and [replay the run](#replay-your-agents-runs). The recorded call is blocked, and nothing real is touched. If your agent fails because of it, the replay says "Regressed", because the first run completed.
 - **It protects against mistakes, not against hostile code.** Only calls through the decorated function are covered.
