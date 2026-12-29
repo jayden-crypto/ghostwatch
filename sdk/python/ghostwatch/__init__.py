@@ -44,17 +44,20 @@ from typing import Any
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
+from ghostwatch.outcomes import CheckedCall, Seen, seen
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
 
 __all__ = [
     "Agent",
+    "CheckedCall",
     "Execution",
     "RecordedCallError",
     "ReplayNotPossible",
     "ReplayWorker",
     "SandboxRecordingMissing",
+    "Seen",
     "SideEffectBlocked",
     "Step",
     "current_execution",
@@ -63,6 +66,7 @@ __all__ = [
     "init",
     "last_execution",
     "llm_call",
+    "seen",
     "tool",
 ]
 __version__ = "0.1.0"

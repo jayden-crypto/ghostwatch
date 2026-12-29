@@ -11,14 +11,18 @@ import uuid
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from types import TracebackType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ghostwatch.control import ControlSession
 from ghostwatch.replay import EXECUTED, ReplaySession, take_pending, unlock_sandbox_in_child
 
+if TYPE_CHECKING:
+    from ghostwatch.outcomes import OutcomeChecks
+
 _current_execution: contextvars.ContextVar[Execution | None] = contextvars.ContextVar(
     "ghostwatch_execution", default=None
 )
+in_check: contextvars.ContextVar[bool] = contextvars.ContextVar("ghostwatch_in_check", default=False)
 _current_step: contextvars.ContextVar[Step | None] = contextvars.ContextVar("ghostwatch_step", default=None)
 _open_runs: list[Execution] = []  # those inside their `with` block, of every thread
 _open_runs_lock = threading.Lock()
@@ -48,7 +52,10 @@ def run_of_this_call() -> Execution | None:
     A new thread doesn't know the run it works for, unless it was given the context. If just one run is open,
     the call is taken to be that run's: otherwise it would not be recorded, and neither a pause nor a sandbox
     replay would cover it. In the thread that opened the run, a call without a run really is outside it.
+    So is what a tool's check calls (outcomes.py).
     """
+    if in_check.get():
+        return None
     run = _current_execution.get()
     if run is not None:
         return run
@@ -329,6 +336,7 @@ class Execution:
         self._seq = 0
         self._lock = threading.Lock()
         self._consecutive_failures: dict[str, int] = {}
+        self._checks: OutcomeChecks | None = None  # of the tools that have `verify`
         self._started_at: datetime | None = None
         self.thread_id: int | None = None  # the thread that opened it
         self._sender = sdk.transport
@@ -413,6 +421,7 @@ class Execution:
     def __exit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
     ) -> bool:
+        ended_at = self._sdk.now()  # when the agent finished: the checks are not part of its run
         with _open_runs_lock:
             if self in _open_runs:
                 _open_runs.remove(self)
@@ -420,10 +429,14 @@ class Execution:
             _current_execution.reset(self._token)
         if self._control is not None:
             self._control.close()
-        if exc is None:
-            self._emit("execution.completed", {"output": to_send(self.output)}, terminal=True)
-        else:
-            self._emit("execution.failed", {"error": error_info(exc)}, terminal=True)
+        try:
+            self._check_outcomes()
+        finally:
+            if exc is None:
+                ended, payload = "execution.completed", {"output": to_send(self.output)}
+            else:
+                ended, payload = "execution.failed", {"error": error_info(exc)}
+            self._emit(ended, payload, terminal=True, at=ended_at)
         return False
 
     # -- internals -----------------------------------------------------------------------------
@@ -444,6 +457,14 @@ class Execution:
         except Exception:
             self._sdk.warn_once("could not start run control; the agent continues and cannot be paused")
 
+    def _check_outcomes(self) -> None:
+        if self._checks is None or self._in_child or not self._sdk.initialised:
+            return
+        try:
+            self._checks.run()
+        except Exception:
+            self._sdk.warn_once("could not check the outcome of the tool calls; the agent continues")
+
     def _checkpoint(self, step: Step) -> Exception | None:
         """Wait here while the run is paused. Returns the error to raise if `step` may not run."""
         if self._control is None:
@@ -462,7 +483,9 @@ class Execution:
         if self._control is not None:
             self._control.restart_in_child()
 
-    def _emit(self, type: str, payload: dict[str, Any], *, terminal: bool = False) -> None:
+    def _emit(
+        self, type: str, payload: dict[str, Any], *, terminal: bool = False, at: datetime | None = None
+    ) -> None:
         """Queue one event. Recording must never break the agent, so every failure is swallowed."""
         if self._in_child:
             self._sdk.warn_once(
@@ -476,7 +499,7 @@ class Execution:
                 event = {
                     "seq": self._seq,
                     "type": type,
-                    "timestamp": format_timestamp(self._sdk.now()),
+                    "timestamp": format_timestamp(at or self._sdk.now()),
                     "payload": payload,
                 }
                 self._sender.enqueue(self, event, terminal=terminal)
