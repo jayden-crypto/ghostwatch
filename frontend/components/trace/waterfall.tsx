@@ -13,10 +13,11 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ID } from "@/lib/api/types";
-import { isBlockedByPause, metaOf, REPLAY_SOURCE, stepStatusMeta, STEP_TYPE, TONE_TEXT } from "@/lib/enums";
+import { blockOf, metaOf, REPLAY_SOURCE, stepStatusMeta, STEP_TYPE, TONE_TEXT } from "@/lib/enums";
 import { formatDuration } from "@/lib/format";
 import { replaySourceOf } from "@/lib/json";
 import { LATE_STEP_HINT, type LateStep } from "@/lib/trace/late";
+import { limitPassed } from "@/lib/trace/limit";
 import { axisTicks, barFor, tickLabel } from "@/lib/trace/layout";
 import type { TraceRow } from "@/lib/trace/tree";
 import { cn } from "@/lib/utils";
@@ -128,6 +129,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
             const unknownEnd = bar.open && nowOffset === null;
             const selected = step.id === selectedId;
             const lateStep = late?.get(step.id);
+            const limit = limitPassed(step);
             const flash = focusRequest?.stepId === step.id;
             // The duration sits after the bar; before it when the bar ends near the right edge; and
             // inside it when the bar is so wide that neither side has room.
@@ -176,7 +178,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
                     <TypeIcon className="size-3.5 text-fg-subtle" aria-hidden="true" />
                     <span className="sr-only">{type.label}</span>
                   </span>
-                  <span className={cn("truncate font-mono text-xs", step.status === "failed" && !isBlockedByPause(step) && "text-failed")}>{step.name}</span>
+                  <span className={cn("truncate font-mono text-xs", step.status === "failed" && !blockOf(step) && "text-failed")}>{step.name}</span>
                   {row.node.attempts > 1 && (
                     <span
                       title={`Attempt ${step.attempt} of ${row.node.attempts}`}
@@ -188,6 +190,12 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
                   {lateStep && (
                     <span title={LATE_STEP_HINT[lateStep]} className="shrink-0 rounded-sm border border-timed-out/50 px-1 text-[10px] leading-4 text-timed-out">
                       late
+                    </span>
+                  )}
+                  {/* A call that was stopped says so as its status. */}
+                  {limit && !limit.stopped && (
+                    <span title={limit.sentence} className="shrink-0 rounded-sm border border-timed-out/50 px-1 text-[10px] leading-4 text-timed-out">
+                      {limit.tag}
                     </span>
                   )}
                   {row.collapsed && (
