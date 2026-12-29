@@ -9,7 +9,7 @@
  */
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useId, useMemo, useRef, type KeyboardEvent } from "react";
 
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ID } from "@/lib/api/types";
@@ -47,12 +47,15 @@ interface WaterfallProps {
   late?: ReadonlyMap<ID, LateStep>;
   onSelect: (stepId: ID) => void;
   onToggle: (stepId: ID) => void;
+  /** Keys pressed while the tree has the focus. The trace page leaves it out: it listens on the whole page. */
+  onKeyDown?: (event: KeyboardEvent) => void;
   /** Changes when a deep link should be scrolled to and flashed. */
   focusRequest: { stepId: ID; at: number } | null;
 }
 
-export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlighted, late, onSelect, onToggle, focusRequest }: WaterfallProps) {
+export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlighted, late, onSelect, onToggle, onKeyDown, focusRequest }: WaterfallProps) {
   const scroller = useRef<HTMLDivElement>(null);
+  const treeId = useId();
   // TanStack Virtual returns functions the React Compiler cannot memoize, so it leaves this component
   // uncompiled. That is the intended behaviour: the virtualizer does its own bookkeeping.
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -62,6 +65,9 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
     estimateSize: () => ROW_HEIGHT,
     overscan: 12,
   });
+  const items = virtualizer.getVirtualItems();
+  // Only rows on screen exist, so the cursor's may be missing for a moment while the list scrolls to it.
+  const cursorShown = cursorId !== null && items.some((item) => rows[item.index]?.step.id === cursorId);
   const ticks = useMemo(() => axisTicks(span), [span]);
   const indexOf = useMemo(() => new Map(rows.map((row, index) => [row.step.id, index])), [rows]);
 
@@ -100,7 +106,16 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
           </div>
         </div>
 
-        <div role="tree" aria-label="Execution steps" className="relative" style={{ height: virtualizer.getTotalSize() }}>
+        {/* The tree keeps the focus and names the row with the cursor: a row that had it would lose it when it scrolls away. */}
+        <div
+          role="tree"
+          aria-label="Execution steps"
+          tabIndex={0}
+          aria-activedescendant={cursorShown ? `${treeId}-${cursorId}` : undefined}
+          onKeyDown={onKeyDown}
+          className="relative focus-visible:-outline-offset-2"
+          style={{ height: virtualizer.getTotalSize() }}
+        >
           {/* Gridlines behind the bars, one per axis tick */}
           <div className={cn(COLUMNS, "pointer-events-none absolute inset-0")} aria-hidden="true">
             <div className="border-r border-line-subtle" />
@@ -111,7 +126,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
             </div>
           </div>
 
-          {virtualizer.getVirtualItems().map((item) => {
+          {items.map((item) => {
             const row = rows[item.index];
             const { step } = row;
             const type = metaOf(STEP_TYPE, step.type, "StepType");
@@ -135,6 +150,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
             return (
               <div
                 key={step.id}
+                id={`${treeId}-${step.id}`}
                 role="treeitem"
                 aria-level={row.depth + 1}
                 aria-selected={selected}

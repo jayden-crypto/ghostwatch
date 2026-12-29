@@ -20,7 +20,7 @@
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { Ghost, Radio, RefreshCw, Unplug } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { AuditTimeline } from "@/components/control/audit-timeline";
 import { PeopleHere } from "@/components/control/people-here";
@@ -44,6 +44,7 @@ import { startHintSync, type SyncMode } from "@/lib/live/hint-sync";
 import { useSyncedQuery } from "@/lib/live/use-synced-query";
 import { traceSpan } from "@/lib/trace/layout";
 import { buildTree, visibleRows } from "@/lib/trace/tree";
+import { treeAction } from "@/lib/trace/tree-keys";
 import { cn } from "@/lib/utils";
 
 /** One cache entry per run and seat, so joining another link never shows the previous run. */
@@ -399,6 +400,7 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
   const tree = useMemo(() => buildTree(steps), [steps]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<ID>>(new Set());
   const [selectedId, setSelectedId] = useState<ID | null>(null);
+  const [cursorId, setCursorId] = useState<ID | null>(null);
   const [tab, setTab] = useState<InspectorTab>("overview");
   const rows = useMemo(() => visibleRows(tree, collapsed), [tree, collapsed]);
   const selected = selectedId ? (tree.byId.get(selectedId) ?? null) : null;
@@ -414,6 +416,21 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
       }),
     [],
   );
+  const select = useCallback((stepId: ID) => {
+    setCursorId(stepId);
+    setSelectedId(stepId);
+  }, []);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const action = treeAction(event.key, rows, cursorId);
+    if (!action) return;
+    event.preventDefault();
+    if (action.do === "close") setSelectedId(null);
+    else if (action.do === "toggle") toggle(action.stepId);
+    // With the inspector open, it follows the cursor, as on the trace page.
+    else if (action.do === "inspect" || selected) select(action.stepId);
+    else setCursorId(action.stepId);
+  };
 
   return (
     <section aria-label="The shared run" className="flex flex-col gap-3">
@@ -443,10 +460,11 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
               span={span}
               nowOffset={running ? nowOffset : null}
               selectedId={selected?.step.id ?? null}
-              cursorId={selected?.step.id ?? null}
+              cursorId={cursorId}
               highlighted={EMPTY}
-              onSelect={setSelectedId}
+              onSelect={select}
               onToggle={toggle}
+              onKeyDown={onKeyDown}
               focusRequest={null}
             />
           </div>
@@ -457,7 +475,7 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
               tab={tab}
               onTabChange={setTab}
               onClose={() => setSelectedId(null)}
-              onSelectStep={setSelectedId}
+              onSelectStep={select}
             />
           )}
         </div>
