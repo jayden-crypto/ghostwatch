@@ -63,5 +63,5 @@ def what_happened(step: Step) -> str:
     if was_stopped(step):
         return f"was not run: {why(step)}"
     if limit_passed(step)["kind"] == "allowed_tools":
-        return f"ran, although {why(step)}"
-    return f"ran, although it was over a limit: {why(step)}"
+        return f"was called, although {why(step)}"
+    return f"went over a limit that only observes: {why(step)}"

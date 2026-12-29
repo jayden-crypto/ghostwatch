@@ -94,8 +94,21 @@ def test_a_call_over_an_observed_limit(
     events = [*refund(1), *refund(3, over=limit(mode="observe")), execution_completed(5, 200)]
     post_events(db_client, auth, run.id, events)
     (anomaly,) = anomalies(db_session)
-    assert anomaly.title == "refund ran over its limit: amount is 50000, and its limit is 200"
-    assert "Step 2 refund ran, although it was over a limit" in anomaly.explanation
+    assert anomaly.title == "refund went over its limit: amount is 50000, and its limit is 200"
+    assert "Step 2 refund went over a limit that only observes" in anomaly.explanation
+
+
+def test_a_call_that_a_pause_blocked_is_not_said_to_have_run(
+    db_client: TestClient, db_session: Session, auth: dict, run: Execution
+) -> None:
+    """The SDK checks the limit first. After that, a pause or a sandbox replay may still keep the call from running."""
+    events = [
+        *refund(1, over=limit(mode="observe"), stopped=True),
+        execution_failed(3, 90, error=NOT_RUN),
+    ]
+    post_events(db_client, auth, run.id, events)
+    (anomaly,) = anomalies(db_session)
+    assert " ran" not in anomaly.title + anomaly.explanation + anomaly.evidence[0]["label"]
 
 
 def test_stopped_calls_are_neither_failures_nor_retries(
@@ -128,10 +141,13 @@ TOOLS = limit(kind="allowed_tools", field=None, limit=["lookup"], value="refund"
         (CALLS, "refund was stopped by its limit: it is call 21 of this run, and the limit is 20"),
         (
             CALLS | {"mode": "observe"},
-            "refund ran over its limit: it is call 21 of this run, and the limit is 20",
+            "refund went over its limit: it is call 21 of this run, and the limit is 20",
         ),
         (TOOLS, "refund was not run: it is not one of the agent's allowed tools"),
-        (TOOLS | {"mode": "observe"}, "refund ran, although it is not one of the agent's allowed tools"),
+        (
+            TOOLS | {"mode": "observe"},
+            "refund was called, although it is not one of the agent's allowed tools",
+        ),
     ],
 )
 def test_the_number_of_calls_and_the_allowed_tools(

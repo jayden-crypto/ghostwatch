@@ -760,7 +760,7 @@ def tool_limit(rule_input: RuleInput) -> AnomalyDraft | None:
         return None
     ran = [step for step in over if not was_stopped(step)]
     first = (ran or over)[0]  # one that ran matters more than one that was stopped
-    title = f"{first.name} {'ran over its limit' if ran else 'was stopped by its limit'}: {why(first)}"
+    title = f"{first.name} {'went over its limit' if ran else 'was stopped by its limit'}: {why(first)}"
     if limit_passed(first)["kind"] == "allowed_tools":
         title = f"{first.name} {what_happened(first)}"
     shown = over[: t.MAX_EVIDENCE_ITEMS]
@@ -772,7 +772,7 @@ def tool_limit(rule_input: RuleInput) -> AnomalyDraft | None:
         explanation=(
             f"{'. '.join(f'{_step_label(step)} {what_happened(step)}' for step in shown)}.{more} Rule fires when a "
             "call goes over a limit that the agent's code declares, or when its value can't be checked. "
-            "With the mode observe the call runs all the same. With enforce it doesn't."
+            "With the mode observe the limit doesn't stop the call. With enforce it does."
         ),
         evidence=[
             _evidence(
