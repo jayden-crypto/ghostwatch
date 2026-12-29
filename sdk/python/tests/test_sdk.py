@@ -584,6 +584,65 @@ def test_a_server_that_fails_now_and_then_does_not_cost_the_run(
     assert messages == [str(number) for number in range(2 * MAX_ATTEMPTS)]
 
 
+def test_starting_the_sdk_again_for_every_job_costs_nothing(
+    api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some programs do that. It must neither wait for Ghostwatch nor lose what is waiting to be sent."""
+    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
+    api.outage = 503
+    start = time.monotonic()
+    for number in range(3):
+        same = gw.Agent(AGENT.slug, AGENT.name, AGENT.description, AGENT.framework, dict(AGENT.metadata))
+        gw.init(agent=same, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+        with gw.execution(input=number):
+            pass
+    assert time.monotonic() - start < 2
+    api.outage = None
+    assert gw.flush() is True
+    assert [created["input"] for created in api.posts("/executions")] == [0, 1, 2]
+
+
+def test_threads_that_start_the_sdk_at_once_share_one_sender(
+    api: StubApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one each, only the last one's events would be waited for when the program ends."""
+    monkeypatch.setattr(client.NullTransport, "close", lambda self: time.sleep(0.05) or True)
+    together, senders = threading.Barrier(4), []
+
+    def work() -> None:
+        together.wait(5)
+        gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY)
+        senders.append(gw._sdk.transport)
+
+    threads = [threading.Thread(target=work) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert len(senders) == 4 and len(set(senders)) == 1
+
+
+def test_what_waits_when_the_settings_change_is_still_sent(
+    api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
+    close = client.Transport.close
+    monkeypatch.setattr(client.Transport, "close", lambda self, timeout=0.05: close(self, 0.05))
+    api.outage = 503
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    with gw.execution(input="before"):
+        pass
+    replaced = gw._sdk.transport
+    gw.init(agent=gw.Agent("another", "Another"), api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    with gw.execution(input="after"):
+        pass
+    time.sleep(0.2)  # by now a sender that stops at once has stopped
+    api.outage = None
+    assert wait_for(lambda: replaced.pending_count() == 0 and gw._sdk.transport.pending_count() == 0)
+    assert sorted(created["input"] for created in api.posts("/executions")) == ["after", "before"]
+    assert wait_for(lambda: not replaced._thread.is_alive())
+
+
 def test_an_outage_before_the_first_event_costs_nothing(api: StubApi, quick_retries: None) -> None:
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
     api.outage = 503

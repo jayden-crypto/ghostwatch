@@ -94,6 +94,7 @@ class _Sdk:
         self.last_execution: Execution | None = None
         self._warned: set[str] = set()
         self._lock = threading.Lock()
+        self.starting = threading.Lock()
 
     def now(self) -> datetime:
         return self.clock() if self.clock is not None else datetime.now(timezone.utc)
@@ -112,6 +113,7 @@ _flushes_at_the_end_of: int | None = None  # the id of the process that has been
 
 def _after_fork_in_child() -> None:
     _sdk._lock = threading.Lock()
+    _sdk.starting = threading.Lock()
     _sdk.transport.start_over_in_child()
     after_fork_in_child()
 
@@ -137,10 +139,13 @@ def init(
     """
     api_url = api_url or os.environ.get("GHOSTWATCH_API_URL", "http://localhost:8000/api/v1")
     api_key = api_key or os.environ.get("GHOSTWATCH_API_KEY", "")
-    _sdk.transport.close()
-    _sdk.transport = Transport(
-        api_url, api_key, agent, flush_interval=flush_interval, batch_size=batch_size, timeout=timeout
-    )
+    with _sdk.starting:
+        transport = Transport(
+            api_url, api_key, agent, flush_interval=flush_interval, batch_size=batch_size, timeout=timeout
+        )
+        if transport.settings != _sdk.transport.settings:  # some programs call this for every job
+            _sdk.transport.close()
+            _sdk.transport = transport
     _sdk.clock = clock
     _sdk.initialised = True
     if not api_key:

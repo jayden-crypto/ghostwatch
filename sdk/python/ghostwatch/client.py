@@ -87,6 +87,11 @@ class Transport:
         self.flush_interval = flush_interval
         self.batch_size = batch_size
         self.timeout = timeout
+        try:
+            described = json.dumps(agent.to_payload())  # as it is now: the agent may change it later
+        except Exception:
+            described = object()  # like no other
+        self.settings = (self.api_url, api_key, described, flush_interval, batch_size, timeout)
         self._agent_id: str | None = None
         self._states: list[_RunState] = []
         self._by_run: dict[int, _RunState] = {}
@@ -218,7 +223,7 @@ class Transport:
                     self._thread.start()
 
     def _loop(self) -> None:
-        while not self._stop.is_set():
+        while not self._stop.is_set() or self.pending_count():  # one that was replaced finishes its work
             self._wake.wait(self.flush_interval)
             self._wake.clear()
             try:
@@ -401,6 +406,8 @@ def _first_problem(error: dict[str, Any]) -> str:
 
 class NullTransport:
     """Used before `init()`: the agent still runs, nothing is recorded."""
+
+    settings = None
 
     def start_over_in_child(self) -> None:
         pass
