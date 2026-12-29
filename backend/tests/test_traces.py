@@ -18,7 +18,7 @@ TRACE_KEYS = {"execution", "steps", "anomalies", "event_count"}
 STEP_KEYS = {
     "id", "execution_id", "parent_step_id", "ordinal", "depth", "name", "type", "status", "started_at",
     "ended_at", "duration_ms", "offset_ms", "input", "output", "error", "tool_name", "model", "tokens_input",
-    "tokens_output", "attempt", "metadata",
+    "tokens_output", "attempt", "metadata", "outcome",
 }  # fmt: skip
 ANOMALY_KEYS = {
     "id", "type", "severity", "status", "agent_id", "agent_name", "execution_id", "detected_at", "rule_id",

@@ -40,6 +40,7 @@ export const ANOMALY_TYPES = [
   "unexpected_pattern",
   "repeated_step",
   "run_limit_exceeded",
+  "outcome_mismatch",
 ] as const;
 export type AnomalyType = (typeof ANOMALY_TYPES)[number];
 
@@ -103,6 +104,7 @@ export const EVENT_TYPES = [
   "control.pause_expired",
   "control.instruction_received",
   "control.instruction_read",
+  "outcome.checked",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -284,6 +286,22 @@ export interface StoredEvent {
 
 // ── §6 Traces ───────────────────────────────────────────────────────────────
 
+/** What a tool's check saw after the call, compared by the backend with what the tool reported. */
+export interface StepOutcome {
+  check: string;
+  /** "unknown": the check gave no answer, or the values are too large to compare. */
+  result: "match" | "mismatch" | "unknown";
+  /** What a successful call should have led to. */
+  expected: Json;
+  /** null: the check found nothing, or gave no answer. */
+  observed: Json;
+  /** Only for "unknown". */
+  reason: "error" | "timeout" | "not_run" | "too_large" | null;
+  /** The check's own error, if it failed. */
+  error: ErrorInfo | null;
+  checked_at: Timestamp;
+}
+
 export interface Step {
   id: ID;
   execution_id: ID;
@@ -306,6 +324,8 @@ export interface Step {
   tokens_output: number | null;
   attempt: number;
   metadata: { [k: string]: Json };
+  /** null or missing: this call was not checked. */
+  outcome?: StepOutcome | null;
 }
 
 export interface Trace {

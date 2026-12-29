@@ -214,6 +214,7 @@ export const ANOMALY_TYPE: Record<AnomalyType, EnumMeta> = {
   unexpected_pattern: { label: "Unexpected pattern", icon: Shuffle, tone: "muted", hint: "The run's steps differ from the agent's baseline." },
   repeated_step: { label: "Repeated step", icon: Repeat, tone: "muted", hint: "The run made the same step with the same input again and again." },
   run_limit_exceeded: { label: "Run limit exceeded", icon: Gauge, tone: "muted", hint: "The run went over a limit it declares, or over the default number of steps." },
+  outcome_mismatch: { label: "Outcome mismatch", icon: FileDiff, tone: "failed", hint: "A tool's check found something else than the tool had reported." },
 };
 
 export const ANOMALY_STATUS: Record<AnomalyStatus, EnumMeta> = {
@@ -328,6 +329,7 @@ export const EVENT_TYPE: Record<EventType, EnumMeta> = {
   "control.pause_expired": { label: "Pause expired", icon: Circle, tone: "timed-out", hint: "The pause ran out. Tools with side effects stay blocked until a resume." },
   "control.instruction_received": { label: "Instruction received", icon: Circle, tone: "muted", hint: "The agent received an instruction." },
   "control.instruction_read": { label: "Instructions read", icon: Circle, tone: "muted", hint: "The agent's code read its instructions at a checkpoint." },
+  "outcome.checked": { label: "Outcome checked", icon: Circle, tone: "muted", hint: "A tool's check looked up what the call really did." },
 };
 
 export const CONTROL_STATE: Record<ControlState, EnumMeta> = {
