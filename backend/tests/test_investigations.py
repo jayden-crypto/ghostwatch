@@ -396,6 +396,18 @@ def test_an_investigation_cut_off_by_the_end_of_the_backend_is_run_again(
     assert engine.run_queued(session_scope) == 0
 
 
+def test_queued_investigations_wait_for_the_next_start_when_the_backend_stops(
+    committed_execution: Execution,
+) -> None:
+    with new_session() as session:
+        for _ in range(3):
+            make_investigation(session, committed_execution)
+        session.commit()
+    answers = iter([False, True])
+    assert engine.run_queued(session_scope, lambda: next(answers)) == 1
+    assert engine.run_queued(session_scope) == 2
+
+
 def test_an_investigation_that_is_being_worked_on_is_left_alone(
     committed_execution: Execution, monkeypatch: pytest.MonkeyPatch
 ) -> None:

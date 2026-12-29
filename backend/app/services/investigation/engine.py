@@ -252,9 +252,10 @@ def run(investigation_id: str, session_factory: SessionFactory) -> None:
         session.commit()
 
 
-def run_queued(session_factory: SessionFactory) -> int:
+def run_queued(session_factory: SessionFactory, stopping: Callable[[], bool] = lambda: False) -> int:
     """Run every investigation that is still queued (for example after a restart). Returns how many.
 
+    Once `stopping` says yes, the rest stay queued.
     One that is marked as running, but that nobody works on, was cut off when its process ended. It is run again.
     """
     with session_factory() as session:
@@ -269,6 +270,10 @@ def run_queued(session_factory: SessionFactory) -> int:
             .where(Investigation.status == "queued")
             .order_by(Investigation.created_at)
         ).all()
+    done = 0
     for investigation_id in queued:
+        if stopping():
+            break
         run(investigation_id, session_factory)
-    return len(queued)
+        done += 1
+    return done

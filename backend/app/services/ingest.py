@@ -5,7 +5,7 @@ events of a batch inside the same transaction that stores them, so they can neve
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -31,6 +31,7 @@ TERMINAL_EVENT_STATUS = {
     "execution.timed_out": "timed_out",
 }
 _STEP_PAYLOADS = (schemas.StepStartedPayload, schemas.StepCompletedPayload, schemas.StepFailedPayload)
+LATEST = datetime.max.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -135,9 +136,18 @@ def time_out_if_stale(session: Session, execution_id: str, now: datetime) -> boo
         idle_ms = milliseconds_between(last_sign, now)
         if idle_ms < timeout_ms:
             return False
-        last_seq = session.scalar(select(func.max(Event.seq)).where(Event.execution_id == execution_id))
+        newest = session.execute(
+            select(Event.seq, Event.timestamp)
+            .where(Event.execution_id == execution_id)
+            .order_by(Event.seq.desc())
+            .limit(1)
+        ).one_or_none()
+        last_seq, last_at = newest or (0, execution.started_at)
+        # The agent's clock says when the run started, and it may be wrong. So the end is told by that clock too:
+        # its last event, and the time that has passed here since. Otherwise the run gets a wrong duration.
+        since = min(now - execution.last_event_at, LATEST - last_at)
         event = schemas.ExecutionTimedOut(
-            seq=(last_seq or 0) + 1, type="execution.timed_out", timestamp=now, payload={}
+            seq=last_seq + 1, type="execution.timed_out", timestamp=last_at + since, payload={}
         )
         stale = StaleInfo(
             last_event_at=execution.last_event_at,
