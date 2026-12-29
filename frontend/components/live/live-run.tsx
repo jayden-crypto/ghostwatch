@@ -174,8 +174,12 @@ export function LiveRun({ session }: { session: ShareSession }) {
       sync.resync();
     };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onVisible);
+    window.addEventListener("offline", sync.connectionLost);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onVisible);
+      window.removeEventListener("offline", sync.connectionLost);
       sync.stop();
     };
   }, [traceHint, reloadTrace, controlHint, interventionsHint, changesHint, reloadControlAndInterventions]);
