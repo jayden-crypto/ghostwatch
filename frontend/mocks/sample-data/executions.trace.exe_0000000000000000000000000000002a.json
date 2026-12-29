@@ -1,0 +1,175 @@
+{
+  "execution": {
+    "id": "exe_0000000000000000000000000000002a",
+    "agent_id": "agt_00000000000000000000000000000002",
+    "agent_name": "Invoice Processor",
+    "status": "completed",
+    "started_at": "2026-11-14T17:40:21.905Z",
+    "ended_at": "2026-11-14T17:40:22.386Z",
+    "duration_ms": 481,
+    "step_count": 3,
+    "tokens_total": null,
+    "cost_usd": null,
+    "anomaly_count": 1,
+    "has_investigation": false,
+    "replay_of": null,
+    "error": null,
+    "input": {
+      "document": "Invoice: INV-2051\nVendor: Adatum Legal\nTotal: 5600.00\nCurrency: GBP"
+    },
+    "output": {
+      "status": "processed",
+      "invoice_number": "INV-2051"
+    },
+    "config": {
+      "model": null,
+      "params": {},
+      "expected_steps": [
+        "extract_fields",
+        "validate",
+        "submit_invoice"
+      ],
+      "timeout_ms": null
+    },
+    "tokens_input": null,
+    "tokens_output": null,
+    "tags": [
+      "demo"
+    ],
+    "replay_ids": []
+  },
+  "steps": [
+    {
+      "id": "stp_00000000000000000000000000002a01",
+      "execution_id": "exe_0000000000000000000000000000002a",
+      "parent_step_id": null,
+      "ordinal": 1,
+      "depth": 0,
+      "name": "extract_fields",
+      "type": "reasoning",
+      "status": "completed",
+      "started_at": "2026-11-14T17:40:21.906Z",
+      "ended_at": "2026-11-14T17:40:21.907Z",
+      "duration_ms": 1,
+      "offset_ms": 1,
+      "input": {
+        "document": "Invoice: INV-2051\nVendor: Adatum Legal\nTotal: 5600.00\nCurrency: GBP"
+      },
+      "output": {
+        "invoice_number": "INV-2051",
+        "vendor": "Adatum Legal",
+        "total": 5600,
+        "currency": "GBP"
+      },
+      "error": null,
+      "tool_name": null,
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {}
+    },
+    {
+      "id": "stp_00000000000000000000000000002a02",
+      "execution_id": "exe_0000000000000000000000000000002a",
+      "parent_step_id": null,
+      "ordinal": 2,
+      "depth": 0,
+      "name": "validate",
+      "type": "custom",
+      "status": "completed",
+      "started_at": "2026-11-14T17:40:21.908Z",
+      "ended_at": "2026-11-14T17:40:22.097Z",
+      "duration_ms": 189,
+      "offset_ms": 3,
+      "input": {
+        "invoice_number": "INV-2051",
+        "vendor": "Adatum Legal",
+        "total": 5600,
+        "currency": "GBP"
+      },
+      "output": {
+        "valid": true,
+        "problems": []
+      },
+      "error": null,
+      "tool_name": null,
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {}
+    },
+    {
+      "id": "stp_00000000000000000000000000002a03",
+      "execution_id": "exe_0000000000000000000000000000002a",
+      "parent_step_id": null,
+      "ordinal": 3,
+      "depth": 0,
+      "name": "submit_invoice",
+      "type": "tool_call",
+      "status": "completed",
+      "started_at": "2026-11-14T17:40:22.098Z",
+      "ended_at": "2026-11-14T17:40:22.385Z",
+      "duration_ms": 287,
+      "offset_ms": 193,
+      "input": {
+        "invoice": {
+          "invoice_number": "INV-2051",
+          "vendor": "Adatum Legal",
+          "total": 5600,
+          "currency": "GBP"
+        }
+      },
+      "output": {
+        "submission_id": "SUB-INV-2051",
+        "status": "accepted"
+      },
+      "error": null,
+      "tool_name": "submit_invoice",
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {
+        "side_effects": true
+      },
+      "outcome": {
+        "check": "invoice_is_booked",
+        "result": "mismatch",
+        "expected": 5600,
+        "observed": null,
+        "reason": null,
+        "error": null,
+        "checked_at": "2026-11-14T17:40:22.571Z"
+      }
+    }
+  ],
+  "anomalies": [
+    {
+      "id": "anm_00000000000000000000000000000014",
+      "type": "outcome_mismatch",
+      "severity": "critical",
+      "status": "open",
+      "agent_id": "agt_00000000000000000000000000000002",
+      "agent_name": "Invoice Processor",
+      "execution_id": "exe_0000000000000000000000000000002a",
+      "detected_at": "2026-11-14T17:40:22.700Z",
+      "rule_id": "outcome_mismatch.v1",
+      "title": "submit_invoice reported success, but its check found nothing",
+      "explanation": "Step 3 submit_invoice reported success, but the check invoice_is_booked found nothing (expected: 5600). Rule fires when the check of a tool call (`verify`) finds another value than the call should have led to, nothing at all, or something although the call failed.",
+      "evidence": [
+        {
+          "kind": "step",
+          "label": "Step 3 submit_invoice reported success, but the check invoice_is_booked found nothing (expected: 5600)",
+          "ref_id": "stp_00000000000000000000000000002a03",
+          "field": "outcome.observed",
+          "observed": null,
+          "expected": 5600,
+          "excerpt": null
+        }
+      ]
+    }
+  ],
+  "event_count": 8
+}

@@ -236,3 +236,15 @@ def test_a_check_that_comes_after_a_timeout_is_told_but_leaves_the_run_as_it_end
     assert "outcome_mismatch" not in raised
     report = build_report(load_context(db_session, run), RuleBasedProvider())[0]
     assert any("but the check refund_is_booked found: 90" in fact.statement for fact in report.facts)
+
+
+def test_sending_a_check_again_is_a_duplicate_and_does_not_cost_the_end_of_the_run(
+    run: Execution, send: Any
+) -> None:
+    step = new_step_id()
+    events = [*refund(1, step), checked(3, step)]
+    assert send(*events).json()["accepted"] == 3
+    answer = send(
+        *events, execution_completed(4, 600)
+    ).json()  # the first answer got lost, so all are sent again
+    assert (answer["accepted"], answer["duplicates"], answer["execution_status"]) == (1, 3, "completed")
