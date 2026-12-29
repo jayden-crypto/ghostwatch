@@ -9,6 +9,9 @@ const WORD = "x".repeat(400);
 /** Appends the word to the element's text, without a space before it. */
 const lengthen = (element: Locator) => element.evaluate((node, word) => void node.append(word), WORD);
 
+/** How far the element's text leaves its box. Fractions of a pixel are rounded up, so 1 is still inside. */
+const outside = (element: Locator) => element.evaluate((node) => node.scrollWidth - node.clientWidth);
+
 const tooWide = (page: Page) => page.locator("main").evaluate((main) => main.scrollWidth - main.clientWidth);
 
 test("a long agent name on a trace stays clear of the buttons", async ({ page }) => {
@@ -34,7 +37,7 @@ test("a long word in an error or a finding stays on the investigation page", asy
   expect(await tooWide(page)).toBe(0);
   const cause = page.getByText(/failed because the key 'results' was missing/).first();
   await lengthen(cause);
-  expect(await cause.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  expect(await outside(cause)).toBeLessThanOrEqual(1);
   expect(await tooWide(page)).toBe(0);
 });
 
@@ -44,5 +47,5 @@ test("a long tool name stays in the control box of a shared run on a phone", asy
   const paused = page.getByText(/^Paused right before/).first();
   await expect(paused).toBeVisible({ timeout: 15_000 });
   await lengthen(paused);
-  expect(await paused.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  expect(await outside(paused)).toBeLessThanOrEqual(1);
 });
