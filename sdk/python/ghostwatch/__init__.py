@@ -216,6 +216,8 @@ def flush(timeout: float = 5.0) -> bool:
     """Send everything recorded so far, waiting at most `timeout` seconds.
 
     True if nothing is waiting any more. What Ghostwatch refuses is dropped with a warning, not kept.
+    This doesn't cover what was recorded before an `init()` with other settings: that is still being sent in
+    the background, and is lost if the program ends first.
     """
     try:
         return _sdk.transport.flush(timeout)

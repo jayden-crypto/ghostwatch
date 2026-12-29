@@ -602,6 +602,38 @@ def test_starting_the_sdk_again_for_every_job_costs_nothing(
     assert [created["input"] for created in api.posts("/executions")] == [0, 1, 2]
 
 
+@pytest.mark.parametrize("init_again", [True, False])
+def test_runs_are_recorded_again_after_the_database_was_emptied(api: StubApi, init_again: bool) -> None:
+    api.known_agents = set()
+    for number in range(3):
+        if init_again or number == 0:
+            gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+        with gw.execution(input=number) as run:
+            pass
+        assert gw.flush() is True
+        assert run.id is not None
+        if number == 0:
+            api.known_agents.clear()
+    assert len(api.posts("/agents")) == 2
+
+
+def test_a_run_that_stays_unknown_is_tried_only_once_more(api: StubApi) -> None:
+    class Forgetful(set):
+        def add(self, agent_id: str) -> None:
+            pass
+
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    with gw.execution():
+        pass
+    assert gw.flush() is True
+    api.known_agents = Forgetful()
+    with gw.execution() as run:
+        pass
+    assert gw.flush() is True
+    assert run.id is None
+    assert len(api.posts("/executions")) == 3  # one for the first run, two for the second
+
+
 def test_threads_that_start_the_sdk_at_once_share_one_sender(
     api: StubApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:

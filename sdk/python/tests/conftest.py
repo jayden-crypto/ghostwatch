@@ -31,6 +31,7 @@ class StubApi:
         self.polls = 0
         self.outage: int | None = None  # answer every request with this status instead
         self.hang_s = 0.0  # wait this long before answering a poll
+        self.known_agents: set[str] | None = None  # if set, runs of any other agent get a 404
         self.timed_out_at: int | None = None  # an older backend's timeout took this seq
         self._failures: list[int] = []
         self._lock = threading.Lock()
@@ -176,8 +177,14 @@ class StubApi:
                 replay["status"] = "claimed"
                 return 200, replay["claim"]
             if path == "/agents":
-                return 201, {"id": "agt_" + "a" * 32}
+                agent_id = "agt_" + "a" * 32
+                if self.known_agents is not None:
+                    agent_id = f"agt_{uuid.uuid4().hex}"
+                    self.known_agents.add(agent_id)
+                return 201, {"id": agent_id}
             if path == "/executions":
+                if self.known_agents is not None and body["agent_id"] not in self.known_agents:
+                    return 404, {"error": {"code": "not_found", "message": "no such agent", "details": None}}
                 return 201, {"id": f"exe_{uuid.uuid4().hex}"}
             return 202, {"accepted": len(body["events"]), "duplicates": 0, "execution_status": "running"}
 
