@@ -4,7 +4,7 @@
  * An investigation report (contract §9), laid out so that what is known and what is supposed can
  * never be confused.
  *
- * - The root-cause banner has three treatments, one per `RootCauseStatus`.
+ * - The root-cause banner has four treatments, one per `RootCauseStatus`.
  * - **Facts** were computed by backend code from recorded events. Solid cards, each with evidence
  *   that links to the exact step.
  * - **Hypotheses** were proposed (by a model, or by deterministic signatures) and cite facts.
@@ -13,7 +13,7 @@
  *
  * Nothing here is computed in the browser: every sentence is a field of the report.
  */
-import { ArrowRight, CircleDashed, CircleHelp, ShieldCheck } from "lucide-react";
+import { ArrowRight, CircleCheck, CircleDashed, CircleHelp, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useState, type ReactNode } from "react";
 
@@ -53,6 +53,12 @@ const ROOT_CAUSE = {
     frame: "border-line",
     tone: "text-fg-muted",
   },
+  no_problem_found: {
+    icon: CircleCheck,
+    title: "No problem found",
+    frame: "border-line bg-raised",
+    tone: "text-fg",
+  },
 } as const;
 
 export function RootCauseBanner({ rootCause, source, onOpenHypothesis }: { rootCause: RootCause; source: string; onOpenHypothesis?: (id: string) => void }) {
@@ -73,6 +79,7 @@ export function RootCauseBanner({ rootCause, source, onOpenHypothesis }: { rootC
           )}
           {rootCause.status === "probable" && <>This is the leading hypothesis ({source}). No deterministic signature matched, so it is not confirmed.</>}
           {rootCause.status === "insufficient_evidence" && <>No deterministic signature matched and no hypothesis is supported by the facts below.</>}
+          {rootCause.status === "no_problem_found" && <>No deterministic signature matched. The facts below are what was recorded.</>}
           {rootCause.hypothesis_id && onOpenHypothesis && (
             <>
               {" "}
@@ -121,9 +128,30 @@ function FactChip({ fact, id, contradicts, onOpen }: { fact: Fact | undefined; i
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-sm">
-        {fact ? fact.statement : "This fact is not in the report."}
+        {fact ? <FactStatement fact={fact} /> : "This fact is not in the report."}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Did somebody on the shared run do this? Such a fact's statement starts with the name they typed. */
+const isIntervention = (fact: Fact): boolean => fact.evidence.some((item) => item.kind === "intervention");
+
+/** A JSON string at the start of a statement: how the backend writes a typed name, with quotes in it escaped. */
+const LEADING_NAME = /^"(?:[^"\\]|\\.)*"/;
+
+/**
+ * A fact's statement, word for word. The name somebody typed is isolated, so that a right-to-left name
+ * can't reorder the words after it.
+ */
+function FactStatement({ fact }: { fact: Fact }) {
+  const name = isIntervention(fact) ? LEADING_NAME.exec(fact.statement)?.[0] : undefined;
+  if (!name) return fact.statement;
+  return (
+    <>
+      <bdi>{name}</bdi>
+      {fact.statement.slice(name.length)}
+    </>
   );
 }
 
@@ -138,7 +166,9 @@ function FactCard({ fact, executionId, flash }: { fact: Fact; executionId: ID; f
       <div className="flex gap-3 px-4 py-3">
         <span className="num mt-px h-5 shrink-0 rounded-sm bg-fg px-1.5 font-mono text-xs font-semibold leading-5 text-background">{fact.id}</span>
         <div className="flex min-w-0 flex-1 flex-col gap-2">
-          <p>{fact.statement}</p>
+          <p className="wrap-anywhere">
+            <FactStatement fact={fact} />
+          </p>
           <div className="grid gap-1.5 xl:grid-cols-2">
             {fact.evidence.map((item, index) => (
               <EvidenceItem key={index} evidence={item} executionId={executionId} />
@@ -269,6 +299,12 @@ export function InvestigationReportView({
       <section aria-labelledby="report-facts" data-section="facts" className="flex flex-col gap-2.5">
         <SectionHeading id="report-facts" title="Facts" qualifier="derived from recorded events" count={report.facts.length} />
         <p className="-mt-1 text-xs text-fg-subtle">Each fact was computed by backend code from stored data. Its evidence is copied from the record, never written by a model.</p>
+        {report.facts.some(isIntervention) && (
+          <p className="-mt-1 text-xs text-fg-subtle">
+            People stepped into this run. Up to 10 of the latest things they asked for are listed here; Evidence gaps says if any were left out, and the
+            run&apos;s Control tab lists them all. What people did never confirms a root cause.
+          </p>
+        )}
         {report.facts.length === 0 ? (
           <p className="text-fg-muted">No facts could be extracted from this execution.</p>
         ) : (

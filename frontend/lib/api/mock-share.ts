@@ -127,6 +127,10 @@ const fail = (code: ErrorCode, message: string, details: Json = null): never => 
 const invalid = (field: string, msg: string): never =>
   fail("validation_error", "Request validation failed.", [{ loc: ["body", field], msg }]);
 
+/** What the backend refuses in a name and a link label (`_readable` in schemas/run_control.py). */
+const UNREADABLE = /[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u;
+const CANT_CONTAIN = "can't contain line breaks, control characters or characters that change the text direction.";
+
 const hex = (length: number) => Array.from({ length }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 const newId = (prefix: string) => `${prefix}_${hex(32)}`;
 const newToken = () => {
@@ -529,6 +533,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
   const dashboard: ShareWorldDashboard = {
     createLink(id, body) {
       activate();
+      if (body.label && UNREADABLE.test(body.label)) invalid("label", `A label ${CANT_CONTAIN}`);
       if (!SHARE_ROLES.includes(body.role)) invalid("role", `Input should be one of ${SHARE_ROLES.join(", ")}.`);
       const expiresIn = body.expires_in_ms ?? DAY_MS;
       if (!Number.isInteger(expiresIn) || expiresIn < 1 || expiresIn > 7 * DAY_MS) {
@@ -748,6 +753,7 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     if (!row || !isActive(row)) return fail("unauthorized", "This share link is missing, invalid, expired or revoked.");
     const name = typeof displayName === "string" ? displayName.trim() : "";
     if (name.length < 1 || name.length > 40) invalid("display_name", "String should have 1–40 characters after trimming.");
+    if (UNREADABLE.test(name)) invalid("display_name", `A name ${CANT_CONTAIN}`);
 
     const mine = jar.cookie === null ? undefined : seats.get(jar.cookie);
     if (mine && mine.leftAt === null && mine.linkId === row.link.id) {

@@ -1,6 +1,7 @@
 """Contract §9 end to end: auto-triggered and manual investigations through the API, on Postgres."""
 
 import contextlib
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
@@ -9,13 +10,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.db import new_session, session_scope
 from app.models import Execution, Investigation
 from app.providers.llm.base import Proposal, ProviderError, ProviderResult
+from app.providers.llm.rule_based import RuleBasedProvider
 from app.schemas.common import Page
 from app.schemas.investigations import Investigation as InvestigationSchema
 from app.services import ingest
 from app.services.investigation import engine
 from tests import events as ev
+from tests.conftest import empty_tables
 from tests.events import new_step_id, post_events
 from tests.factories import T0, make_agent, make_execution, make_investigation
 from tests.test_conformance import validate
@@ -97,8 +101,8 @@ def test_a_failed_execution_is_investigated_automatically_and_confirmed(
     assert report["root_cause"] == {
         "status": "confirmed",
         "statement": (
-            "Step 2 parse_results read the key 'results', which the output of Step 1 web_search (tool web_search) "
-            "does not contain. That output's keys are: data, meta."
+            "Step 2 parse_results failed because the key 'results' was missing. The output of the last completed tool "
+            "call before it, Step 1 web_search (tool web_search), has no such key. Its keys are: data, meta."
         ),
         "hypothesis_id": "H1",
         "signature": "missing_key_in_upstream_output",
@@ -224,6 +228,71 @@ def test_an_execution_the_sweeper_times_out_is_investigated(
     assert engine.run_queued(lambda: contextlib.nullcontext(db_session)) == 0
 
 
+def test_an_error_that_the_agent_got_over_is_not_called_the_cause(
+    db_client: TestClient, auth: dict, execution: Execution
+) -> None:
+    """The step failed, the agent went on, and something outside every step ended the run."""
+    events, _, parse = schema_change_events()
+    fallback = new_step_id()
+    other = {
+        "type": "RuntimeError",
+        "message": "mailbox full",
+        "stacktrace": "...\nRuntimeError: mailbox full\n",
+    }
+    events[4:] = [
+        ev.step_started(5, fallback, 430, name="parse_old_shape"),
+        ev.step_completed(6, fallback, 440, output={"titles": ["t"]}),
+        ev.execution_failed(7, 450, error=other),
+    ]
+    post_events(db_client, auth, execution.id, events)
+    report = latest(db_client, execution.id)["report"]
+    assert report["root_cause"]["status"] == "insufficient_evidence"
+    assert report["failing_step_id"] is None
+    assert report["summary"].startswith("The execution failed with RuntimeError: mailbox full; no step")
+    # The error stays in the report, as what it is.
+    assert any(
+        fact["statement"].endswith("failed with KeyError: 'results', and the agent went on.")
+        for fact in report["facts"]
+    )
+
+
+def test_an_error_that_the_agent_wrapped_in_its_own_is_the_cause(
+    db_client: TestClient, auth: dict, execution: Execution
+) -> None:
+    events, _, parse = schema_change_events()
+    wrapped = {
+        "type": "AgentError",
+        "message": "could not read the results",
+        "stacktrace": "Traceback (most recent call last):\n  ...\nKeyError: 'results'\n\nThe above exception was the "
+        "direct cause of the following exception:\n\n  ...\nagent.AgentError: could not read the results\n",
+    }
+    events[4] = ev.execution_failed(5, 430, error=wrapped)
+    post_events(db_client, auth, execution.id, events)
+    report = latest(db_client, execution.id)["report"]
+    assert report["root_cause"]["signature"] == "missing_key_in_upstream_output"
+    assert report["failing_step_id"] == parse
+
+
+def test_a_call_that_a_pause_refused_is_not_a_failed_attempt(
+    db_client: TestClient, auth: dict, execution: Execution
+) -> None:
+    """The first call failed. The second never ran, because the run was paused by then."""
+    first, second = new_step_id(), new_step_id()
+    refund = {"name": "issue_refund", "step_type": "tool_call", "tool_name": "issue_refund"}
+    refused = {"type": "SideEffectBlocked", "message": "issue_refund was not run: this run was paused, ..."}
+    post_events(db_client, auth, execution.id, [
+        ev.step_started(1, first, 10, **refund),
+        ev.step_failed(2, first, 20, error={"type": "TimeoutError", "message": "no answer"}),
+        ev.step_started(3, second, 30, **refund, attempt=2),
+        ev.step_failed(4, second, 40, error=refused),
+        ev.execution_failed(5, 50, error=refused),
+    ])  # fmt: skip
+    report = latest(db_client, execution.id)["report"]
+    assert report["root_cause"]["status"] == "insufficient_evidence"
+    assert not [h for h in report["hypotheses"] if "attempts" in h["statement"]]
+    assert report["failing_step_id"] == second
+
+
 def test_manual_investigation_lifecycle(
     db_client: TestClient, db_session: Session, auth: dict, execution: Execution
 ) -> None:
@@ -243,9 +312,7 @@ def test_manual_investigation_lifecycle(
 
     done = latest(db_client, execution.id)  # the background task has run
     assert (done["id"], done["status"]) == (first.json()["id"], "completed")
-    assert (
-        done["report"]["root_cause"]["status"] == "insufficient_evidence"
-    )  # nothing went wrong, and it says so
+    assert done["report"]["root_cause"]["status"] == "no_problem_found"  # nothing went wrong, and it says so
     assert done["report"]["hypotheses"] == []
 
     again = db_client.post(f"/api/v1/investigations/{execution.id}", json={})
@@ -302,6 +369,55 @@ def test_running_an_investigation_twice_does_nothing_the_second_time(
         completed_at,
         report,
     )
+
+
+@pytest.fixture
+def committed_execution(migrated_database: None) -> Iterator[Execution]:
+    """One that other connections see too."""
+    empty_tables()
+    with new_session() as session:
+        execution = make_execution(
+            session, make_agent(session), status="completed", ended_at=T0, duration_ms=5
+        )
+        session.commit()
+        yield execution
+    empty_tables()
+
+
+def test_an_investigation_cut_off_by_the_end_of_the_backend_is_run_again(
+    committed_execution: Execution,
+) -> None:
+    with new_session() as session:
+        cut_off = make_investigation(session, committed_execution, status="running")
+        session.commit()
+    assert engine.run_queued(session_scope) == 1
+    with new_session() as session:
+        assert session.get(Investigation, cut_off.id).status == "completed"
+    assert engine.run_queued(session_scope) == 0
+
+
+def test_an_investigation_that_is_being_worked_on_is_left_alone(
+    committed_execution: Execution, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with new_session() as session:
+        investigation = make_investigation(session, committed_execution)
+        session.commit()
+    found: list[int] = []
+
+    class SweepsMeanwhile(RuleBasedProvider):
+        name = "stub"
+
+        def investigate(self, *args: Any) -> ProviderResult:
+            found.append(
+                engine.run_queued(session_scope)
+            )  # what the sweeper does, on a connection of its own
+            return super().investigate(*args)
+
+    monkeypatch.setattr(engine, "make_provider", lambda settings: (SweepsMeanwhile(), None))
+    engine.run(investigation.id, session_scope)
+    assert found == [0]
+    with new_session() as session:
+        assert session.get(Investigation, investigation.id).status == "completed"
 
 
 def test_a_crash_inside_the_pipeline_is_recorded_as_a_failed_investigation(

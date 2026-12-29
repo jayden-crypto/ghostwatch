@@ -75,7 +75,7 @@ export function InvestigationsView() {
   return (
     <Page
       title="Investigations"
-      description="For failed, timed-out and anomalous runs. Each separates facts computed from recorded events from the hypotheses proposed to explain them."
+      description="For failed, timed-out and anomalous runs. Each separates facts computed from recorded events from the hypotheses proposed to explain them. A run that Ghostwatch timed out is investigated again if its agent reports an end later, so it can be listed twice."
       actions={
         <>
           <Refreshing active={isFetching && data !== undefined} />

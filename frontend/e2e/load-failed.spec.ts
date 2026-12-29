@@ -84,7 +84,11 @@ test("a slow page script is not a failed one", async ({ browser, page }) => {
 test("a failed script that only another page needs doesn't mark a page that loaded", async ({ browser, page }) => {
   // The agents list prefetches the agent page's scripts for its links. One failing must not say this page
   // didn't load (seen by Jayden on 2026-12-26 in 53 of 113 tries).
-  const mine = await ownChunks(browser);
+  // Never block a script that the list needs itself. `/executions` loads one of those only as a prefetch, so
+  // it was taken for the agent page's own if that came late (CI, 2026-12-29: the list stayed empty).
+  const list = await (await page.request.get("/agents")).text();
+  const mine = (await ownChunks(browser)).filter((chunk) => !list.includes(chunk));
+  expect(mine.length).toBeGreaterThan(0);
   const blocked: string[] = [];
   await page.route(
     (url) => mine.includes(url.pathname),

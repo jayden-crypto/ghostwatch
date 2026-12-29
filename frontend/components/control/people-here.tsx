@@ -48,7 +48,7 @@ export function PeopleHere({ people, controllerId, youId }: PeopleHereProps) {
         return (
           <span key={person.id}>
             {index > 0 && <span className="text-fg-subtle"> · </span>}
-            <span className="text-fg wrap-anywhere">{you ? "you" : person.display_name}</span>
+            <bdi className="text-fg wrap-anywhere">{you ? "you" : person.display_name}</bdi>
             {control && <span className="text-fg-subtle"> ({you ? "have" : "has"} control)</span>}
           </span>
         );

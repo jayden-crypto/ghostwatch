@@ -5,19 +5,21 @@
   a checkpoint, its SDK's command polls count as signs of life too.
 - One that keeps going is checked with the rules that can already be sure (`LIVE_RULES`), so that an agent
   stuck in a loop is flagged while it is stuck.
+
+It also ends a replay whose worker took it and then never started its run.
 """
 
 import asyncio
 import contextlib
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.db import new_session, session_scope
-from app.models import Execution, RunControl
+from app.models import Execution, Replay, RunControl
 from app.services import ingest
 from app.services.anomaly import engine as anomaly_engine
 from app.services.control import last_sign_of_life
@@ -25,6 +27,8 @@ from app.services.investigation import engine as investigation_engine
 from app.timeutil import milliseconds_between, utcnow
 
 logger = logging.getLogger("ghostwatch")
+
+REPLAY_START_MINUTES = 5  # a worker opens the run right after it takes a replay, unless the agent loads first
 
 
 def sweep_stale_executions(session: Session, now: datetime | None = None) -> int:
@@ -71,10 +75,36 @@ def check_running_executions(session: Session) -> int:
     return raised
 
 
+def end_replays_that_never_started(session: Session, now: datetime | None = None) -> int:
+    """Returns how many. One that starts after all goes on as usual (`executions._claimed_replay`)."""
+    now = now or utcnow()
+    message = (
+        f"A worker took this replay, but no run started within {REPLAY_START_MINUTES} minutes. The worker may "
+        "have been stopped, or the agent did not open a run."
+    )
+    ended = session.scalars(
+        update(Replay)
+        .where(
+            Replay.status == "claimed",
+            Replay.replay_execution_id.is_(None),
+            Replay.claimed_at <= now - timedelta(minutes=REPLAY_START_MINUTES),
+        )
+        .values(
+            status="failed",
+            completed_at=now,
+            error={"type": "ReplayNotStarted", "message": message, "stacktrace": None},
+        )
+        .returning(Replay.id)
+    ).all()
+    session.commit()
+    return len(ended)
+
+
 def _sweep_once() -> None:
     with new_session() as session:
         sweep_stale_executions(session)
         check_running_executions(session)
+        end_replays_that_never_started(session)
     # Timing an execution out queues its investigation. Running queued ones here also picks up any
     # that were queued just before a restart.
     investigation_engine.run_queued(session_scope)

@@ -1,4 +1,4 @@
-# Backend progress — updated 2026-12-28
+# Backend progress — updated 2026-12-29
 
 ## Status (v1, on `main`): every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
 
@@ -214,6 +214,32 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - **An outage, through the real SDK:** `test_what_an_agent_did_during_an_outage_survives_its_timeout` kills the backend under a controllable run that then ends and is timed out. Everything it did is stored afterwards.
   - **Open:** an agent that never reports an end gets no second investigation, although its late steps are stored.
 
+## Night of 2026-12-29 on `multiplayer-night` (Jayden's side)
+Everything here goes to `multiplayer` with the one PR from the night branch. Merged into it, each reviewed by Adit's side: #101, #102, #103, #105, #106, #107, #110. Left for Jayden and Adit to decide: #109 and #111. Adit's #96, #99, #100, #104 and #108 are tested on a real backend and wait for Jayden's approval.
+- **`gw.flush` tried only once (#101).** A backend restart just as an agent ended lost the run's end. It now tries again until its time is up.
+- **RJ12 (#102):** the fake services say what they booked and can lose a booking. No scenario uses that yet; RJ10 and RJ11 will.
+- **Link labels** get the same check as names (#103).
+- **Text that Postgres can't store (#105)**, such as a NUL in a tool's output, lost the whole run. It's replaced now. v1 has this too.
+- **Any value in the SDK (#106):** an output that contains itself raised into the agent, a token count that isn't JSON stopped all sending, and an unknown log level cost the whole run. v1 has this too.
+- **Two untrue confirmed causes (#107):** an error that the agent had got over, and a call that a pause had refused. The price: a run that completes another step after the failure and then raises an error of its own, without `from`, gets "insufficient evidence".
+- **Impossible addresses (#110)** answer with a 4xx instead of a 500, on the share gateway too.
+- **M1 of the reliability plan, measured** with the bench, long cases included (night branch at 3171206, macOS, 428 s, 78 agents): all six points of its "Done when" list hold. Every loop kind that goes on long enough is flagged live. The two kinds that the trial had missed are flagged by a ceiling, a baseline or the default of 500 steps. The second and third bad run are flagged like the first in 16 of 16 loops. Of 14 normal agents only the 3 with undeclared polling or chat tools get a high flag. The bench didn't cover the two cases of #107.
+- **RJ10, RJ11, RJ13 and RJ17 wait** for an agreement on the words in `docs/RELIABILITY_WORDS_PROPOSAL.md` (#109). It also suggests sizes.
+- **Demo script for the shared run:** `docs/SHARED_RUN_DEMO_SCRIPT.md` (#111), a draft. It still needs a rehearsal by both people through the tunnel.
+- **Second round, the same night** (#114 to #140; check with `gh pr list` which of the last ones are merged). It started from attacks, load, crashes and nonsense input, not from a plan:
+  - **A sandbox replay really ran side-effecting tools** that the agent called from its own threads or child processes (#118, #120). `run_of_this_call` now finds the run without a context. **v1 on `main` still has this**; Jayden and Adit decide. An open call was replayed as if it had returned `None` (#127).
+  - **Async tools and model calls** are recorded when they have run, not when they are called (#119).
+  - **Forking (#120, #121):** `os.register_at_fork` gives the child a transport of its own. The first name lookup is done in `init`, because a fork during it broke the child for good. Open: https and a fork in the middle of TLS (about 2 % when provoked).
+  - **The sender:** `flush` keeps within its time (#121), large values are cut before they wait (#126), one run that can't be described no longer blocks the ones after it (#133; v1 has this too), and a run is not given up on while parts of it get through (#134). The answer to a refused request is closed (#137), and a child process of `multiprocessing` sends its run before it ends (#138). `init` with the same settings keeps the sender, and an emptied database makes it register the agent again (#140). A run keeps the sender it started with, and `flush` covers replaced senders too (the PR after #140). The SDK's tests pass on Python 3.11 to 3.15.
+  - **The replay worker (#135)** outlives an answer it can't read and an agent that calls `sys.exit`, and reads all waiting replays, not the 50 oldest. v1 has both faults.
+  - **Investigations:** what a crash cut off is run again (#125), failed retries in a list are found and reports stay short (#124), a run without a problem says `no_problem_found` (#115), and a missing key is described without guessing (#114).
+  - **Migration 0006 (#123):** durations and token totals of a run are 64-bit. `ghostwatch_demo` moves at the next `share_stack` start; older branches can't start on it afterwards.
+  - **Share door:** slow uploads can't hold it (#116); times of control changes are taken after the lock, and rows are read again after it (#129); somebody hanging up is no error (#132).
+  - **Odd numbers, times and characters** are a 422 or are replaced, never a 500 (#122, #130).
+  - **Guide for new users (#117)** and tests with more patience on a busy computer (#128).
+- **Measured that night** (macOS): 200 runs at once, 4,257 events/s, nothing lost; one hour with 10 viewers without a drop. With 5,000 steps and 30 viewers the live page needs 3.8 s per update, because every viewer loads the whole trace again.
+- **Left as it is, to decide:** a `KeyError` on some other dict than the tool's output is still "confirmed"; a refund decided just before a pause is paid after Resume; no limit on joins or instructions per link; `duration_spike` rates 9 ms against 1 ms as high; (a replay whose run never starts now ends as `failed` after 5 minutes) a run that the sweeper ends gets a wrong `duration_ms` if the agent's clock is wrong, because `ended_at` is the server's time; a hold blocks the whole event loop of an async agent; with several open runs, a thread without a context isn't held (it warns).
+
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
 - **The rest of M2:** the rules are in `docs/MULTIPLAYER_PLAN.md`, section 10 (from #66, 396f105, with both sides' types and the forwarder's paths). The backend's parts are all built: presence (J10), handing over control (J11) and interventions in investigations (J12), see above. Left are the page's parts (A10, A11) and the rehearsal (J14).
@@ -326,7 +352,6 @@ A throwaway SSE server on 127.0.0.1, not Ghostwatch, behind Funnel. The Mac's re
   - §13 bodies: more than 64 KB is `400 bad_request`; credentials are checked before the body is read.
 
 ## Known issues / tech debt
-- A run that ends more than 24.8 days after it started cannot be stored: `duration_ms` is a 32-bit integer in the database, so the terminal event fails with "integer out of range". The sweeper hits this for a run left `running` while the backend was off that long: it logs the error on every pass and the run stays `running`. Found on 2026-12-24, in v1 as well, not fixed. The fix is a migration to BIGINT for both `duration_ms` columns.
 - Contract fixtures show token totals for the running run `exe_…4a`. The backend fills them in when a run ends (contract §5 rule 5), so a live answer has null until then.
 - Multiplayer: a pause can hold the agent right at a tool it has already decided to call. If someone sends an instruction and then resumes, that call runs before the agent reads the instruction. An agent narrows this by opening a step and calling `run.instructions()` right before it decides; the gap between that check and the tool remains.
 - Multiplayer: a controllable run gives up on recording at 10,000 waiting events; events still waiting are lost if the agent's process exits during an outage; a server without v1.3 refuses to record a controllable run (422); a pause holds the calling thread (the SDK has no async support).

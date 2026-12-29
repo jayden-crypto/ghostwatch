@@ -52,6 +52,7 @@ describe("LiveEntry", () => {
     share.session.mockResolvedValue(DANA);
     openAt("");
     expect(await screen.findByText(/You joined as/)).toHaveTextContent("You joined as Dana (name not verified), with a controller link.");
+    expect(screen.getByText("Dana").tagName).toBe("BDI");
     expect(screen.getByLabelText("Loading the run")).toBeInTheDocument();
   });
 

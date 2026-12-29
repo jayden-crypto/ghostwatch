@@ -31,8 +31,11 @@ from __future__ import annotations
 
 import atexit
 import logging
+import multiprocessing.util
 import os
 import threading
+import time
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -40,7 +43,7 @@ from typing import Any
 
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import Execution, Step, current_execution
+from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
@@ -81,21 +84,27 @@ class Agent:
             "name": self.name,
             "description": self.description,
             "framework": self.framework,
-            "metadata": self.metadata,
+            "metadata": to_json(self.metadata),
         }
 
 
 class _Sdk:
     def __init__(self) -> None:
         self.transport: Any = NullTransport()
+        self.replaced: weakref.WeakSet[Any] = weakref.WeakSet()  # senders that may still have runs to finish
         self.clock: Callable[[], datetime] | None = None
         self.initialised = False
         self.last_execution: Execution | None = None
         self._warned: set[str] = set()
         self._lock = threading.Lock()
+        self.starting = threading.Lock()
 
     def now(self) -> datetime:
         return self.clock() if self.clock is not None else datetime.now(timezone.utc)
+
+    def senders(self) -> list[Any]:
+        with self._lock:
+            return [self.transport, *self.replaced]
 
     def warn_once(self, message: str) -> None:
         with self._lock:
@@ -106,7 +115,19 @@ class _Sdk:
 
 
 _sdk = _Sdk()
-_atexit_registered = False
+_flushes_at_the_end_of: int | None = None  # the id of the process that has been told to
+
+
+def _after_fork_in_child() -> None:
+    _sdk._lock = threading.Lock()
+    _sdk.starting = threading.Lock()
+    for sender in _sdk.senders():
+        sender.start_over_in_child()
+    after_fork_in_child()
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows, which can't fork
+    os.register_at_fork(after_in_child=_after_fork_in_child)
 
 
 def init(
@@ -124,20 +145,35 @@ def init(
     `api_url` and `api_key` default to the GHOSTWATCH_API_URL and GHOSTWATCH_API_KEY environment
     variables. `clock` replaces the wall clock for event timestamps (used to seed backdated history).
     """
-    global _atexit_registered
     api_url = api_url or os.environ.get("GHOSTWATCH_API_URL", "http://localhost:8000/api/v1")
     api_key = api_key or os.environ.get("GHOSTWATCH_API_KEY", "")
-    _sdk.transport.close()
-    _sdk.transport = Transport(
-        api_url, api_key, agent, flush_interval=flush_interval, batch_size=batch_size, timeout=timeout
-    )
+    with _sdk.starting:
+        transport = Transport(
+            api_url, api_key, agent, flush_interval=flush_interval, batch_size=batch_size, timeout=timeout
+        )
+        if transport.settings != _sdk.transport.settings:  # some programs call this for every job
+            with _sdk._lock:
+                replaced, _sdk.transport = _sdk.transport, transport
+                _sdk.replaced.add(replaced)
+            replaced.close()
     _sdk.clock = clock
     _sdk.initialised = True
     if not api_key:
         _sdk.warn_once("no API key configured (GHOSTWATCH_API_KEY); Ghostwatch will reject the events")
-    if not _atexit_registered:
+    _flush_when_this_process_ends()
+
+
+def _flush_when_this_process_ends() -> None:
+    global _flushes_at_the_end_of
+    if _flushes_at_the_end_of == os.getpid():
+        return
+    if multiprocessing.parent_process() is None:
         atexit.register(_flush_at_exit)
-        _atexit_registered = True
+    else:  # a child of `multiprocessing` may end without `atexit`, but not without this
+        multiprocessing.util.Finalize(None, _flush_at_exit, exitpriority=0)
+    # A child that is forked from here starts with neither of them.
+    multiprocessing.util.register_after_fork(_sdk, lambda _: _flush_when_this_process_ends())
+    _flushes_at_the_end_of = os.getpid()
 
 
 def execution(
@@ -187,9 +223,13 @@ def last_execution() -> Execution | None:
 
 
 def flush(timeout: float = 5.0) -> bool:
-    """Send everything recorded so far, waiting at most `timeout` seconds. True if nothing is left."""
+    """Send everything recorded so far, waiting at most `timeout` seconds.
+
+    True if nothing is waiting any more. What Ghostwatch refuses is dropped with a warning, not kept.
+    """
+    deadline = time.monotonic() + timeout
     try:
-        return _sdk.transport.flush(timeout)
+        return all([sender.flush(max(deadline - time.monotonic(), 0)) for sender in _sdk.senders()])
     except Exception:
         _sdk.warn_once("flush failed; the agent continues")
         return False
@@ -198,5 +238,6 @@ def flush(timeout: float = 5.0) -> bool:
 def _flush_at_exit() -> None:
     if not flush(timeout=5.0):
         logger.warning(
-            "Ghostwatch: %d event(s) could not be sent before exit", _sdk.transport.pending_count()
+            "Ghostwatch: %d event(s) could not be sent before exit",
+            sum(sender.pending_count() for sender in _sdk.senders()),
         )

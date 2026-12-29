@@ -19,7 +19,7 @@ import { ErrorState, Panel } from "@/components/data/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isNotFound } from "@/lib/api/errors";
-import { useControl, useTrace } from "@/lib/api/hooks";
+import { useControl, useLateEvents, useTrace } from "@/lib/api/hooks";
 import type { ID, Trace } from "@/lib/api/types";
 import { formatCount } from "@/lib/format";
 import { traceSpan } from "@/lib/trace/layout";
@@ -32,6 +32,7 @@ import { InvestigationPanel } from "@/components/investigation/investigation-pan
 import { ControlTab } from "./control-tab";
 
 import { AnomalyStrip, evidenceStepIds } from "./anomaly-strip";
+import { LateReport } from "./late-report";
 import { RawEvents } from "./raw-events";
 import { PresenceRow } from "./presence-row";
 import { INSPECTOR_TABS, StepInspector, type InspectorTab } from "./step-inspector";
@@ -97,6 +98,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
   const { execution, steps, anomalies } = trace;
   const running = execution.status === "running";
   const now = useTicker(running);
+  const { late, error: lateError, loading: lateLoading, refetch: readLateAgain, watching } = useLateEvents(executionId, trace);
 
   const control = useControl(executionId, running);
   const controllable = control.data?.controllable === true;
@@ -213,7 +215,8 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
     <div className="flex h-full min-h-0 flex-col">
       <TraceHeader execution={execution} live={running} />
       <PresenceRow executionId={executionId} running={running} control={control.data} />
-      <AnomalyStrip anomalies={anomalies} activeId={activeAnomaly?.id ?? null} onActiveChange={(id) => setParams({ anomaly: id })} />
+      <LateReport late={late} error={lateError} loading={lateLoading} watching={watching} onRetry={() => void readLateAgain()} />
+      <AnomalyStrip anomalies={anomalies} running={running} activeId={activeAnomaly?.id ?? null} onActiveChange={(id) => setParams({ anomaly: id })} />
 
       <div role="tablist" aria-label="Execution views" className="flex shrink-0 items-center gap-5 border-b border-line-subtle px-6">
         {tabs.map(([name, label, count]) => (
@@ -259,10 +262,11 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
               <Waterfall
                 rows={rows}
                 span={span}
-                nowOffset={nowOffset}
+                nowOffset={running ? nowOffset : null}
                 selectedId={selectedStepId}
                 cursorId={cursorId}
                 highlighted={highlighted}
+                late={late?.steps}
                 onSelect={(stepId) => {
                   setCursorId(stepId);
                   selectStep(stepId);
@@ -309,6 +313,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
           <StepInspector
             step={selected.step}
             attempts={selected.attempts}
+            late={late?.steps.get(selected.step.id)}
             tab={detail}
             onTabChange={(next: InspectorTab) => setParams({ detail: next === "overview" ? null : next })}
             onClose={() => setParams({ step: null, detail: null })}

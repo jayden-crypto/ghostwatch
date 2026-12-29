@@ -1,6 +1,7 @@
 """Contract §10: requesting, claiming and comparing replays."""
 
 import threading
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -15,6 +16,8 @@ from app.schemas.common import Page
 from app.schemas.replays import Replay as ReplaySchema
 from app.schemas.replays import ReplayClaim
 from app.services import replay as service
+from app.sweeper import end_replays_that_never_started
+from app.timeutil import utcnow
 from tests import events as ev
 from tests.events import new_step_id, post_events
 from tests.factories import T0, make_agent, make_execution, make_replay, make_step
@@ -181,6 +184,19 @@ def test_replay_request_validation(
     assert (response.status_code, response.json()["error"]["code"]) == (status, code)
 
 
+@pytest.mark.parametrize("note", [r"a\u0000b", r"\ud800"], ids=["nul", "half a surrogate pair"])
+def test_a_note_that_postgres_cannot_store_is_refused(
+    db_client: TestClient, failed: Execution, note: str
+) -> None:
+    response = db_client.post(
+        f"/api/v1/executions/{failed.id}/replay",
+        content=f'{{"mode": "sandbox", "note": "{note}"}}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["loc"] == ["body", "note"]
+
+
 def test_only_ended_known_executions_can_be_replayed(
     db_client: TestClient, db_session: Session, agent: Agent
 ) -> None:
@@ -273,6 +289,9 @@ def test_bundle_numbers_repeated_calls_and_keeps_their_errors(
     )
     make_step(db_session, original, 5, name="note", type="custom", output="not a call")
     make_step(db_session, original, 6, name="classify", type="llm_call", output={"text": "bug"})
+    # A call that never ended has nothing to serve. It is left out, and the next one keeps its number.
+    make_step(db_session, original, 7, name="classify", type="llm_call", status="running")
+    make_step(db_session, original, 8, name="classify", type="llm_call", output={"text": "late"})
 
     calls = claim(db_client, auth, request_replay(db_client, original.id)["id"])["bundle"]["recorded_calls"]
     assert [(c["step_type"], c["step_name"], c["tool_name"], c["occurrence"]) for c in calls] == [
@@ -281,11 +300,13 @@ def test_bundle_numbers_repeated_calls_and_keeps_their_errors(
         ("tool_call", "retrieve_kb", "retrieve_kb", 2),
         ("tool_call", "retrieve_kb", "retrieve_kb", 3),
         ("llm_call", "classify", None, 2),
+        ("llm_call", "classify", None, 4),
     ]
     assert [c["error"] and c["error"]["type"] for c in calls] == [
         None,
         "RateLimited",
         "RateLimited",
+        None,
         None,
         None,
     ]
@@ -511,6 +532,21 @@ def test_other_outcomes_through_the_api(
     assert replays["total"] == 3 and {item["status"] for item in replays["items"]} == {"completed"}
     # Replays never become part of the agent's baseline or recent history, but each is an execution.
     assert db_client.get("/api/v1/executions?is_replay=true").json()["total"] == 3
+
+
+def test_a_replay_that_starts_after_it_was_given_up_on_still_counts(
+    db_client: TestClient, db_session: Session, auth: dict, failed: Execution
+) -> None:
+    """An agent may load for longer than that. What it then does must not be missing."""
+    replay = request_replay(db_client, failed.id)
+    claim(db_client, auth, replay["id"])
+    assert end_replays_that_never_started(db_session, utcnow() + timedelta(hours=1)) == 1
+    execution_id = start_replay_execution(db_client, auth, failed, replay["id"])
+    current = db_client.get(f"/api/v1/replays/{replay['id']}").json()
+    assert (current["status"], current["error"], current["completed_at"]) == ("claimed", None, None)
+    post_events(db_client, auth, execution_id, fixed_run())
+    current = db_client.get(f"/api/v1/replays/{replay['id']}").json()
+    assert (current["status"], current["comparison"]["outcome"]) == ("completed", "fixed")
 
 
 def test_a_replay_execution_that_never_ends_leaves_the_replay_claimed(

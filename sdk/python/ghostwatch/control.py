@@ -133,6 +133,12 @@ class ControlSession:
     def start(self) -> None:
         threading.Thread(target=self._poll_forever, name="ghostwatch-control", daemon=True).start()
 
+    def restart_in_child(self) -> None:
+        """This process is a fork: the locks may be copies of held ones, and the polling thread is not here."""
+        self._changed, self._stop = threading.Condition(), threading.Event()
+        if not self._closed:
+            self.start()
+
     def close(self) -> None:
         """The run is ending: record nothing more and release any thread that is still held."""
         with self._changed:
@@ -158,7 +164,7 @@ class ControlSession:
                     )
 
     def _poll(self) -> None:
-        batch = self._run._sdk.transport.get(
+        batch = self._run._sender.get(
             f"/executions/{self._run.id}/commands?after_ordinal={self._last_ordinal}"
         )
         commands = sorted(

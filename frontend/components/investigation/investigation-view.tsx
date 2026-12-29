@@ -11,7 +11,7 @@ import { Page } from "@/components/shell/page";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isNotFound } from "@/lib/api/errors";
-import { useTrace } from "@/lib/api/hooks";
+import { useLateEvents, useTrace } from "@/lib/api/hooks";
 import type { ID } from "@/lib/api/types";
 
 import { InvestigationPanel } from "./investigation-panel";
@@ -30,6 +30,8 @@ export function InvestigationRoute() {
 export function InvestigationView({ executionId }: { executionId: ID }) {
   // The trace names the run and its steps; the report only carries ids.
   const trace = useTrace(executionId);
+  // Keeps the report current when a run ends, or its agent reports back after a timeout.
+  useLateEvents(executionId, trace.data);
   const execution = trace.data?.execution;
   return (
     <Page

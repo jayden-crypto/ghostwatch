@@ -154,7 +154,7 @@ Ghostwatch   : execution exe_…
    3. parse_results: failed, 2 ms  <- KeyError: 'results'
   anomalies  : none
   investigation: confirmed (signature missing_key_in_upstream_output), provider rule_based
-               Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) does not contain. That output's keys are: data, meta.
+               Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta.
 ```
 
 **Copy the execution id.** Step 6 needs it.

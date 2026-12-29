@@ -13,7 +13,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LiveRun } from "@/components/live/live-run";
-import { ApiError } from "@/lib/api/errors";
+import { ApiError, fieldProblem } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
 import type { ShareSession } from "@/lib/api/types";
 import { readShareToken, withoutFragment } from "@/lib/live/fragment";
@@ -37,13 +37,8 @@ function joinErrorMessage(error: unknown): { field: string | null; form: string 
         form: "This link doesn't work any more. It may be mistyped, expired or revoked. Ask whoever shared it for a new one.",
       };
     case "validation_error": {
-      const details = Array.isArray(error.details) ? error.details : [];
-      for (const detail of details) {
-        if (typeof detail !== "object" || detail === null || Array.isArray(detail)) continue;
-        const { loc, msg } = detail;
-        if (Array.isArray(loc) && loc.includes("display_name") && typeof msg === "string") return { field: msg, form: null };
-      }
-      return { field: null, form: error.message };
+      const field = fieldProblem(error, "display_name");
+      return { field, form: field === null ? error.message : null };
     }
     default:
       return { field: null, form: error.message };
@@ -222,7 +217,7 @@ function JoinForm({
  * the seat, its first name and its control. Which of the two this is, the page can't tell before the join.
  */
 function EarlierSeat({ session }: { session: ShareSession }) {
-  const name = <span className="text-fg">{session.participant.display_name}</span>;
+  const name = <bdi className="text-fg">{session.participant.display_name}</bdi>;
   const sameLink = <>
       {"If it's the link you joined with before, you stay "}
       {name}

@@ -9,6 +9,7 @@ from app.schemas.common import (
     ContractModel,
     ErrorInfo,
     ExecutionId,
+    IngestedModel,
     InputTimestamp,
     Json,
     ReplayId,
@@ -78,7 +79,7 @@ class ExecutionConfigInput(ContractModel):
     limits: RunLimits | None = None
 
 
-class ExecutionCreate(ContractModel):
+class ExecutionCreate(IngestedModel):
     agent_id: AgentId
     input: Json = None
     config: ExecutionConfigInput = Field(default_factory=ExecutionConfigInput)
