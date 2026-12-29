@@ -11,7 +11,8 @@ Every step of a replay carries `metadata.replay_source`: "recorded", "executed" 
 
 The first execution the agent opens is the replay. A tool that may have side effects is also blocked when it is
 called outside that execution, in whichever thread, until the agent's handler has returned, and in processes
-that the agent starts meanwhile.
+that the agent starts meanwhile. A process that was already there before the replay, such as a worker of a
+long-lived pool, is not covered.
 
 The sandbox controls calls made through `@ghostwatch.tool` and `@ghostwatch.llm_call`. Anything an
 agent does outside those decorators runs as ordinary code in every mode, so side effects belong
@@ -25,6 +26,7 @@ import builtins
 import contextlib
 import contextvars
 import inspect
+import multiprocessing
 import os
 import threading
 from collections import defaultdict
@@ -146,6 +148,12 @@ _running: ReplaySession | None = None  # the same for every thread: a new one st
 SANDBOX_VARIABLE = "GHOSTWATCH_IN_SANDBOX"  # and the same for processes that the agent starts meanwhile
 
 
+def _process_config() -> dict[str, Any]:
+    """What `multiprocessing` hands on to each child. A "forkserver" child has the environment of a helper process
+    that can be older than the replay, so the variable alone would not reach it."""
+    return getattr(multiprocessing.current_process(), "_config", {})
+
+
 @contextlib.contextmanager
 def replaying(session: ReplaySession) -> Iterator[ReplaySession]:
     """The first execution opened inside this block is the run of `session`'s replay."""
@@ -153,12 +161,16 @@ def replaying(session: ReplaySession) -> Iterator[ReplaySession]:
     token, before = _pending.set(session), _running
     variable = os.environ.pop(SANDBOX_VARIABLE, None)
     _running = session
+    config = _process_config()
+    marked = config.get(SANDBOX_VARIABLE, variable is not None)
+    config[SANDBOX_VARIABLE] = session.mode != "live"
     if session.mode != "live":
         os.environ[SANDBOX_VARIABLE] = "1"
     try:
         yield session
     finally:
         _running = before
+        config[SANDBOX_VARIABLE] = marked
         os.environ.pop(SANDBOX_VARIABLE, None)
         if variable is not None:
             os.environ[SANDBOX_VARIABLE] = variable
@@ -168,7 +180,7 @@ def replaying(session: ReplaySession) -> Iterator[ReplaySession]:
 def in_sandbox() -> bool:
     session = _pending.get() or _running
     if session is None:
-        return SANDBOX_VARIABLE in os.environ
+        return _process_config().get(SANDBOX_VARIABLE, SANDBOX_VARIABLE in os.environ)
     return session.mode != "live"
 
 

@@ -289,14 +289,56 @@ def test_the_sandbox_covers_processes_the_agent_starts(api: StubApi, tmp_path: P
 
         def main():
             init()
+            finish(in_child(child, method="{method}"))  # a "forkserver" starts here, before the replay
             with replaying(ReplaySession(CLAIM)), gw.execution():
                 finish(in_child(child, method="{method}"))
+            finish(in_child(child, method="{method}"))
             gw.flush()
             pay("after the replay")
         """,
     )
     assert [line for line in printed if not line.startswith("LOG")] == [
+        "PAID in the child",
+        "CHILD 0",
         "BLOCKED",
         "CHILD 0",
+        "PAID in the child",
+        "CHILD 0",
         "PAID after the replay",
+    ]
+
+
+@pytest.mark.parametrize("method", multiprocessing.get_all_start_methods())
+def test_a_child_after_the_replay_is_not_in_the_sandbox(api: StubApi, tmp_path: Path, method: str) -> None:
+    """Also if the replay was the first to start one, so that a "forkserver" was born inside the sandbox."""
+    printed = run_agent(
+        api,
+        tmp_path,
+        f"""
+        from ghostwatch.replay import ReplaySession, replaying
+
+        def claim(mode):
+            return {{
+                "replay": {{"id": "rpl_1", "mode": mode, "side_effects_authorized": mode == "live"}},
+                "bundle": {{"original_execution": {{"id": "exe_1", "input": None}}, "recorded_calls": []}},
+            }}
+
+        def child(when):
+            try:
+                pay(when)
+            except gw.SandboxRecordingMissing:
+                print("BLOCKED", when, flush=True)
+
+        def main():
+            init()
+            for mode in ("sandbox", "live"):
+                with replaying(ReplaySession(claim(mode))):
+                    in_child(child, mode, method="{method}").join(20)
+            in_child(child, "afterwards", method="{method}").join(20)
+        """,
+    )
+    assert [line for line in printed if not line.startswith("LOG")] == [
+        "BLOCKED sandbox",
+        "PAID live",
+        "PAID afterwards",
     ]
