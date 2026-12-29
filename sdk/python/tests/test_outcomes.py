@@ -226,6 +226,41 @@ def test_what_a_check_calls_is_recorded_nowhere(sdk: StubApi) -> None:
     assert [check["answer"] for check in checks(sdk)] == ["seen"]
 
 
+def test_a_thread_that_a_check_starts_writes_into_no_other_run(sdk: StubApi) -> None:
+    @gw.tool(side_effects=False)
+    def look_up() -> int:
+        return 45
+
+    def check(call: gw.CheckedCall) -> gw.Seen:
+        thread = threading.Thread(target=look_up)
+        thread.start()
+        thread.join()
+        return gw.seen(45, expected=45)
+
+    @gw.tool(verify=check)
+    def pay() -> None: ...
+
+    is_open, may_end = threading.Event(), threading.Event()
+
+    def another_agent() -> None:
+        with gw.execution():
+            is_open.set()
+            may_end.wait(10)
+            thread = threading.Thread(target=look_up)  # its own thread, once nothing is checked any more
+            thread.start()
+            thread.join()
+
+    other = threading.Thread(target=another_agent)
+    other.start()
+    assert is_open.wait(10)
+    with gw.execution():
+        pay()
+    assert [e["payload"]["name"] for e in sent(sdk) if e["type"] == "step.started"] == ["pay"]
+    may_end.set()
+    other.join()
+    assert [e["payload"]["name"] for e in sent(sdk) if e["type"] == "step.started"] == ["pay", "look_up"]
+
+
 def test_the_check_gets_the_input_as_it_was_and_values_are_sent_as_numbers(sdk: StubApi) -> None:
     got = []
 

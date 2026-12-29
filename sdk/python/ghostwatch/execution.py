@@ -25,6 +25,7 @@ _current_execution: contextvars.ContextVar[Execution | None] = contextvars.Conte
 in_check: contextvars.ContextVar[bool] = contextvars.ContextVar("ghostwatch_in_check", default=False)
 _current_step: contextvars.ContextVar[Step | None] = contextvars.ContextVar("ghostwatch_step", default=None)
 _open_runs: list[Execution] = []  # those inside their `with` block, of every thread
+_runs_in_checks: list[Execution] = []  # those that have finished and check their outcomes
 _open_runs_lock = threading.Lock()
 
 
@@ -32,6 +33,7 @@ def after_fork_in_child() -> None:
     """Only the forking thread lives on here, and a lock that another one held is locked for good."""
     global _open_runs_lock
     _open_runs_lock = threading.Lock()
+    _runs_in_checks.clear()  # their checks go on in the parent only
     unlock_sandbox_in_child()
     for run in _open_runs:
         run.continue_in_child()
@@ -61,16 +63,18 @@ def run_of_this_call() -> Execution | None:
         return run
     with _open_runs_lock:
         runs = list(_open_runs)
+        checking = bool(_runs_in_checks)
     # In a forked process, the parent's run is open as well. One that was opened here comes first.
     runs = [run for run in runs if not run._in_child] or runs
     if any(run.thread_id == threading.get_ident() for run in runs):
         return None
-    if len(runs) > 1:
+    if len(runs) > 1 or (runs and checking):  # the thread may be one that a check started
         runs[0]._sdk.warn_once(
-            "a tool was called in a thread while several runs are open, so it is not known whose it is: it is "
+            "a tool was called in a thread while several runs are open or being checked, so it is not known whose it is: it is "
             "neither recorded nor held by a pause. Start the thread with contextvars.copy_context().run"
         )
-    return runs[0] if len(runs) == 1 else None
+        return None
+    return runs[0] if runs else None
 
 
 def format_timestamp(value: datetime) -> str:
@@ -460,10 +464,16 @@ class Execution:
     def _check_outcomes(self) -> None:
         if self._checks is None or self._in_child or not self._sdk.initialised:
             return
+        with _open_runs_lock:
+            _runs_in_checks.append(self)
         try:
             self._checks.run()
         except Exception:
             self._sdk.warn_once("could not check the outcome of the tool calls; the agent continues")
+        finally:
+            with _open_runs_lock:
+                if self in _runs_in_checks:
+                    _runs_in_checks.remove(self)
 
     def _checkpoint(self, step: Step) -> Exception | None:
         """Wait here while the run is paused. Returns the error to raise if `step` may not run."""

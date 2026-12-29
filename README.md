@@ -163,7 +163,8 @@ def refund(order_id: str, amount: float) -> dict:
 
 If the check finds something else than the tool reported, the run gets a critical anomaly `outcome_mismatch`, also if the run says it completed. The step's `outcome` in the trace has both values.
 
-- **Look up everything under the call's own key,** here the order. Then a refund that was paid twice shows as twice the amount. A key that several different calls share makes them look wrong.
+- **Look up everything under the call's own key,** here the order. Then a refund that was paid twice shows as twice the amount. A key that several different calls share makes them look wrong: with two part refunds of one order, 20 and then 25, each finds 45. If your agent does that, give each refund a key of its own, such as a refund number, and look that up.
+- **Lists are compared in order.** Sort what you read from a database.
 - **`gw.seen(None, expected=...)` means that nothing is there.** After a call that failed, `0`, `False` and an empty list count as nothing too, unless that is what you expected.
 - **The checks run when the agent has finished,** one after the other, before `gw.execution()` returns. They have 10 seconds together. The run's duration doesn't include them.
 - **Of several calls with the same input, one is checked:** the last that succeeded, or the last if none did.
