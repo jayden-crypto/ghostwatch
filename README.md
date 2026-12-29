@@ -146,6 +146,44 @@ Ghostwatch never stops your agent when something is wrong with the recording. It
 | `HTTP 401` or `no API key configured` | Set `GHOSTWATCH_API_KEY` to the value in the backend's `.env` |
 | `HTTP 500` | Is Postgres running (`docker compose up -d`), and is the database up to date (`cd backend && uv run alembic upgrade head`)? The backend's own output has the details |
 
+### Replay your agent's runs
+
+The dashboard's Replay button only asks for a replay. A **replay worker** does it: a program of its own that has your agent's code. Give it a function that takes a run's input and does the whole run:
+
+```python
+import ghostwatch as gw
+
+
+@gw.tool(side_effects=False)
+def find_price(item: str) -> dict:
+    return {"item": item, "price": {"chair": 40, "lamp": 15}[item]}
+
+
+@gw.tool
+def save_price(item: str, price: int) -> None:
+    print(f"saved {item}: {price}")
+
+
+def check_price(input: dict) -> None:
+    with gw.execution(input=input) as run:
+        found = find_price(input["item"])
+        save_price(input["item"], found["price"])
+        run.output = found
+
+
+worker = gw.ReplayWorker()
+worker.register(gw.Agent(slug="price-checker", name="Price checker"), check_price)
+worker.run_forever()
+```
+
+The slug must be the one of the recorded runs, and the worker needs the same two environment variables as the agent. A replay stays "Pending" until a worker for its agent runs.
+
+In a sandbox replay, a call gets what the same call returned in the original run, or fails as it did there. So a replay tests changes in `check_price`, the code around the tools. A change inside `find_price` has no effect there. Three things to know:
+
+- **Results come back as JSON.** A dict, list, text or number is the same as before. Anything else, such as a dataclass or a date, comes back as text, so let decorated functions return plain values.
+- **A function that yields its results one by one** can't be replayed. Decorate one that returns the whole result.
+- **A tool with side effects that the original run never called is blocked,** and the replay fails there. So a fix that gets further than the original run can end at such a tool.
+
 ## Share and control a run
 
 Other people can watch a run live in their browser, and pause it, resume it or send it instructions. Two kinds of link exist: a viewer link only watches, a controller link also steers. One person at a time has control; others can ask for it. People type a name to join, and nobody checks it.
