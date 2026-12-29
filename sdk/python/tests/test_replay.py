@@ -6,7 +6,9 @@ import asyncio
 import copy
 import io
 import logging
+import os
 import sys
+import threading
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -296,7 +298,17 @@ def test_the_sandbox_covers_async_tools(api: StubApi) -> None:
     ]
 
 
-def test_the_sandbox_covers_an_agent_that_runs_in_a_thread_of_its_own(api: StubApi) -> None:
+def refused(function: Any, *args: Any) -> bool:
+    try:
+        function(*args)
+    except gw.SandboxRecordingMissing:
+        return True
+    return False
+
+
+def test_a_run_opened_in_a_thread_without_the_context_is_not_the_replay(api: StubApi) -> None:
+    """It could be a live agent's. The replay ends with the reason, and the tool is refused all the same."""
+
     def agent(input: dict) -> None:
         with gw.execution(input=input):
             submit_invoice({"id": 7})
@@ -304,9 +316,89 @@ def test_the_sandbox_covers_an_agent_that_runs_in_a_thread_of_its_own(api: StubA
     replay(api, claim([]), lambda input: in_a_pool(agent, input))
 
     assert calls == []
+    own, ended = api.posts("/executions")
+    assert "replay_id" not in own
+    assert ended["replay_id"] == RPL
+    (error,) = [
+        event["payload"]["error"]
+        for event in api.events()
+        if event["type"] == "execution.failed" and event["payload"]["error"]["type"] == "ReplayNotPossible"
+    ]
+    assert "did not open" in error["message"]
+
+
+def test_an_agent_that_fails_before_it_opens_its_run_ends_the_replay_with_that_error(api: StubApi) -> None:
+    def agent(input: dict) -> None:
+        raise KeyError("no such customer")
+
+    replay(api, claim([]), agent)
+
+    (created,) = api.posts("/executions")
+    assert created["replay_id"] == RPL
+    error = api.events()[-1]["payload"]["error"]
+    assert error["type"] == "ReplayNotPossible"
+    assert "no such customer" in error["stacktrace"]
+
+
+def test_a_run_opened_with_asyncio_to_thread_is_the_replay(api: StubApi) -> None:
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            submit_invoice({"id": 7})
+
+    replay(api, claim([]), lambda input: with_asyncio(agent, input))
+
+    assert calls == []
     (created,) = api.posts("/executions")
     assert created["replay_id"] == RPL
     assert steps(api) == [("submit_invoice", "blocked", "failed")]
+
+
+def test_a_live_agent_in_the_same_program_never_becomes_the_replay(sdk: StubApi) -> None:
+    session = ReplaySession(claim([recorded("submit_invoice", {"submitted": "recorded"})]))
+    seen: list[Any] = []
+
+    def live() -> None:
+        with gw.execution(input={"live": True}) as run:
+            seen.extend([run.replay, refused(submit_invoice, {"id": 7})])
+
+    with replaying(session):
+        in_a_pool(live)  # before the replayed agent has opened its run
+        with gw.execution(input={}) as run:
+            assert submit_invoice({"id": 7}) == {"submitted": "recorded"}
+
+    assert seen == [None, True]  # its own run, and an error instead of the recorded result
+    assert run.replay is session
+    assert calls == []
+
+
+@pytest.mark.parametrize("first_to_end", ["first", "second"])
+def test_replays_that_overlap_in_one_program_keep_the_sandbox(sdk: StubApi, first_to_end: str) -> None:
+    blocks = {"first": replaying(ReplaySession(claim([]))), "second": replaying(ReplaySession(claim([])))}
+    order = [first_to_end, "second" if first_to_end == "first" else "first"]
+    ready, end, ended = ({name: threading.Event() for name in blocks} for _ in range(3))
+
+    def worker(name: str) -> None:
+        with blocks[name]:
+            ready[name].set()
+            end[name].wait(10)
+        ended[name].set()
+
+    threads = [threading.Thread(target=worker, args=(name,)) for name in blocks]
+    seen = []
+    for thread, name in zip(threads, blocks, strict=True):
+        thread.start()
+        assert ready[name].wait(10)
+    seen.append(in_a_pool(refused, send_email, "a@example.test"))
+    for name in order:
+        end[name].set()
+        assert ended[name].wait(10)
+        seen.append(in_a_pool(refused, send_email, "a@example.test"))
+    for thread in threads:
+        thread.join()
+
+    assert seen == [True, True, False]  # refused until the last replay has ended, and not longer
+    assert calls == ["send_email"]
+    assert "GHOSTWATCH_IN_SANDBOX" not in os.environ
 
 
 @pytest.mark.parametrize("call", [lambda function, *args: function(*args), in_a_pool])

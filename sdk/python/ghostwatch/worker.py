@@ -11,6 +11,7 @@ applies the sandbox rule to every `@gw.tool` and `@gw.llm_call` inside it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
@@ -22,6 +23,11 @@ from typing import Any
 from ghostwatch.replay import ReplayNotPossible, ReplaySession, replaying
 
 logger = logging.getLogger("ghostwatch")
+
+NOT_OPENED = (
+    "the agent's handler did not open gw.execution() itself. A run that it opens in a thread of its own is not taken "
+    "for the replay, unless the thread has the handler's context: use asyncio.to_thread or contextvars.copy_context()"
+)
 
 
 class ReplayWorker:
@@ -94,7 +100,7 @@ class ReplayWorker:
         gw.init(agent=agent, api_url=self.api_url, api_key=self.api_key)
         logger.info("Replaying %s (%s) as replay %s", session.original["id"], session.mode, session.replay_id)
         with replaying(session):
-            problem = session.problem()
+            problem, failure = session.problem(), None
             try:
                 if problem is not None:
                     # Recorded as a failed execution, so the replay ends with the reason visible.
@@ -103,12 +109,12 @@ class ReplayWorker:
                 handler(session.original["input"])
             # The agent failing, or ending itself, is a result of the replay, not of the worker.
             except (Exception, SystemExit) as exc:
+                failure = exc
                 logger.info("Replay %s: the agent raised %s: %s", session.replay_id, type(exc).__name__, exc)
-        if not session.started:
-            logger.warning(
-                "Replay %s: the handler did not open gw.execution(), so nothing was recorded",
-                session.replay_id,
-            )
+            if not session.started:
+                # Recorded too, so that the replay ends now and says why.
+                with contextlib.suppress(ReplayNotPossible), gw.execution(input=None, tags=["replay"]):
+                    raise ReplayNotPossible(NOT_OPENED) from failure
         if not gw.flush(timeout=30):
             logger.warning("Replay %s: its events could not be delivered to Ghostwatch", session.replay_id)
 

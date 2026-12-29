@@ -14,7 +14,7 @@ from types import TracebackType
 from typing import Any
 
 from ghostwatch.control import ControlSession
-from ghostwatch.replay import EXECUTED, ReplaySession, take_pending
+from ghostwatch.replay import EXECUTED, ReplaySession, take_pending, unlock_sandbox_in_child
 
 _current_execution: contextvars.ContextVar[Execution | None] = contextvars.ContextVar(
     "ghostwatch_execution", default=None
@@ -28,6 +28,7 @@ def after_fork_in_child() -> None:
     """Only the forking thread lives on here, and a lock that another one held is locked for good."""
     global _open_runs_lock
     _open_runs_lock = threading.Lock()
+    unlock_sandbox_in_child()
     for run in _open_runs:
         run.continue_in_child()
 

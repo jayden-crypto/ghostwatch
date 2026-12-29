@@ -342,3 +342,33 @@ def test_a_child_after_the_replay_is_not_in_the_sandbox(api: StubApi, tmp_path: 
         "PAID live",
         "PAID afterwards",
     ]
+
+
+@forks
+def test_a_forked_child_can_replay_while_another_thread_of_the_parent_starts_one(
+    api: StubApi, tmp_path: Path
+) -> None:
+    printed = run_agent(
+        api,
+        tmp_path,
+        """
+        from ghostwatch import replay
+
+        def child():
+            with replay.replaying(replay.ReplaySession({
+                "replay": {"id": "rpl_1", "mode": "sandbox", "side_effects_authorized": False},
+                "bundle": {"original_execution": {"id": "exe_1", "input": {}}, "recorded_calls": []},
+            })):
+                try:
+                    pay("in the child")
+                except gw.SandboxRecordingMissing:
+                    print("BLOCKED", flush=True)
+
+        def main():
+            init()
+            with replay._lock:  # what another thread holds at that moment
+                process = in_child(child)
+            finish(process)
+        """,
+    )
+    assert printed == ["BLOCKED", "CHILD 0"]
