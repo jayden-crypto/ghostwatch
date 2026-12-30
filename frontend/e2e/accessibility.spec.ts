@@ -40,6 +40,7 @@ for (const [path, ready] of [
   ["/replays/rpl_00000000000000000000000000000001", null],
   ["/settings", "Settings"],
   ["/live", null],
+  ["/live?__cards", null],
 ] as const) {
   test(`no faults on ${path}`, async ({ page }) => {
     await page.goto(path);

@@ -29,7 +29,9 @@
  *
  * Debug override: `?__stream=silent` sends `hello` and then nothing, not even pings;
  * `?__stream=fail` never opens the stream. Both exercise the page's reconnect and polling.
+ * `?__cards` gives the shared run an agent that names its steps, so the page shows them as cards.
  */
+import { withTitledSteps } from "@/lib/trace/synthetic";
 import { fixtures } from "@/mocks/fixtures";
 
 import { ApiError, HTTP_STATUS } from "./errors";
@@ -149,6 +151,8 @@ function streamModeFromUrl(): StreamMode {
   const value = new URLSearchParams(window.location.search).get("__stream");
   return value === "silent" || value === "fail" ? value : "normal";
 }
+
+const cardsAsked = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("__cards");
 
 interface LinkRow {
   link: Omit<ShareLink, "claimed_by" | "participant_count">;
@@ -863,7 +867,8 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     trace: () =>
       respond(() => {
         const id = executionOf(seatOrFail(jar));
-        return traces.get(id) ?? fail("not_found", `Execution ${id} does not exist.`);
+        const trace = traces.get(id) ?? fail("not_found", `Execution ${id} does not exist.`);
+        return cardsAsked() ? withTitledSteps(trace) : trace;
       }),
     events: (params = {}) =>
       respond(() => {
