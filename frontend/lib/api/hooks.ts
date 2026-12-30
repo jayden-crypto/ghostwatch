@@ -9,7 +9,7 @@
  * investigation every 2 s while queued or running; a replay every 2 s until completed or failed.
  * Polling stops by itself when the status is terminal.
  */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 
 import { awaitsLateEvents, isTimeoutAt, lateEventsOf, type LateEvents } from "@/lib/trace/late";
@@ -31,6 +31,7 @@ import type {
   Replay,
   ReplayCreateBody,
   ReplayListParams,
+  RunControl,
   StatsWindow,
   StoredEvent,
   TimeseriesParams,
@@ -214,6 +215,21 @@ export const useControl = (executionId: ID, running: boolean) =>
     placeholderData: keepPreviousData,
     refetchInterval: running ? TRACE_POLL_MS : false,
   });
+
+/** The control of several runs that are going, by run id. A run whose answer hasn't come, or failed, is left out. */
+export function useRunningControls(ids: readonly ID[]): ReadonlyMap<ID, RunControl> {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: [...keys.control(id), "live"],
+      queryFn: () => api.getControl(id),
+      refetchInterval: LIST_POLL_MS,
+    })),
+    combine: controlsById,
+  });
+}
+
+const controlsById = (results: { data?: RunControl; isError: boolean }[]): ReadonlyMap<ID, RunControl> =>
+  new Map(results.flatMap(({ data, isError }) => (data && !isError ? [[data.execution_id, data] as const] : [])));
 
 export const useInterventions = (executionId: ID, params: PageParams, options: { enabled: boolean; running: boolean }) =>
   useQuery({

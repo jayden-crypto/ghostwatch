@@ -27,6 +27,8 @@ async function expectNoFaults(page: Page, where: string) {
 
 for (const [path, ready] of [
   ["/", "Overview"],
+  ["/control-room", "Control room"],
+  ["/connect", "Connect an agent"],
   ["/executions", "Executions"],
   ["/traces", "Traces"],
   ["/agents", "Agents"],
