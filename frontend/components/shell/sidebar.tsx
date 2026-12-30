@@ -3,16 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { BrandMark } from "@/components/brand";
 import { isActive, NAV_ITEMS } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 function Wordmark() {
   return (
-    <Link href="/" className="flex h-12 items-center gap-2 px-4 text-sm font-semibold tracking-tight">
-      <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
-        <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <circle cx="8" cy="8" r="2.25" fill="currentColor" />
-      </svg>
+    <Link href="/" className="flex h-14 items-center gap-2.5 px-4 text-sm font-semibold tracking-tight">
+      <BrandMark className="size-5" />
       Ghostwatch
     </Link>
   );
@@ -20,7 +18,7 @@ function Wordmark() {
 
 function Frame({ pathname }: { pathname: string | null }) {
   return (
-    <aside className="flex min-h-0 flex-col border-r border-line-subtle">
+    <aside className="flex min-h-0 flex-col">
       <Wordmark />
       <nav aria-label="Main" className="flex flex-col gap-px px-2 py-2">
         {NAV_ITEMS.map(({ href, label, icon: Icon }) => {

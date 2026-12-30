@@ -32,7 +32,7 @@ import { ControlStateBadge, StatusBadge } from "@/components/data/badges";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorState } from "@/components/data/states";
 import { Duration } from "@/components/data/values";
-import { BrandMark } from "@/components/live/brand";
+import { BrandMark } from "@/components/brand";
 import { ControlBar } from "@/components/live/control-bar";
 import { LiveModeBadge } from "@/components/live/live-mode-badge";
 import { PeopleList } from "@/components/live/people-list";
