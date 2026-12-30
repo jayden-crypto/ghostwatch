@@ -727,6 +727,88 @@ def test_an_instruction_sent_during_a_pause_is_waiting_after_the_resume(live: St
     assert agent.finish() == ["Do not refund."]
 
 
+def test_an_instruction_cancels_the_call_that_a_pause_holds(live: StubApi, tools: Tools) -> None:
+    """The agent decided on it before it could read the instruction, so it has to decide again."""
+
+    def body() -> tuple[gw.SideEffectBlocked, list[str], str]:
+        with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER) as run:
+            live.command("pause")
+            polled(live)
+            with pytest.raises(gw.SideEffectBlocked, match="refund was not run: .*instruction") as caught:
+                tools.refund()
+            return caught.value, run.instructions(), tools.refund()
+
+    agent = Agent(body)
+    assert seen(live, "control.paused")
+    live.command("instruct", "Do not refund.")
+    live.command("resume")
+    blocked, instructions, second = agent.finish()
+    assert (blocked.reason, blocked.tool_name) == ("instruction", "refund")
+    assert instructions == ["Do not refund."]
+    assert second == "refunded" and tools.calls == ["refund"]  # only that one call was cancelled
+
+
+def test_an_instruction_only_cancels_a_call_that_was_decided_without_it(live: StubApi, tools: Tools) -> None:
+    def pause(*instructions: str) -> None:
+        live.command("pause")
+        for text in instructions:
+            live.command("instruct", text)
+        polled(live)
+
+    def held(call: Callable[[], Any], *commands: tuple[str, str | None]) -> Any:
+        """Makes the call, which the pause holds, and sends the commands while it is held."""
+        before = len(of_type(live.events(), "control.paused"))
+
+        def person() -> None:
+            wait_for(lambda: len(of_type(live.events(), "control.paused")) > before)
+            for command in commands:
+                live.command(*command)
+
+        helper = threading.Thread(target=person)
+        helper.start()
+        try:
+            return call()
+        finally:
+            helper.join()
+
+    resume = ("resume", None)
+    with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER) as run:
+        live.command("instruct", "Sent before the pause.")
+        pause()
+        assert held(tools.refund, resume) == "refunded"
+        pause()
+        assert held(tools.lookup, ("instruct", "Be quick."), resume) == "found"  # it changes nothing
+        assert run.instructions() == ["Sent before the pause.", "Be quick."]
+
+        pause("Arrived before the call.")
+        with pytest.raises(gw.SideEffectBlocked):
+            held(tools.refund, resume)
+        pause("Read before the call.")
+        assert run.instructions() == ["Arrived before the call.", "Read before the call."]
+        assert held(tools.refund, resume) == "refunded"
+
+
+def test_an_instruction_after_the_resume_leaves_the_held_call_alone(live: StubApi, tools: Tools) -> None:
+    """Also if both arrive in one poll, before the held thread has woken up."""
+    with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER) as run:
+        for number in range(1, 4):
+            live.command("pause")
+            polled(live)
+
+            def person(number: int = number) -> None:
+                wait_for(lambda: len(of_type(live.events(), "control.paused")) >= number)
+                live.command("resume")
+                live.command("instruct", "Be friendlier.")
+
+            helper = threading.Thread(target=person)
+            helper.start()
+            try:
+                assert tools.refund() == "refunded"
+            finally:
+                helper.join()
+            assert wait_for(lambda: run.instructions() == ["Be friendlier."])
+
+
 def test_an_unknown_command_is_skipped(live: StubApi, tools: Tools) -> None:
     with gw.execution(controllable=True) as run:
         live.command("take_control")  # from a newer server
