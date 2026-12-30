@@ -98,7 +98,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
               <span
                 key={tick}
                 className="num absolute top-1/2 -translate-y-1/2 whitespace-nowrap font-mono text-[11px]"
-                style={tick === 0 ? { left: 0 } : { left: `${(tick / span) * 100}%`, transform: "translate(-50%, -50%)" }}
+                style={tick === 0 ? { left: 0 } : { left: `${(tick / span) * 100}%`, transform: "translateX(-50%)" }}
               >
                 {tickLabel(tick, span)}
               </span>
