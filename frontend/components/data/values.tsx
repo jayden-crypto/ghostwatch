@@ -94,8 +94,9 @@ export function CopyButton({ value, label, className }: { value: string; label: 
       className={cn(
         "relative z-10 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-subtle transition-colors duration-150 ease-out hover:bg-hover hover:text-fg",
         result === "copied" && "text-completed",
-        result === "failed" && "text-failed opacity-100",
         className,
+        // Last, so that it wins over the "only while hovered" of an id's button.
+        result === "failed" && "text-failed opacity-100",
       )}
     >
       <Icon className="size-3" aria-hidden="true" />

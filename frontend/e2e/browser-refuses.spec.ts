@@ -40,3 +40,17 @@ test("a step's details open and can be resized without the browser's storage", a
   await expect.poll(async () => (await handle.boundingBox())!.x).toBeLessThan(before!.x);
   expect(errors).toEqual([]);
 });
+
+test("a failed copy of an id stays visible when the mouse moves on", async ({ page }) => {
+  await page.addInitScript(`Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined })`);
+  await page.goto("/executions");
+  const copy = page.locator("#main").getByRole("button", { name: "Copy id" }).first();
+  await expect(copy).toBeAttached({ timeout: 15_000 });
+  await copy.hover();
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.mouse.move(5, 5);
+  // Not the ring of the focus, which shows the button too.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(page.getByRole("button", { name: "Could not copy the id" })).toHaveCSS("opacity", "1");
+});
