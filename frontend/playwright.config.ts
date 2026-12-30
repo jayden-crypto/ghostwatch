@@ -14,6 +14,9 @@ import { defineConfig, devices } from "@playwright/test";
 export const DASHBOARD_PORT = 3100;
 export const SHARE_ONLY_PORT = 3101;
 export const FAKE_GATEWAY_PORT = 3299;
+/** A second share-only server, in front of the gateway that e2e/two-people.spec.ts starts itself. */
+export const TWO_PEOPLE_PORT = 3102;
+export const SHARED_GATEWAY_PORT = 3298;
 const channel = process.env.PW_CHANNEL ?? (process.platform === "win32" ? "msedge" : undefined);
 
 export default defineConfig({
@@ -51,6 +54,13 @@ export default defineConfig({
         SHARE_GATEWAY_URL: `http://127.0.0.1:${FAKE_GATEWAY_PORT}`,
         SHARE_PUBLIC_ORIGIN: "https://share.example",
       },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: `npm run start:share -- -p ${TWO_PEOPLE_PORT}`,
+      url: `http://127.0.0.1:${TWO_PEOPLE_PORT}/favicon.ico`,
+      env: { NEXT_PUBLIC_API_MODE: "mock", SHARE_GATEWAY_URL: `http://127.0.0.1:${SHARED_GATEWAY_PORT}`, SHARE_PUBLIC_ORIGIN: "" },
       reuseExistingServer: false,
       timeout: 60_000,
     },
