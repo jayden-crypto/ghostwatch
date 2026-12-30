@@ -31,7 +31,7 @@ export function PeopleList({ people, controllerId, youId }: { people: Participan
                   {you ? "you" : person.display_name}
                 </bdi>
                 {control && (
-                  <span className="block text-13 text-fg-muted">
+                  <span className="block text-13 text-fg-muted first-letter:uppercase">
                     <span className="sr-only"> (</span>
                     {you ? "have" : "has"} control
                     <span className="sr-only">)</span>

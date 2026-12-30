@@ -487,6 +487,8 @@ function RunBody({
   const next = controlState === "paused" ? (control?.held_before ?? null) : null;
   const heldBefore = next && !steps.some((step) => step.status === "running" && step.name === next.name) ? next : null;
   const now = useTicker(running);
+  /** Whoever saw it running sees it to its end: the last steps arrive together with it. A run that was over starts at the top. */
+  const [follow] = useState(running);
   const tree = useMemo(() => buildTree(steps), [steps]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<ID>>(new Set());
   const [selectedId, setSelectedId] = useState<ID | null>(null);
@@ -572,7 +574,7 @@ function RunBody({
                 onToggle={toggle}
                 onKeyDown={onKeyDown}
                 focusRequest={null}
-                followEnd={running}
+                followEnd={follow}
               />
             </div>
             {heldBefore && (

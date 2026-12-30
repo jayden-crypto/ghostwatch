@@ -220,6 +220,24 @@ describe("LiveRun", () => {
     await vi.waitFor(() => expect(screen.queryByTestId("held-step")).toBeNull(), { timeout: 4_000 });
   });
 
+  it("keeps the newest step in view, the last ones too, which arrive together with the end of the run", async () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(500);
+    show();
+    const list = await screen.findByTestId("waterfall");
+    expect(list.scrollTop).toBe(500);
+    await frame({ event: "hello", data: hint() });
+    await wait(REFETCH_GAP_MS + 50);
+    height.mockReturnValue(900);
+    share.trace.mockResolvedValue({
+      ...TRACE,
+      execution: { ...TRACE.execution, status: "completed", ended_at: TRACE.execution.started_at, duration_ms: 1200 },
+      steps: [...TRACE.steps, { ...TRACE.steps[0], id: "stp_last", ordinal: 99 }],
+    });
+    await frame({ event: "end", data: hint({ execution_status: "completed", last_seq: 9 }) });
+    await vi.waitFor(() => expect(list.scrollTop).toBe(900), { timeout: 4_000 });
+    height.mockRestore();
+  });
+
   it("says who is here from its heartbeat, and sends one again when the page becomes visible", async () => {
     show();
     await screen.findByRole("heading", { name: TRACE.execution.agent_name });
