@@ -23,6 +23,16 @@ test("the dashboard's control tab links each confirmation to its raw event", asy
   await expect(page.locator('[data-type="control.paused"]').first()).toHaveText("Agent held (pause)");
 });
 
+test("an investigation of a shared run says what people did, and links back to the control tab", async ({ page }) => {
+  await page.goto(`${finished}?tab=investigation`);
+  await page.getByRole("button", { name: "Investigate", exact: true }).click();
+  const facts = page.getByRole("region", { name: /^Facts/ });
+  await expect(facts).toContainText('"Priya" (name not verified) sent the agent an instruction. The agent confirmed it and read it.');
+  await facts.getByRole("link", { name: "Open who did what" }).first().click();
+  await expect(page).toHaveURL(/[?&]tab=control/);
+  await expect(page.getByRole("tabpanel").getByTestId("audit-row")).toHaveCount(6);
+});
+
 test("a run that is not controllable has no control tab", async ({ page }) => {
   await page.goto("/executions/exe_00000000000000000000000000000008");
   await expect(page.getByRole("tab", { name: /Raw events/ })).toBeVisible();

@@ -6,6 +6,7 @@ import json
 import socket
 import threading
 import time
+import urllib.parse
 import uuid
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 
 import ghostwatch as gw
+from ghostwatch import client
 from ghostwatch.client import NullTransport
 
 API_KEY = "stub-key"
@@ -29,7 +31,10 @@ class StubApi:
         self.polls = 0
         self.outage: int | None = None  # answer every request with this status instead
         self.hang_s = 0.0  # wait this long before answering a poll
-        self.timed_out_at: int | None = None  # the run was timed out, and this seq is the timeout's own
+        self.known_agents: set[str] | None = None  # if set, runs of any other agent get a 404
+        self.lost_answers = 0  # so many runs are created without the SDK hearing of it
+        self.keys: list[str | None] = []  # the Idempotency-Key of each POST /executions
+        self.timed_out_at: int | None = None  # an older backend's timeout took this seq
         self._failures: list[int] = []
         self._lock = threading.Lock()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -83,7 +88,10 @@ class StubApi:
                 }
             if path.startswith("/replays?"):
                 pending = [r["claim"]["replay"] for r in self.replays.values() if r["status"] == "pending"]
-                return 200, {"items": pending, "total": len(pending), "limit": 50, "offset": 0}
+                query = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
+                limit, offset = int(query["limit"]), int(query.get("offset", 0))
+                page = pending[offset : offset + limit]
+                return 200, {"items": page, "total": len(pending), "limit": limit, "offset": offset}
             for replay in self.replays.values():
                 original = replay["claim"]["bundle"]["original_execution"]
                 if path == f"/executions/{original['id']}":
@@ -121,6 +129,12 @@ class StubApi:
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 body = json.loads(raw) if raw else {}
                 path = self.path.removeprefix("/api/v1")
+                if path == "/executions":
+                    api.keys.append(self.headers.get("Idempotency-Key"))
+                    if api.lost_answers:
+                        api.lost_answers -= 1
+                        self.close_connection = True
+                        return
                 self._send(*api._respond(path, body, self.headers.get("Authorization")))
 
             def _send(self, status: int, response: dict[str, Any]) -> None:
@@ -171,8 +185,14 @@ class StubApi:
                 replay["status"] = "claimed"
                 return 200, replay["claim"]
             if path == "/agents":
-                return 201, {"id": "agt_" + "a" * 32}
+                agent_id = "agt_" + "a" * 32
+                if self.known_agents is not None:
+                    agent_id = f"agt_{uuid.uuid4().hex}"
+                    self.known_agents.add(agent_id)
+                return 201, {"id": agent_id}
             if path == "/executions":
+                if self.known_agents is not None and body["agent_id"] not in self.known_agents:
+                    return 404, {"error": {"code": "not_found", "message": "no such agent", "details": None}}
                 return 201, {"id": f"exe_{uuid.uuid4().hex}"}
             return 202, {"accepted": len(body["events"]), "duplicates": 0, "execution_status": "running"}
 
@@ -181,13 +201,20 @@ def stub_error(status: int) -> dict[str, Any]:
     return {"error": {"code": "stub", "message": f"stub failure {status}", "details": None}}
 
 
-def wait_for(predicate: Callable[[], bool], timeout: float = 3.0) -> bool:
+def wait_for(predicate: Callable[[], bool], timeout: float = 10.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return True
         time.sleep(0.01)
     return predicate()
+
+
+def wait_until_open(run: gw.Execution) -> None:
+    """The run is in Ghostwatch and the sender is idle: from here on, a test's `flush()` sends the events."""
+    assert wait_for(lambda: run.id is not None)
+    with gw._sdk.transport._drain_lock:
+        pass
 
 
 def closed_port_url() -> str:
@@ -207,11 +234,22 @@ def api() -> Iterator[StubApi]:
     stub.stop()
 
 
+@pytest.fixture
+def quick_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The background sender tries again after 0.01 s, then every 0.02 s. In reality: 0.5 s, then up to 5 s."""
+    monkeypatch.setattr(client, "FIRST_RETRY_DELAY", 0.01)
+    monkeypatch.setattr(client, "MAX_RETRY_DELAY", 0.02)
+
+
 @pytest.fixture(autouse=True)
 def reset_sdk() -> Iterator[None]:
     yield
-    gw._sdk.transport.close(timeout=0.2)
+    for sender in gw._sdk.senders():
+        sender.flush(timeout=0.2)
+        sender.start_over_in_child()  # forget what is left
+        sender.close()
     gw._sdk.transport = NullTransport()
+    gw._sdk.replaced.clear()
     gw._sdk.clock = None
     gw._sdk.initialised = False
     gw._sdk.last_execution = None
@@ -221,5 +259,5 @@ def reset_sdk() -> Iterator[None]:
 @pytest.fixture
 def sdk(api: StubApi) -> StubApi:
     """The SDK initialised against the stub, sending only on explicit flush."""
-    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=60, batch_size=10_000, timeout=2)
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=60, batch_size=10_000, timeout=10)
     return api

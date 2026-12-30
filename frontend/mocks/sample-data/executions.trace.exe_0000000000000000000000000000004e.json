@@ -1,0 +1,174 @@
+{
+  "execution": {
+    "id": "exe_0000000000000000000000000000004e",
+    "agent_id": "agt_00000000000000000000000000000004",
+    "agent_name": "Ticket Digest",
+    "status": "timed_out",
+    "started_at": "2026-11-14T18:00:00.409Z",
+    "ended_at": "2026-11-14T18:02:22.058Z",
+    "duration_ms": 141649,
+    "step_count": 3,
+    "tokens_total": null,
+    "cost_usd": null,
+    "anomaly_count": 1,
+    "has_investigation": false,
+    "replay_of": null,
+    "error": {
+      "type": "TimeoutError",
+      "message": "Execution timed out after 141649 ms.",
+      "stacktrace": null
+    },
+    "input": {
+      "trigger": "cron",
+      "schedule": "0 */6 * * *"
+    },
+    "output": null,
+    "config": {
+      "model": "claude-haiku-5-5",
+      "params": {
+        "batch_size": 20
+      },
+      "expected_steps": [
+        "fetch_tickets",
+        "summarize",
+        "send_digest"
+      ],
+      "timeout_ms": 120000,
+      "schedule": "0 */6 * * *"
+    },
+    "tokens_input": null,
+    "tokens_output": null,
+    "tags": [
+      "scheduled"
+    ],
+    "replay_ids": []
+  },
+  "steps": [
+    {
+      "id": "stp_00000000000000000000000000004e01",
+      "execution_id": "exe_0000000000000000000000000000004e",
+      "parent_step_id": null,
+      "ordinal": 1,
+      "depth": 0,
+      "name": "load_schedule",
+      "type": "input",
+      "status": "completed",
+      "started_at": "2026-11-14T18:00:00.410Z",
+      "ended_at": "2026-11-14T18:00:00.412Z",
+      "duration_ms": 2,
+      "offset_ms": 1,
+      "input": {
+        "trigger": "cron",
+        "schedule": "0 */6 * * *"
+      },
+      "output": {
+        "since": "2026-11-14T12:00:00.409Z",
+        "until": "2026-11-14T18:00:00.409Z"
+      },
+      "error": null,
+      "tool_name": null,
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {}
+    },
+    {
+      "id": "stp_00000000000000000000000000004e02",
+      "execution_id": "exe_0000000000000000000000000000004e",
+      "parent_step_id": null,
+      "ordinal": 2,
+      "depth": 0,
+      "name": "fetch_tickets",
+      "type": "retrieval",
+      "status": "completed",
+      "started_at": "2026-11-14T18:00:00.413Z",
+      "ended_at": "2026-11-14T18:02:32.719Z",
+      "duration_ms": 152306,
+      "offset_ms": 4,
+      "input": {
+        "since": "2026-11-14T12:00:00.409Z",
+        "until": "2026-11-14T18:00:00.409Z"
+      },
+      "output": {
+        "tickets": [
+          {
+            "id": "TCK-88410",
+            "subject": "Card declined at checkout"
+          },
+          {
+            "id": "TCK-88417",
+            "subject": "Export stops at page 40"
+          }
+        ],
+        "total": 2
+      },
+      "error": null,
+      "tool_name": "fetch_tickets",
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {
+        "side_effects": false
+      }
+    },
+    {
+      "id": "stp_00000000000000000000000000004e03",
+      "execution_id": "exe_0000000000000000000000000000004e",
+      "parent_step_id": null,
+      "ordinal": 3,
+      "depth": 0,
+      "name": "summarize",
+      "type": "llm_call",
+      "status": "running",
+      "started_at": "2026-11-14T18:02:32.722Z",
+      "ended_at": null,
+      "duration_ms": null,
+      "offset_ms": 152313,
+      "input": {
+        "tickets": 2
+      },
+      "output": null,
+      "error": null,
+      "tool_name": null,
+      "model": "claude-haiku-5-5",
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {}
+    }
+  ],
+  "anomalies": [
+    {
+      "id": "anm_00000000000000000000000000000013",
+      "type": "stale_execution",
+      "severity": "high",
+      "status": "open",
+      "agent_id": "agt_00000000000000000000000000000004",
+      "agent_name": "Ticket Digest",
+      "execution_id": "exe_0000000000000000000000000000004e",
+      "detected_at": "2026-11-14T18:02:22.058Z",
+      "rule_id": "stale_execution.v1",
+      "title": "No event for 141,645 ms; marked timed out",
+      "explanation": "The execution was running and sent no event for 141,645 ms (last event received at 2026-11-14T18:00:00.413Z). Rule fires after config.timeout_ms = 120,000 ms without an event; Ghostwatch then marked the execution timed_out.",
+      "evidence": [
+        {
+          "kind": "execution",
+          "label": "Time since the last event was received",
+          "ref_id": "exe_0000000000000000000000000000004e",
+          "field": "last_event_at",
+          "observed": {
+            "last_event_at": "2026-11-14T18:00:00.413Z",
+            "idle_ms": 141645
+          },
+          "expected": {
+            "timeout_ms": 120000
+          },
+          "excerpt": null
+        }
+      ]
+    }
+  ],
+  "event_count": 6
+}

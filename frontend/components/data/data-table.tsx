@@ -22,6 +22,8 @@ export interface Column<T> {
   sortKey?: string;
   /** Tailwind width class, e.g. `w-32`. Unsized columns share what is left. */
   width?: string;
+  /** For long text: the column gets the width the others leave, and its text is cut there. One per table. */
+  fills?: boolean;
   /** Width of this column's skeleton bar. */
   skeleton?: string;
   /** Drop the column on narrower screens: `xl` shows it from 1280 px, `wide` from 1400 px. */
@@ -86,7 +88,7 @@ export function DataTable<T>({
                   className={cn(
                     "h-8 whitespace-nowrap px-3 text-xs font-medium text-fg-subtle first:pl-4 last:pr-4",
                     column.align === "right" && "text-right",
-                    column.width,
+                    column.fills ? "w-full" : column.width,
                     visibility(column),
                   )}
                 >
@@ -150,6 +152,11 @@ export function DataTable<T>({
                             <Link href={href} aria-label={rowLabel?.(row)} className="row-link absolute inset-0 focus-visible:-outline-offset-2" />
                             {column.cell(row)}
                           </>
+                        ) : column.fills ? (
+                          // The text adds nothing to the width of the table: `w-0` for the measuring, `min-w-full` for the drawing.
+                          <div className="min-w-32">
+                            <div className="w-0 min-w-full truncate">{column.cell(row)}</div>
+                          </div>
                         ) : (
                           column.cell(row)
                         )}

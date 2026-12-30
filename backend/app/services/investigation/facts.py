@@ -15,10 +15,14 @@ from app.services.anomaly import thresholds
 from app.services.evidence import evidence_item, json_excerpt
 from app.services.executions import tokens_total
 from app.services.investigation.context import InvestigationContext
+from app.services.late_events import LateReport
 
 PRECEDING_STEPS = 3
 MAX_EVIDENCE_PER_FACT = 10
+# How Python's tracebacks link an exception to the one that it was raised from.
+_DIRECT_CAUSE = "\n\nThe above exception was the direct cause of the following exception:"
 MAX_INTERVENTIONS = 10  # the last ones; evidence_gaps says how many were left out
+MAX_HTTP_ERRORS = 10  # the same
 _HTTP_STATUS_KEYS = ("status", "status_code", "http_status")
 # "HTTP 503", "HTTPError 429 ..." or "status code: 404". Deliberately strict: a number that merely
 # appears near the word HTTP ("HTTP timeout after 500 ms") must not be read as a status.
@@ -51,15 +55,34 @@ def step_label(step: Step) -> str:
 
 
 def error_text(error: dict[str, Any] | None) -> str:
-    return f"{error['type']}: {error['message']}" if error else "no error recorded"
+    """For the end of a clause: the sentence around it brings the full stop."""
+    return f"{error['type']}: {error['message']}".removesuffix(".") if error else "no error recorded"
+
+
+def _as_in_a_traceback(error: dict[str, Any]) -> str:
+    return f"{error['type']}: {error['message']}".removesuffix(": ")
+
+
+def _got_over(failed: Step, steps: Sequence[Step]) -> bool:
+    """Did the agent go on after this step had failed? Then a step completed that is after or around it."""
+    parents = {step.id: step.parent_step_id for step in steps}
+    around, parent = set(), failed.parent_step_id
+    while parent is not None and parent not in around:
+        around.add(parent)
+        parent = parents.get(parent)
+    return any(
+        step.status == "completed" and (step.ordinal > failed.ordinal or step.id in around) for step in steps
+    )
 
 
 def find_failing_step(execution: Execution, steps: Sequence[Step]) -> Step | None:
     """The step the failure belongs to.
 
     Failed execution: the last failed step that carries the execution's own error (the step the
-    exception escaped from), else the last failed step. Timed-out execution: the last step that was
-    still running. A completed execution has no failing step.
+    exception escaped from), else the last one whose error the execution's stack trace names as the
+    direct cause (`raise ... from`), else the last failed step, unless the agent went on after it: then
+    something else may have ended the run. Timed-out execution: the last step that was still running.
+    A completed execution has no failing step.
     """
     if execution.status == "failed":
         failed = [step for step in steps if step.status == "failed"]
@@ -71,7 +94,14 @@ def find_failing_step(execution: Execution, steps: Sequence[Step]) -> Step | Non
             and (step.error.get("type"), step.error.get("message"))
             == (error.get("type"), error.get("message"))
         ]
-        candidates = same_error or failed
+        trace = error.get("stacktrace") or ""
+        direct_cause = [
+            step
+            for step in failed
+            if step.error and f"{_as_in_a_traceback(step.error)}{_DIRECT_CAUSE}" in trace
+        ]
+        last = [step for step in failed[-1:] if not _got_over(step, steps)]
+        candidates = same_error or direct_cause or last
         return candidates[-1] if candidates else None
     if execution.status == "timed_out":
         running = [step for step in steps if step.status == "running"]
@@ -140,6 +170,44 @@ def _describe_intervention(row: Intervention, name: str) -> str:
     return f"{json.dumps(name, ensure_ascii=False)} (name not verified) {_ASKED[row.action]}. {became}"
 
 
+def _add_late_report(facts: FactSet, late: LateReport) -> None:
+    """What reached Ghostwatch after the timeout. When the agent did it is another matter: it may have been
+    slow, or it may have been cut off and have sent it all at once."""
+    count = len(late.events)
+    sentences = [
+        f"Ghostwatch received {count} more event{'' if count == 1 else 's'} from the agent after the timeout."
+    ]
+    for step in list(late.ended.values())[:PRECEDING_STEPS]:
+        how = "completed" if step.status == "completed" else f"failed with {error_text(step.error)}"
+        sentences.append(f"{step_label(step)} {how}, {step.duration_ms} ms after it had started.")
+    if (more := len(late.ended) - PRECEDING_STEPS) > 0:
+        sentences.append(f"{more} more of the open steps ended.")
+    if new := len(late.started):
+        sentences.append(f"{new} more step{'' if new == 1 else 's'} started.")
+    end = late.end
+    sentences.append(
+        f"The agent reported the run as {end.type.removeprefix('execution.').replace('_', ' ')}."
+        if end is not None
+        else "The agent has not reported an end of the run."
+    )
+    shown = [event for event in late.events if event.step_id in late.ended or event is end] or late.events[:1]
+    facts.add(
+        "late_report",
+        " ".join(sentences),
+        [
+            evidence_item(
+                "event",
+                "Received after the timeout"
+                + (f": {step_label(late.ended[event.step_id])}" if event.step_id in late.ended else ""),
+                ref_id=event.id,
+                field="type",
+                observed=event.type,
+            )
+            for event in shown
+        ],
+    )
+
+
 def build_facts(context: InvestigationContext) -> FactSet:
     execution, steps = context.execution, context.steps
     facts = FactSet(failing_step=find_failing_step(execution, steps))
@@ -148,7 +216,7 @@ def build_facts(context: InvestigationContext) -> FactSet:
     facts.add(
         "outcome",
         f"Execution of {context.agent_slug} ended with status {execution.status} after "
-        f"{execution.duration_ms} ms and {execution.step_count} steps.",
+        f"{execution.duration_ms} ms and {len(steps)} steps.",
         [
             evidence_item(
                 "execution",
@@ -202,11 +270,11 @@ def build_facts(context: InvestigationContext) -> FactSet:
     elif failing is not None:
         facts.add(
             "failing_step",
-            f"{step_label(failing)} had started and was still running when the execution timed out.",
+            f"{step_label(failing)} had started and had not reported its end when the execution timed out.",
             [
                 evidence_item(
                     "step",
-                    f"Status of {step_label(failing)}",
+                    f"Status of {step_label(failing)} at the timeout",
                     ref_id=failing.id,
                     field="status",
                     observed="running",
@@ -214,8 +282,24 @@ def build_facts(context: InvestigationContext) -> FactSet:
             ],
         )
 
+    elif execution.status == "failed" and (failed := [s for s in steps if s.status == "failed" and s.error]):
+        facts.add(
+            "earlier_failure",
+            f"{step_label(failed[-1])} failed with {error_text(failed[-1].error)}, and the agent went on.",
+            [
+                evidence_item(
+                    "step",
+                    f"Error raised in {step_label(failed[-1])}",
+                    ref_id=failed[-1].id,
+                    field="error.message",
+                    observed=failed[-1].error.get("message"),
+                    excerpt=failed[-1].error.get("message"),
+                )
+            ],
+        )
+
     # Outputs just before the failure (or before the end), plus the nearest tool output further back.
-    anchor = failing.ordinal if failing is not None else execution.step_count + 1
+    anchor = failing.ordinal if failing is not None else len(steps) + 1
     before = [step for step in steps if step.ordinal < anchor]
     window = before[-PRECEDING_STEPS:]
     nearest_tool = next(
@@ -243,13 +327,15 @@ def build_facts(context: InvestigationContext) -> FactSet:
     names_with_retries = list(dict.fromkeys(step.name for step in steps if step.attempt > 1))
     for name in names_with_retries:
         attempts = [step for step in steps if step.name == name]
+        shown = attempts[-MAX_EVIDENCE_PER_FACT:]  # the last ones: how it ended matters most
         history = ", ".join(
             f"attempt {step.attempt} {step.status}" + (f" ({step.error['type']})" if step.error else "")
-            for step in attempts
+            for step in shown
         )
+        last = f". The last {len(shown)}" if len(shown) < len(attempts) else ""
         facts.add(
             f"retry:{name}",
-            f"{name} was attempted {len(attempts)} times: {history}.",
+            f"{name} was attempted {len(attempts)} times{last}: {history}.",
             [
                 evidence_item(
                     "step",
@@ -259,37 +345,45 @@ def build_facts(context: InvestigationContext) -> FactSet:
                     observed=step.error.get("message") if step.error else step.status,
                     excerpt=step.error.get("message") if step.error else None,
                 )
-                for step in attempts
+                for step in shown
             ],
         )
 
-    for step in steps:
-        status = http_status_of(step)
-        if status is not None:
-            facts.http_statuses[step.id] = status
-            source = (
-                "output"
-                if isinstance(step.output, dict)
-                and any(step.output.get(key) == status for key in _HTTP_STATUS_KEYS)
-                else "error.message"
-            )
-            facts.add(
-                f"http:{step.id}",
-                f"{step_label(step)} (tool {step.tool_name}) reported HTTP status {status}.",
-                [
-                    evidence_item(
-                        "step",
-                        f"HTTP status reported by {step_label(step)}",
-                        ref_id=step.id,
-                        field=source,
-                        observed=status,
-                        expected="below 400",
-                        excerpt=step.error.get("message")
-                        if source == "error.message"
-                        else json_excerpt(step.output),
-                    )
-                ],
-            )
+    facts.http_statuses = {step.id: status for step in steps if (status := http_status_of(step)) is not None}
+    http_errors = [step for step in steps if step.id in facts.http_statuses]
+    listed = http_errors
+    if len(http_errors) > MAX_HTTP_ERRORS:  # rather those that led to the failure than any after it
+        before_failure = [step for step in http_errors if failing is None or step.ordinal <= failing.ordinal]
+        listed = (before_failure or http_errors)[-MAX_HTTP_ERRORS:]
+        facts.gaps.append(
+            f"{len(http_errors)} tool calls reported an HTTP error. Only {len(listed)} of them are listed as "
+            f"facts ({len(http_errors) - len(listed)} left out)."
+        )
+    for step in listed:
+        status = facts.http_statuses[step.id]
+        source = (
+            "output"
+            if isinstance(step.output, dict)
+            and any(step.output.get(key) == status for key in _HTTP_STATUS_KEYS)
+            else "error.message"
+        )
+        facts.add(
+            f"http:{step.id}",
+            f"{step_label(step)} (tool {step.tool_name}) reported HTTP status {status}.",
+            [
+                evidence_item(
+                    "step",
+                    f"HTTP status reported by {step_label(step)}",
+                    ref_id=step.id,
+                    field=source,
+                    observed=status,
+                    expected="below 400",
+                    excerpt=step.error.get("message")
+                    if source == "error.message"
+                    else json_excerpt(step.output),
+                )
+            ],
+        )
 
     running = [step for step in steps if step.status == "running" and step is not failing]
     if running:
@@ -347,6 +441,36 @@ def build_facts(context: InvestigationContext) -> FactSet:
             ],
         )
 
+    if (loop := context.loop) is not None:
+        ended = "failed" if execution.status == "failed" else "timed out"
+        facts.add(
+            "loop",
+            f"When the execution {ended}, it was still repeating {loop.name}: {loop.count} times with the same "
+            f"input, from step {loop.first_ordinal} to step {loop.last_ordinal}, with no new tool call in between.",
+            [
+                evidence_item(
+                    "metric",
+                    f"Times {loop.name} ran with the same input",
+                    field="input",
+                    observed=loop.count,
+                    excerpt=loop.input_excerpt,
+                ),
+                *(
+                    evidence_item(
+                        "step",
+                        f"Step {ordinal} {loop.name}: {which}",
+                        ref_id=step_id,
+                        field="ordinal",
+                        observed=ordinal,
+                    )
+                    for which, ordinal, step_id in (
+                        ("the first of them", loop.first_ordinal, loop.first_id),
+                        ("the last of them", loop.last_ordinal, loop.last_id),
+                    )
+                ),
+            ],
+        )
+
     baseline = context.baseline
     if baseline.is_sufficient:
         tokens = tokens_total(execution)
@@ -360,8 +484,8 @@ def build_facts(context: InvestigationContext) -> FactSet:
         )
         facts.add(
             "baseline",
-            f"This execution took {execution.duration_ms} ms over {execution.step_count} steps{own_time}. Over the "
-            f"last {baseline.runs} completed runs of {context.agent_slug}, the median duration is "
+            f"This execution took {execution.duration_ms} ms over {len(steps)} steps{own_time}. Over "
+            f"the {baseline.runs} completed runs of {context.agent_slug} in its baseline, the median duration is "
             f"{baseline.duration_median:g} ms (p95 {baseline.duration_p95} ms) and the largest step count is "
             f"{baseline.max_step_count}.",
             [
@@ -370,7 +494,7 @@ def build_facts(context: InvestigationContext) -> FactSet:
                     f"This execution compared with {baseline.runs} completed runs",
                     observed={
                         "duration_ms": execution.duration_ms,
-                        "step_count": execution.step_count,
+                        "step_count": len(steps),
                         "tokens_total": tokens,
                         **(asdict(uncounted) if uncounted.total_ms else {}),
                     },
@@ -393,6 +517,9 @@ def build_facts(context: InvestigationContext) -> FactSet:
         facts.gaps.append("No step recorded the failure, so it happened outside any instrumented step.")
     if any(isinstance(step.output, dict) and step.output.get("_truncated") is True for step in steps):
         facts.gaps.append("At least one step output was larger than 64 KB and is stored only as a preview.")
+
+    if context.late is not None:
+        _add_late_report(facts, context.late)
 
     # Context only: no signature reads these, so what people did never confirms a root cause.
     for row, name in context.interventions[-MAX_INTERVENTIONS:]:

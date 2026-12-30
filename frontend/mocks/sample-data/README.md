@@ -63,6 +63,7 @@ Routine healthy runs that form the baselines:
 | `investigations.get.timeout.json` | `timed_out` | Confirmed by signature `timeout_in_step`; has an evidence gap (too few baseline runs) |
 | `investigations.get.probable.json` | `token_spike` | Provider `fable`: two LLM hypotheses, one with a contradicting fact; root cause `probable` |
 | `investigations.get.insufficient_evidence.json` | `replay_different_failure` | No signature matched and no hypothesis: `insufficient_evidence` |
+| `investigations.get.no_problem_found.json` | `healthy` | Trigger `manual` on a run with nothing wrong in its record: `no_problem_found`. Not in `investigations.list.json`: it is from after this snapshot |
 | `investigations.get.intervened.json` | `steered` | Trigger `manual`: one fact per intervention, with evidence of kind `intervention`; no root cause. Not in `investigations.list.json`: it is from after this snapshot |
 | `investigations.get.failed.json` | `fetch_failed` | The investigation itself failed |
 | `investigations.create.json`, `.get.queued`, `.get.running`, `.get.manual_result` | `rate_limit` | One manual investigation in the states a client polls through. Not in `investigations.list.json`: in this snapshot nobody has started it |
@@ -113,9 +114,23 @@ Four files show `exe_…4a` a little after it. "Omar" joins with a second contro
 - A retried step: `retrieve_kb` attempts 1–3 in `rate_limit`; `fetch_tickets` in `fetch_failed`.
 - `cost_usd` is `null` for `demo-llm-1` (no price) and set for the `ticket-digest` runs, at the
   backend's list price for `claude-haiku-5-5` (`backend/app/services/pricing.py`).
-- Evidence of kind `event` (on the `ghost_completion` anomaly) and `metric` (on the `slow` run's
-  `duration_spike`). The backend's v1 rules do not emit these two kinds; they are the only thing here
-  the backend does not produce, and they exist so every `EvidenceKind` has an example.
+- Evidence of kind `event` (on the `ghost_completion` anomaly) and `metric` on the `slow` run's
+  `duration_spike`. The backend's rules do not emit `event` at all, and `metric` only for `repeated_step`; the two are
+  the only thing here the backend does not produce, and they exist so every `EvidenceKind` has an example.
+- `anomalies.list.while_running.json` and `executions.trace.exe_0000000000000000000000000000004c.json`: a `support-triage`
+  run that asks `retrieve_kb` the same question ten times and is flagged while it is still running: repeated_step and,
+  because it declares `limits.max_steps`, run_limit_exceeded (both high).
+  It is from after this snapshot, so it is in neither `executions.list.json` nor `anomalies.list.json` and has no events
+  file. Mock mode opens its trace by id (`/executions/exe_0000000000000000000000000000004c`), moved to "now" like every
+  running run; its Raw events tab says that there are none recorded. Both files were recorded from a real backend; only
+  the ids and times were changed.
+- `executions.trace.exe_0000000000000000000000000000004e.json` and its events: a `ticket-digest` run that Ghostwatch timed
+  out while `fetch_tickets` was slow. Its end and the start of `summarize` arrived afterwards, and the agent has not
+  reported an end. **Written by hand** from the `timed_out` run, following "late events" in `docs/API.md`, and not
+  recorded from a backend. It is in no list, and has no investigation, which a real one would have.
+- `anomalies.list.expected.json`, and the trace and the investigation of `exe_0000000000000000000000000000004d`: an
+  `invoice-processor` run that uses a tool with side effects for the first time (`unexpected_pattern`, high), which somebody
+  then marked as `expected`. Recorded and left out of the lists in the same way.
 - Anomaly statuses `acknowledged` and `resolved` (set through `PATCH /anomalies/{id}`).
 - An empty page for each list endpoint and one file per error code.
 

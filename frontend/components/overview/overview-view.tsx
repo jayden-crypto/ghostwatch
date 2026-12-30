@@ -55,7 +55,7 @@ function Tiles({ stats, window }: { stats: StatsOverview; window: StatsWindow })
       <StatTile
         label="Open anomalies"
         value={formatCount(stats.open_anomalies)}
-        detail="open now, any time"
+        detail="open, any time"
         tone={stats.open_anomalies > 0 ? "timed-out" : undefined}
       />
     </>
@@ -65,13 +65,13 @@ function Tiles({ stats, window }: { stats: StatsOverview; window: StatsWindow })
 function AgentRow({ agent }: { agent: Agent }) {
   const { stats } = agent;
   return (
-    <li className="relative flex h-11 items-center gap-3 border-b border-line-subtle px-4 transition-colors duration-150 last:border-0 hover:bg-raised">
+    <li className="relative flex min-h-11 items-center gap-3 border-b border-line-subtle px-4 py-0.5 transition-colors duration-150 last:border-0 hover:bg-raised">
       <HealthBadge health={stats.health} iconOnly />
       <div className="min-w-0 flex-1">
         <Link href={`/agents/${agent.id}`} className="block truncate font-medium after:absolute after:inset-0">
           {agent.name}
         </Link>
-        <p className="truncate text-xs text-fg-subtle">
+        <p className="text-xs text-fg-subtle">
           {stats.last_execution ? (
             <>
               last run <Timestamp value={stats.last_execution.started_at} />
@@ -131,7 +131,7 @@ export function OverviewView() {
         {stats.error ? (
           <ErrorState error={stats.error} onRetry={() => void stats.refetch()} title="Totals could not be loaded" compact className="rounded-lg border border-failed/30" />
         ) : (
-          <div className={cn("grid grid-cols-4 gap-3 min-[1400px]:grid-cols-8", stats.isPlaceholderData && "opacity-60")}>
+          <div className={cn("grid grid-cols-2 gap-3 min-[820px]:grid-cols-4 min-[1400px]:grid-cols-8", stats.isPlaceholderData && "opacity-60")}>
             {stats.data ? <Tiles stats={stats.data} window={window} /> : Array.from({ length: 8 }, (_, index) => <StatTileSkeleton key={index} />)}
           </div>
         )}

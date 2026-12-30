@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/errors";
 import type { ShareApi } from "@/lib/api/share-client";
 import type { ID, Intervention, RunControl, ShareSession } from "@/lib/api/types";
+import type { Silence } from "@/lib/live/agent-silence";
 import { requestKey, type Lease, type Present } from "@/lib/live/handover";
 import { fixtures } from "@/mocks/fixtures";
 
@@ -34,6 +35,7 @@ interface BarOptions {
   instructionsError?: unknown;
   lease?: Lease | null;
   present?: Present | null;
+  silence?: Silence | null;
 }
 
 function bar(options: BarOptions = {}) {
@@ -53,6 +55,7 @@ function barElement({
   instructionsError = null,
   lease = null,
   present = null,
+  silence = null,
 }: BarOptions) {
   return (
     <ControlBar
@@ -68,6 +71,7 @@ function barElement({
       onControl={onControl}
       lease={lease}
       present={present}
+      silence={silence}
       onCheckAway={onCheckAway}
     />
   );
@@ -204,6 +208,7 @@ describe("ControlBar", () => {
     expect(screen.getByTestId("control-request")).toHaveTextContent("Sam (name not verified) asked for control");
     expect(region()).not.toHaveTextContent("hidden");
     expect(button("Hand off to Sam")).toBeEnabled();
+    expect(button("Hand off to Sam").querySelector("bdi")).toHaveTextContent("Sam");
   });
 
   it("offers the hand-off until an answer sent after the request says that person isn't here", () => {
@@ -219,6 +224,23 @@ describe("ControlBar", () => {
     rerender({ present: here(control, ME.id) });
     expect(screen.queryByRole("button", { name: "Hand off to Sam" })).not.toBeInTheDocument();
     expect(region()).toHaveTextContent("They aren't here right now");
+  });
+
+  it("announces a pause, who has control and who asks for it, but no running times", () => {
+    const announced = () => screen.getAllByRole("status").map((one) => one.textContent);
+    const { rerender } = bar({ control: { ...CONTROL, controller: SAM } });
+    const [state] = screen.getAllByRole("status");
+    expect(announced()).toEqual(["ControlRunningSam (name not verified) has control."]);
+
+    rerender({ control: { ...CONTROL, state: "paused", paused_since: new Date().toISOString() } });
+    // The same element with a new text: a screen reader only announces changes of a status that is already there.
+    expect(screen.getAllByRole("status")[0]).toBe(state);
+    expect(announced()).toEqual(["ControlPausedYou have control.", ""]);
+
+    const requests = screen.getAllByRole("status")[1];
+    rerender({ control: { ...CONTROL, control_requests: [{ participant: SAM, requested_at: "2026-11-15T17:00:00.000Z" }] } });
+    expect(screen.getAllByRole("status")[1]).toBe(requests);
+    expect(announced()).toEqual(["ControlRunningYou have control.", "Asking for control: Sam (name not verified)"]);
   });
 
   it("gives up control at once while running, and warns first while the run is held", async () => {
@@ -256,6 +278,24 @@ describe("ControlBar", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("drops the warning about a lost answer once the run's control shows that the request went through", async () => {
+    const lost = () => new ApiError("network_error", "Could not reach the share server.", null);
+    share.requestControl.mockRejectedValueOnce(lost());
+    const { rerender } = bar({ control: { ...CONTROL, controller: null } });
+    await userEvent.click(button("Take control"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trying again is safe.");
+    rerender({ control: { ...CONTROL, controller: SAM } }); // somebody else has it: that says nothing about the request
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    rerender({ control: CONTROL });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    share.releaseControl.mockRejectedValueOnce(lost());
+    await userEvent.click(button("Give up control"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trying again is safe.");
+    rerender({ control: { ...CONTROL, controller: null } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("says who has control when a hand-off is refused for not having it", async () => {
     share.handOff.mockRejectedValueOnce(new ApiError("not_in_control", "taken", 409, { controller: { ...SAM, display_name: "Kim" } }));
     const control = { ...CONTROL, control_requests: [{ participant: SAM, requested_at: "2026-11-15T17:00:00.000Z" }] };
@@ -269,6 +309,52 @@ describe("ControlBar", () => {
     expect(region()).toHaveTextContent(/The run has ended, so it can't be paused or instructed any more\. It was paused for 4\.0 ?s in all\./);
     expect(within(region()).queryByText("Paused")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("says who had control last once the run has ended, and nothing if the server names nobody", () => {
+    const { rerender } = bar({ ended: true });
+    expect(region()).toHaveTextContent("You had control last.");
+    rerender({ control: { ...CONTROL, controller: SAM } });
+    expect(region()).toHaveTextContent("Sam (name not verified) had control last.");
+    rerender({ control: { ...CONTROL, controller: null } });
+    expect(region()).not.toHaveTextContent(/ha[ds] control/);
+  });
+
+  it("keeps what was typed when the run ends, and doesn't say whether it was sent", async () => {
+    const { rerender } = bar();
+    await userEvent.type(screen.getByLabelText("Instruction for the agent"), "Escalate refunds");
+    rerender({ ended: true });
+    expect(screen.queryByLabelText("Instruction for the agent")).not.toBeInTheDocument();
+    expect(region()).toHaveTextContent("Still in the box when the run ended:Escalate refunds");
+  });
+
+  it("shows no left-over text when the box was empty", () => {
+    const { rerender } = bar();
+    rerender({ ended: true });
+    expect(region()).not.toHaveTextContent("Still in the box");
+  });
+
+  it("tells a screen reader that the run has ended", () => {
+    const { rerender } = bar();
+    const status = within(region()).getAllByRole("status").find((element) => element.textContent.includes("You have control."))!;
+    rerender({ ended: true });
+    expect(status).toBeInTheDocument();
+    expect(status).toHaveTextContent("The run has ended");
+  });
+
+  it("keeps the keyboard in the box when the control that had focus goes away", async () => {
+    const { rerender } = bar();
+    await userEvent.click(screen.getByLabelText("Instruction for the agent"));
+    rerender({ ended: true });
+    expect(region()).toHaveFocus();
+  });
+
+  it("leaves the focus alone when it was somewhere else", async () => {
+    const { rerender } = bar();
+    await userEvent.click(screen.getByLabelText("Instruction for the agent"));
+    await userEvent.click(document.body);
+    rerender({ ended: true });
+    expect(document.body).toHaveFocus();
   });
 
   it("shows nothing for a run that isn't controllable", () => {
@@ -286,6 +372,7 @@ describe("ControlBar", () => {
         onControl={() => {}}
         lease={null}
         present={null}
+        silence={null}
         onCheckAway={() => {}}
       />,
     );
@@ -395,5 +482,32 @@ describe("ControlBar", () => {
     ]);
     expect(first).toHaveTextContent(`From ${INSTRUCTION.actor.display_name} (name not verified)`);
     expect(within(second).getByText("Not applied")).toBeInTheDocument();
+  });
+});
+
+describe("an agent that stopped asking for requests", () => {
+  const SILENCE: Silence = { ms: 40_000, lastPollAt: "2026-12-28T12:26:46.736Z" };
+
+  it("says for how long, beside what the server says about the pause, and to viewers too", () => {
+    const { rerender } = bar({ control: { ...CONTROL, state: "paused" }, silence: SILENCE });
+    const text =
+      "The agent hasn't checked for requests for at least 40.0 s (last at 12:26:46.736 UTC). " +
+      "It normally does about once a second. Until it does, nothing sent from here reaches it.";
+    expect(screen.getByTestId("agent-silent")).toHaveTextContent(text);
+    expect(screen.getByTestId("control-note")).toHaveTextContent("Paused");
+    rerender({ session: { ...SESSION, participant: { ...ME, role: "viewer" } } });
+    expect(screen.getByTestId("agent-silent")).toHaveTextContent(text);
+  });
+
+  it("gives no time for an agent that has never asked", () => {
+    bar({ silence: { ms: 20_000, lastPollAt: null } });
+    expect(screen.getByTestId("agent-silent")).toHaveTextContent(/^The agent hasn't checked for requests yet\. It normally/);
+  });
+
+  it("says nothing while it asks, or once the run has ended", () => {
+    const { rerender } = bar();
+    expect(screen.queryByTestId("agent-silent")).not.toBeInTheDocument();
+    rerender({ silence: SILENCE, ended: true });
+    expect(screen.queryByTestId("agent-silent")).not.toBeInTheDocument();
   });
 });

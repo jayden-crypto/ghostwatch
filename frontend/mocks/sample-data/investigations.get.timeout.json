@@ -9,11 +9,11 @@
   "completed_at": "2026-11-14T12:02:22.260Z",
   "error": null,
   "report": {
-    "summary": "The execution timed out while Step 2 fetch_tickets was running. The root cause is confirmed by the deterministic signature timeout_in_step.",
+    "summary": "The execution timed out before Step 2 fetch_tickets had reported its end. The root cause is confirmed by the deterministic signature timeout_in_step.",
     "failing_step_id": "stp_00000000000000000000000000006802",
     "root_cause": {
       "status": "confirmed",
-      "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
+      "statement": "Step 2 fetch_tickets had not reported its end when the execution timed out.",
       "hypothesis_id": "H1",
       "signature": "timeout_in_step"
     },
@@ -35,7 +35,7 @@
       },
       {
         "id": "F2",
-        "statement": "The execution ended with the error TimeoutError: Execution timed out after 141649 ms..",
+        "statement": "The execution ended with the error TimeoutError: Execution timed out after 141649 ms.",
         "evidence": [
           {
             "kind": "execution",
@@ -50,11 +50,11 @@
       },
       {
         "id": "F3",
-        "statement": "Step 2 fetch_tickets had started and was still running when the execution timed out.",
+        "statement": "Step 2 fetch_tickets had started and had not reported its end when the execution timed out.",
         "evidence": [
           {
             "kind": "step",
-            "label": "Status of Step 2 fetch_tickets",
+            "label": "Status of Step 2 fetch_tickets at the timeout",
             "ref_id": "stp_00000000000000000000000000006802",
             "field": "status",
             "observed": "running",
@@ -177,7 +177,7 @@
     "hypotheses": [
       {
         "id": "H1",
-        "statement": "Step 2 fetch_tickets had not finished when the execution timed out.",
+        "statement": "Step 2 fetch_tickets had not reported its end when the execution timed out.",
         "confidence": "high",
         "reasoning": "Signature timeout_in_step: the execution's status is timed_out and a step that had started has no completion or failure event.",
         "supporting_fact_ids": [

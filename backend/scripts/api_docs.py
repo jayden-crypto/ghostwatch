@@ -52,9 +52,15 @@ def shorten(value: Any, keep: int) -> Any:
         return kept + ([f"… {len(value) - limit} more"] if len(value) > limit else [])
     if isinstance(value, dict):
         return {key: shorten(item, keep) for key, item in value.items()}
-    if isinstance(value, str) and len(value) > MAX_STRING:
-        return value[:MAX_STRING] + "…"
+    if isinstance(value, str):
+        value = hide_folder(value)  # before cutting: a cut path would no longer be recognised
+        return value[:MAX_STRING] + "…" if len(value) > MAX_STRING else value
     return value
+
+
+def hide_folder(text: str) -> str:
+    """Stack traces name the local folder."""
+    return text.replace(str(REPO_ROOT), "/path/to/ghostwatch")
 
 
 def call(
@@ -325,7 +331,7 @@ def build() -> str:
         document = document.replace(placeholder, rendered)
     if "{{" in document:
         raise SystemExit("the template has a placeholder with no example")
-    return document.replace(str(REPO_ROOT), "/path/to/ghostwatch")  # stack traces name the local folder
+    return hide_folder(document)
 
 
 TEMPLATE = """\
@@ -356,8 +362,10 @@ Base URL: `http://localhost:8000/api/v1`.
 To let people join a run, start the share gateway next to it (see Share API):
 
 ```bash
-cd backend && uv run uvicorn app.share_gateway:app --port 8002
+cd backend && uv run uvicorn app.share_gateway:app --port 8002 --timeout-graceful-shutdown 3
 ```
+
+Without the last option, Ctrl+C doesn't stop it while somebody is watching a run.
 
 ## Conventions
 
@@ -368,9 +376,12 @@ cd backend && uv run uvicorn app.share_gateway:app --port 8002
 | Timestamps | ISO 8601, UTC, milliseconds, `Z`: `2026-11-14T10:32:05.123Z`. Requests may use any UTC offset; epoch numbers and times without an offset are rejected |
 | Durations | Integer milliseconds, in fields ending `_ms` |
 | Missing values | A field with no value is `null`; it is never left out. Unknown tokens and cost are `null`, never `0` |
-| Pagination | `limit` (default 50, max 200) and `offset` (default 0). Lists return `{items, total, limit, offset}`; `total` counts all matches |
+| Pagination | `limit` (default 50, max 200) and `offset` (default 0, max 2147483647). Lists return `{items, total, limit, offset}`; `total` counts all matches |
 | Sorting | `sort=field` or `sort=-field` (descending). Unknown values sort last in both directions |
 | Large payloads | Any `input`, `output` or `metadata` over 64 KB is stored as `{"_truncated": true, "original_bytes": <int>, "preview": "<first 2000 chars>"}`. Error messages, stack traces and log messages over 64 KB stay strings, cut to 64 KB with a `[truncated: N bytes in total]` note |
+| Numbers | A `seq`, `attempt` or token count from 2147483647 on is a `422`. Infinity and NaN, which JSON doesn't have but some programs send, are stored as text |
+| Text | Postgres can't store a NUL character or half of a surrogate pair. In what an agent reports, each is stored as the replacement character, U+FFFD. In what a person types, it is a `422` |
+| Deep nesting | What an agent nests more than 100 levels deep in one request is stored as the text `[cut off: nested too deeply]` from there on |
 | Unknown ids | An id in a path that matches nothing is a `404`, whatever it looks like |
 
 ## Authentication
@@ -394,11 +405,11 @@ Every non-2xx response has the same shape.
 | 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
 | 403 | `forbidden` | A viewer called an endpoint that is for the controller |
 | 404 | `not_found` | Unknown id, or unknown route; handing control to somebody who never joined this run |
-| 409 | `execution_already_terminal` | A new non-log event for an execution that has ended; any event on the `seq` that the run's timeout took; a controller link, an intervention or a change of control for one |
+| 409 | `execution_already_terminal` | A new non-log event for an execution that its agent has ended (for one that Ghostwatch timed out, see Event ingestion); a controller link, an intervention or a change of control for one |
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
 | 409 | `not_in_control` | Steering a run, handing control over or giving it up without having it. `details.controller` says who has control, or is `null` if nobody has |
 | 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
-| 409 | `conflict` | Investigating or replaying an execution that is still running; claiming a replay that is no longer pending; handing control to somebody who can't have it |
+| 409 | `conflict` | Investigating or replaying an execution that is still running; marking its anomaly as `expected`; claiming a replay that is no longer pending; handing control to somebody who can't have it |
 | 422 | `validation_error` | `details` is a list of `{loc, msg}`; `loc` is a path such as `["body", "slug"]` |
 | 422 | `side_effect_authorization_required` | A `live` replay requested without `authorize_side_effects: true` |
 | 500 | `internal_error` | Unexpected failure; the body never contains a stack trace |
@@ -471,8 +482,15 @@ Starts a run in status `running`. Everything after this arrives as events.
 | `replay_of`, `replay_id` | id | Set by the replay worker. `replay_id` needs `replay_of`, and must be a replay of that execution that this worker has claimed (`409` otherwise) |
 | `controllable` | boolean | Optional, default `false`. `true` lets people pause, resume and instruct the run (see Run control). `422` together with `replay_of`: a replay is never controllable |
 
+The optional header `Idempotency-Key` (up to 100 characters) makes it safe to send the request again if its answer got lost:
+the same agent and key get the run that the first request started, with `200` instead of `201`. The SDK sends one for each run.
+
 `config.expected_steps` lists step names that must complete for the run to count as done (the ghost-completion
 rule). `config.timeout_ms` is how long the run may send nothing before it is timed out (default 300000).
+
+`config.limits` is optional and declares ceilings for the run: `max_steps`, `max_tokens` and `max_duration_ms`, each a
+positive integer. Going over one raises `run_limit_exceeded`; the run itself goes on. An unknown key or another value is
+a `422`. Responses have `limits` only if the run declared it.
 
 {{create}}
 
@@ -534,13 +552,24 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
 - `step.completed` or `step.failed` for a step that was never started in this execution, or has already
   ended, is a `422`. A step id can be started once.
 - After a terminal event, a new non-`log` event is a `409 execution_already_terminal`.
-- When Ghostwatch times a run out, its `execution.timed_out` event takes the next free `seq`. An agent that was only
-  slow uses that `seq` for its own next event. That event is refused with the same `409`, even if it is a `log`, and
-  is not stored. `details.rejected_seq` says which one it was. Later `log` events are stored.
-- The SDK then drops what was refused, logs one warning, and goes on sending only log lines.
+- When Ghostwatch times a run out, the agent may only have been slow or cut off, so **late events** are still stored, until
+  the agent reports its own end. After that, only `log` events are accepted again.
+  - Late step events start and end their steps, and count in `step_count`. The run itself stays as it ended: `status`,
+    `ended_at`, `duration_ms`, `error`, `output`, token totals, cost, anomalies and run control don't change.
+  - The timeout is an `execution.timed_out` event with the payload `{"ended_by": "ghostwatch"}` and the next free `seq`.
+    Its `timestamp` is told by the agent's clock: that of the newest event, plus the time since Ghostwatch got it.
+    The agent doesn't know of it and uses that `seq` too, so its events from there on are stored **one higher** than it
+    sent them. Resending them is as safe as before. `details.rejected_seq` is always the number that was sent.
+  - When the agent's own end arrives, the run is investigated once more, with the late events as a fact.
+  - A run that was timed out before late events were kept has no such payload and still answers `409`. The SDK then drops
+    what was refused, logs one warning, and goes on sending only log lines.
 - A terminal event sets `ended_at`, `duration_ms` (from the client's timestamps, never negative), token
-  totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or raised an
-  anomaly of `high` severity or above. Steps still running at that point are left running: that is evidence.
+  totals and cost, runs the anomaly rules, and queues an investigation if the run failed, timed out, or has an
+  anomaly of `high` severity or above, including one raised while it was running. A completed run is not
+  investigated if the agent's last investigated run had all of its problems too: anomalies of the same types, about the
+  same tools, steps or limits. One that is `resolved` there counts as new when it comes back. So does a spike that is
+  `expected` there, because it is only raised again if it goes beyond what was accepted.
+  Steps still running at that point are left running: that is evidence.
 
 {{ingest}}
 
@@ -594,22 +623,48 @@ counted in the overview but are not in the points.
 
 ## Anomalies
 
-Eight deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
+Ten deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
-`unexpected_pattern`. Their thresholds are constants in `backend/app/services/anomaly/thresholds.py`.
+`unexpected_pattern`, `repeated_step`, `run_limit_exceeded`. Their thresholds are constants in
+`backend/app/services/anomaly/thresholds.py`.
 
-- The baseline is the agent's last 20 completed executions that are not replays and that nobody has intervened in.
-  Rules that need it are skipped below 5 runs.
+- All but `repeated_timeouts`, `ghost_completion` and `stale_execution` also run on every sweep
+  (`SWEEPER_INTERVAL_SECONDS`, default 30) while the execution is still `running`; `repeated_tool_failure` then only looks
+  inside that execution. What they find stays true, whatever the run does next. An investigation starts at the end, not
+  before.
+- An execution has at most one anomaly per type. One that was raised early keeps its `id` and `detected_at`. Its other
+  fields are updated when the finding becomes more severe, and when the execution ends, unless it would be weaker or gone
+  by then because the baseline has changed. If the severity goes up, the `status` is `open` again.
+- While an execution runs, its tokens are those of the steps that have ended, and its duration goes up to the `timestamp`
+  of its newest event. The duration of a controllable run is only judged at the end, because it may have been paused.
+- `unexpected_pattern` (`low`) is a tool that no baseline run called, more than twice as many steps as the largest
+  baseline run, or a missing usual step. That is a step that completed in every baseline run, if there are at least 10. It
+  is only looked for in a completed run that nobody paused or instructed, and steps in `config.expected_steps` are left to
+  `ghost_completion`.
+- A new tool is `high` if it may have side effects, that is, unless its steps carry `metadata.side_effects: false`. A
+  tool that an earlier normal run used, but none of the last 20, is `low`.
+- `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
+  500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
+- `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
+  call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
+  meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with
+  `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out.
+- A call that a pause blocked (error type `SideEffectBlocked`) is a failed step in the trace, but its tool never ran. So
+  `repeated_tool_failure`, `excessive_retries` and `repeated_step` leave it out.
+- The baseline is the agent's last 20 completed executions that are not replays, that nobody has intervened in, and that
+  have no anomaly of `medium` severity or above, except ones marked as `expected`. So an agent that keeps misbehaving does
+  not become normal. Rules that need the baseline are skipped below 5 runs. An agent that is flagged in every run never
+  gets one.
 - `explanation` states the observed value, the baseline figures and the threshold formula.
 - Every `evidence` item points at a stored step or execution through `ref_id` and copies the value found there.
+  `metric` and `baseline` items have no `ref_id`: their number is computed from the stored steps and executions.
 - `stale_execution` is raised by a background sweeper: a running execution that sends no event for
   `config.timeout_ms` is timed out through an appended `execution.timed_out` event. While a run is being held by a
   pause, its SDK's command polls count as signs of life too.
 - `duration_spike` leaves out the time a run was paused and, for runs that people can join, the time before the first
   step, when they are still joining. The baseline leaves out that wait too.
-- `rule_id` names the version of the rule. `duration_spike` is at `.v3` and `stale_execution` at `.v2`, because of runs
-  that people can join and pause. An agent without such runs gets the same results as with `.v1`. The other rules are
-  at `.v1`.
+- `rule_id` names the version of the rule: `duration_spike.v4`, for example. It goes up when the rule's definition changes,
+  and stored anomalies keep the one they were raised with.
 - Agent-level anomalies (`repeated_timeouts`, and `repeated_tool_failure` across executions) carry the id of
   the execution that completed the pattern.
 
@@ -630,9 +685,20 @@ One anomaly. `404` if unknown.
 
 ### `PATCH /anomalies/{anomaly_id}`
 
-Body: `{"status": "open" | "acknowledged" | "resolved"}`. Returns the anomaly. Only the status can be changed,
+Body: `{"status": "open" | "acknowledged" | "expected" | "resolved"}`. Returns the anomaly. Only the status can be changed,
 and any status may follow any other, so a resolved anomaly can be reopened. Only `open` anomalies count
 towards `open_anomalies` and towards an agent's `health`.
+
+`expected` means: this is normal for the agent from now on. It changes what is flagged in later runs:
+
+- The run counts for the baseline again, once each of its anomalies of `medium` severity or above is `expected`.
+- `unexpected_pattern`: the tools of the run are known from then on.
+- `duration_spike` and `token_spike`: the threshold is at least 1.5 times the value of the run, for as long as the run is
+  in the baseline. By the time it leaves, later runs like it have taken its place.
+- Every other type is raised again in the next run. A tool that is meant to repeat needs `may_repeat`.
+
+It is a `409 conflict` while the execution is still running, because the run could still do something nobody has seen.
+Reopening the anomaly takes all of this back.
 
 {{acknowledge}}
 
@@ -646,9 +712,16 @@ A report separates three things:
   `LLM_PROVIDER=fable`, the model may add more; any that cites a fact or step that does not exist is dropped
   and noted under `evidence_gaps`.
 - **`root_cause.status`** is `confirmed` only when a deterministic signature matched
-  (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `timeout_in_step`,
-  `ghost_completion`). A model's hypothesis is `probable` at most. With no signature and no surviving
-  hypothesis it is `insufficient_evidence`.
+  (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `stuck_in_loop`,
+  `timeout_in_step`, `ghost_completion`). The first match in this order is the root cause, and the others are listed
+  as further hypotheses. A model's hypothesis is `probable` at most. With no signature and no surviving hypothesis it
+  is `no_problem_found` if the run completed, all of its steps completed and no anomaly was raised on it, and
+  `insufficient_evidence` otherwise. `no_problem_found` is about the record. Ghostwatch doesn't check whether the
+  agent's result is right.
+- **`failing_step_id`** of a failed run is the step whose error ended it. It is null if no step can be blamed: the last
+  step that failed did so with another error, and the agent went on after it. No signature about that step matches then.
+- **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least
+  10 times since its last new tool call, counted as for `repeated_step`. It says that the run was repeating itself, not why.
 
 `provider` says who contributed the hypotheses. If the model call fails or no key is configured, the report is
 produced by `rule_based`, `provider` says so, and `evidence_gaps` gives the reason. `summary` is always a
@@ -703,9 +776,18 @@ What runs during a replay depends on `mode`:
 - **`sandbox`** (the default choice): no tool with side effects ever runs.
   - A tool or model call the original execution made returns its recorded output, or raises its recorded
     error. The function is not called.
-  - A call the original never made runs for real only if it is a model call or a tool declared
-    `side_effects=False`. Any other tool is blocked: its step fails with error type
+  - A call gets the first unused recording of the same tool or step name with the same input, so the order of calls
+    that run in parallel doesn't matter. If none has that input, it gets the recording with its own number (the third
+    call gets the third), unless that one is used: then it counts as a call that the original never made.
+  - A call the original never made, or that never ended there, runs for real only if it is a model call or a
+    tool declared `side_effects=False`. Any other tool is blocked: its step fails with error type
     `SandboxRecordingMissing`. A tool that does not declare `side_effects` counts as having them.
+  - The first execution the agent's handler opens is the replay. Open it in the handler itself or through
+    `asyncio.to_thread`: one that is opened in a `ThreadPoolExecutor` is not taken for the replay, which then fails.
+  - A tool that may have side effects is also blocked outside that execution, in every thread of the program, and in
+    processes started meanwhile, until the agent's handler has returned. Don't leave a thread running after that.
+  - Give the worker a program of its own. A live agent in the same program is refused its tools with side effects
+    meanwhile, and a tool called in a thread outside any execution can be answered from the replay's recording.
 - **`live`**: every tool runs for real. It is refused unless the request says `authorize_side_effects: true`.
 
 Every step of a replay's execution carries `metadata.replay_source`:
@@ -714,7 +796,7 @@ Every step of a replay's execution carries `metadata.replay_source`:
 |---|---|
 | `recorded` | Served from the original run's recording; nothing was called |
 | `executed` | Ran for real in this replay |
-| `blocked` | Not recorded and not safe to run in a sandbox; the step failed without calling the tool |
+| `blocked` | Not recorded and not safe to run in a sandbox, or recorded but impossible to serve: the output was over 64 KB, or the function yields its results one by one. The step failed without calling the tool |
 
 ### `POST /executions/{execution_id}/replay`
 
@@ -736,6 +818,8 @@ A `live` replay without authorization:
 
 Poll every 2 s while `status` is `pending` or `claimed`. `comparison` is `null` until the replay's execution
 has ended. A replay whose agent fails again is still `completed`: `outcome` says how the two runs compare.
+`failed` means that a worker took the replay and started no run within 5 minutes; `error` says so, and there is
+nothing to compare. If the run starts after all, the replay is `claimed` again.
 
 | `outcome` | Original | Replay |
 |---|---|---|
@@ -770,8 +854,8 @@ For replay workers. Gives a `pending` replay to exactly one worker: the first cl
 a `409 conflict`. The response is `{replay, bundle}`. `bundle.original_execution` is the execution being
 replayed, and `bundle.recorded_calls` lists its tool and model calls in order, each with `step_name`,
 `step_type`, `tool_name`, `occurrence` (1 for the first call of that tool or step name, 2 for the second, and
-so on), `input`, `output` and `error`. The worker then starts an execution with `replay_of` and `replay_id` set
-and sends its events as usual; when that execution ends, the replay becomes `completed`.
+so on), `input`, `output` and `error`. A call that never ended is left out, and those after it keep their numbers.
+The worker then starts an execution with `replay_of` and `replay_id` set and sends its events as usual; when that execution ends, the replay becomes `completed`.
 
 ## Run control
 
@@ -792,7 +876,7 @@ Makes a link that lets others join this run.
 | Body field | Type | Notes |
 |---|---|---|
 | `role` | `viewer` or `controller` | Required. With a viewer link people can watch, on any run. A controller link gives the right to have control (see "Who has control"); its run must be controllable and must still be running. A run can have any number of links, and any number of people can join through each |
-| `label` | string or null | Optional, shown in the list of links |
+| `label` | string or null | Optional, shown in the list of links. The same characters are refused as in a name (`POST /share/join`) |
 | `expires_in_ms` | integer | Optional, default 24 hours, at most 7 days |
 
 `token` is in this response only; Ghostwatch stores a hash of it. `join_path` carries it in the fragment, so a
@@ -895,6 +979,15 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 - **When Ghostwatch comes back** and nobody has resumed the run, it is held again before its next call. A pause that
   used up `max_pause_s` does not hold it again.
 - A blocked tool is recorded as a failed step with error type `SideEffectBlocked`.
+- **Threads:** a tool that is called in another thread belongs to the run that is open. If several runs are open in the
+  process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
+  context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
+- **Async agents:** decorated `async def` functions work like the others: they are recorded, held and blocked when they
+  are awaited. A held run holds its event loop, so nothing else on that loop goes on either. A function that returns a
+  generator is recorded as soon as it has returned it, not while the agent reads from it. The same goes for an
+  `async def` with another decorator between it and `@gw.tool`, so put `@gw.tool` directly on it. The SDK warns once.
+- **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
+  Open an execution in the child to see what it does. A process started in another way knows nothing of the run.
 
 ## Share API
 

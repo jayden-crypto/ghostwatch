@@ -94,7 +94,7 @@ export function ReplayBody({ replay }: { replay: Replay }) {
             "No error was recorded."
           )}
         </p>
-        <p className="text-xs text-fg-subtle">The worker reported that it could not start the replay. This says nothing about the agent: there is no replay run to compare.</p>
+        <p className="text-xs text-fg-subtle">This says nothing about the agent: there is no replay run to compare.</p>
       </div>
     );
   }
@@ -161,7 +161,7 @@ export function ReplayView({ replayId }: { replayId: ID }) {
       ) : replay ? (
         <ReplayBody replay={replay} />
       ) : (
-        <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading replay">
+        <div className="flex flex-col gap-4" role="group" aria-busy="true" aria-label="Loading replay">
           <Skeleton className="h-24 w-full rounded-lg" />
           <Skeleton className="h-56 w-full rounded-lg" />
           <Skeleton className="h-40 w-full rounded-lg" />

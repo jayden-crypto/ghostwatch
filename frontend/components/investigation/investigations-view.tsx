@@ -34,7 +34,7 @@ const COLUMNS: Column<Investigation>[] = [
     id: "summary",
     header: "Summary",
     cell: (i) => (
-      <span className="block max-w-[15rem] truncate text-fg-muted xl:max-w-[24rem] min-[1400px]:max-w-[34rem]" title={i.report?.summary ?? i.error?.message}>
+      <span className="text-fg-muted" title={i.report?.summary ?? i.error?.message}>
         {i.report ? (
           i.report.summary
         ) : i.error ? (
@@ -46,6 +46,7 @@ const COLUMNS: Column<Investigation>[] = [
         )}
       </span>
     ),
+    fills: true,
     skeleton: "w-64",
   },
   { id: "execution", header: "Execution", cell: (i) => <IdChip id={i.execution_id} href={`/executions/${i.execution_id}`} />, width: "w-36", skeleton: "w-24" },
@@ -75,7 +76,7 @@ export function InvestigationsView() {
   return (
     <Page
       title="Investigations"
-      description="One per failed, timed-out or anomalous run. Each separates facts computed from recorded events from the hypotheses proposed to explain them."
+      description="For failed, timed-out and anomalous runs. Each separates facts computed from recorded events from the hypotheses proposed to explain them. A run that Ghostwatch timed out is investigated again if its agent reports an end later, so it can be listed twice."
       actions={
         <>
           <Refreshing active={isFetching && data !== undefined} />
@@ -149,7 +150,7 @@ export function InvestigationsView() {
                     <EmptyState
                       icon={FileSearch}
                       title="No investigations yet"
-                      description="One starts automatically when a run fails, times out, or raises a high or critical anomaly. To produce a failing run:"
+                      description="Every failed or timed-out run is investigated automatically. So is a completed run with a high or critical anomaly, unless the agent's last investigated run had the same problems. To produce a failing run:"
                       command="cd demo && uv run python run_scenario.py schema-change"
                     />
                   )}

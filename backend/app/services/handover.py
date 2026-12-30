@@ -81,12 +81,12 @@ def release(session: Session, participant: models.Participant) -> RunControl:
     return get_control(session, control.execution_id)
 
 
-def take_if_free(session: Session, participant: models.Participant, now: datetime) -> None:
+def take_if_free(session: Session, participant: models.Participant) -> None:
     """For somebody who just got a new seat. The caller has locked the run, and commits."""
     execution_id = run_of(session, participant)
     execution, control = session.get(models.Execution, execution_id), lock_control(session, execution_id)
     if execution.status == "running" and current_controller(session, execution_id) is None:
-        _give(session, control, participant, "joined", None, now)
+        _give(session, control, participant, "joined", None, utcnow())
 
 
 def list_changes(session: Session, execution_id: str, *, limit: int, offset: int) -> Page[ControlChange]:

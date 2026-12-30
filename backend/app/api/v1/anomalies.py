@@ -55,13 +55,14 @@ def get_anomaly(anomaly_id: str, session: SessionDep) -> Anomaly:
 @router.patch(
     "/{anomaly_id}",
     response_model=Anomaly,
-    responses=errors(404, 422),
-    summary="Acknowledge, resolve or reopen an anomaly",
+    responses=errors(404, (409, "`conflict`: `expected` while the execution is still running."), 422),
+    summary="Acknowledge, resolve or reopen an anomaly, or mark it as expected",
 )
 def update_anomaly(anomaly_id: str, body: AnomalyUpdate, session: SessionDep) -> Anomaly:
     """Sets the anomaly's `status` and returns it. Nothing else about an anomaly can be changed.
 
     Any status may follow any other, so a resolved anomaly can be reopened. Only `open` anomalies
-    count towards `open_anomalies` in the stats and towards an agent's `health`.
+    count towards `open_anomalies` in the stats and towards an agent's `health`. `expected` makes the run
+    part of what is normal for the agent, and is refused while the execution is still running.
     """
     return service.build_anomalies(session, [service.set_status(session, anomaly_id, body.status)])[0]

@@ -14,6 +14,7 @@
 import { Link2, Share2 } from "lucide-react";
 import { useId, useState } from "react";
 
+import { PersonName } from "@/components/control/person-name";
 import { CopyButton, Timestamp } from "@/components/data/values";
 import { ErrorState } from "@/components/data/states";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { errorMessage } from "@/lib/api/errors";
 import { useCreateShareLink, useRevokeShareLink, useShareLinks } from "@/lib/api/share-link-hooks";
-import type { ExecutionSummary, ID, ParticipantRef, ShareLink, ShareLinkCreated, ShareRole } from "@/lib/api/types";
+import type { ExecutionSummary, ID, ShareLink, ShareLinkCreated, ShareRole } from "@/lib/api/types";
 import { shortId } from "@/lib/format";
 import { createRefusalOf, linkStateOf, ROLE_LABEL } from "@/lib/share/links";
 import { cn } from "@/lib/utils";
@@ -31,15 +32,6 @@ const ROLE_HINT: Record<ShareRole, string> = {
   viewer: "Watch the run as it happens.",
   controller: "Also pause, resume and instruct the run.",
 };
-
-/** A name as the person typed it: never checked. */
-function TypedName({ person }: { person: ParticipantRef }) {
-  return (
-    <>
-      <span className="font-medium text-fg">{person.display_name}</span> <span className="text-fg-subtle">(name not verified)</span>
-    </>
-  );
-}
 
 function CreatedLink({ created, onAnother }: { created: ShareLinkCreated; onAnother: () => void }) {
   const fieldId = useId();
@@ -194,7 +186,7 @@ function LinkRow({ link, executionId, now }: { link: ShareLink; executionId: ID;
         {link.claimed_by && (
           <>
             {" "}
-            · first joined by <TypedName person={link.claimed_by} />
+            · first joined by <PersonName person={link.claimed_by} />
           </>
         )}
         {" "}
@@ -236,7 +228,7 @@ function LinkList({ executionId }: { executionId: ID }) {
   const links = useShareLinks(executionId);
   if (links.isPending) {
     return (
-      <div className="flex flex-col gap-2" aria-busy="true" aria-label="Loading the links">
+      <div className="flex flex-col gap-2" role="group" aria-busy="true" aria-label="Loading the links">
         <Skeleton className="h-12 w-full" />
         <Skeleton className="h-12 w-full" />
       </div>

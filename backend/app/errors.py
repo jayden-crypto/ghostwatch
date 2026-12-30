@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("ghostwatch")
@@ -58,7 +59,7 @@ async def _handle_http_exception(request: Request, exc: HTTPException) -> JSONRe
 
 
 class UnhandledErrorMiddleware:
-    """Turn any unhandled exception into a 500 envelope without leaking its text.
+    """Turn any unhandled exception into a 500 envelope without leaking its text, and refuse a NUL.
 
     This sits inside the CORS middleware, so the browser can read the error body. Starlette's own
     last-resort handler runs outside all user middleware and its responses carry no CORS headers.
@@ -71,6 +72,10 @@ class UnhandledErrorMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        if "\x00" in scope["path"] or b"%00" in scope["query_string"]:  # Postgres has no such text
+            response = error_response(400, "bad_request", "An address can't contain a NUL character.")
+            await response(scope, receive, send)
+            return
 
         response_started = False
 
@@ -82,6 +87,8 @@ class UnhandledErrorMiddleware:
 
         try:
             await self.app(scope, receive, send_tracking_start)
+        except ClientDisconnect:
+            return  # whoever sent the request has hung up: nobody to answer, and nothing went wrong here
         except Exception:
             if response_started:
                 raise

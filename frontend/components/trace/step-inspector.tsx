@@ -5,7 +5,7 @@
  * appears here, under Overview, Input, Output, Error or Metadata.
  */
 import { X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { ReplaySourceBadge, StepOutcomeBadge, StepTypeBadge } from "@/components/data/badges";
 import { JsonViewer } from "@/components/data/json-viewer";
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import type { ID, Step } from "@/lib/api/types";
 import { DASH, formatDuration } from "@/lib/format";
 import { replaySourceOf } from "@/lib/json";
+import { LATE_STEP_HINT, type LateStep } from "@/lib/trace/late";
 import { cn } from "@/lib/utils";
 
 export const INSPECTOR_TABS = ["overview", "input", "output", "error", "metadata"] as const;
@@ -127,11 +128,27 @@ function ErrorTab({ step }: { step: Step }) {
   );
 }
 
+/** The browser's storage throws when it is blocked. Then the width is kept until the panel closes. */
+function savedWidth(): number {
+  try {
+    return Number(window.localStorage.getItem(WIDTH_KEY));
+  } catch {
+    return 0;
+  }
+}
+function saveWidth(width: number) {
+  try {
+    window.localStorage.setItem(WIDTH_KEY, String(width));
+  } catch {
+    // Nothing to do: only the next panel starts at the default width.
+  }
+}
+
 /** A panel width the user can drag or arrow-key, remembered across pages. */
 function useResizableWidth() {
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   useEffect(() => {
-    const saved = Number(window.localStorage.getItem(WIDTH_KEY));
+    const saved = savedWidth();
     // Reading storage is only possible after mount, so the first paint uses the default width.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (saved >= MIN_WIDTH && saved <= MAX_WIDTH) setWidth(saved);
@@ -139,7 +156,7 @@ function useResizableWidth() {
   const update = useCallback((next: number) => {
     const clamped = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, next)));
     setWidth(clamped);
-    window.localStorage.setItem(WIDTH_KEY, String(clamped));
+    saveWidth(clamped);
   }, []);
   return [width, update] as const;
 }
@@ -147,6 +164,7 @@ function useResizableWidth() {
 export function StepInspector({
   step,
   attempts,
+  late,
   tab,
   onTabChange,
   onClose,
@@ -155,6 +173,8 @@ export function StepInspector({
   step: Step;
   /** The highest attempt among the steps of this name under the same parent (see `TraceNode.attempts`). */
   attempts: number;
+  /** Set when the step reached Ghostwatch only after it had timed the run out. */
+  late?: LateStep;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
   onClose: () => void;
@@ -167,8 +187,9 @@ export function StepInspector({
     <aside
       aria-label={`Step ${step.name}`}
       data-testid="step-inspector"
-      className="relative flex shrink-0 flex-col border-l border-line bg-background"
-      style={{ width, maxWidth: "70%" }}
+      // On a phone there is no room beside the steps: it covers them until it is closed. Its container is `relative`.
+      className="relative flex w-(--inspector-width) max-w-[70%] shrink-0 flex-col border-l border-line bg-background max-sm:absolute max-sm:inset-0 max-sm:z-30 max-sm:w-auto max-sm:max-w-none max-sm:border-l-0"
+      style={{ "--inspector-width": `${width}px` } as CSSProperties}
     >
       <div
         role="separator"
@@ -190,7 +211,7 @@ export function StepInspector({
           if (event.key === "ArrowLeft") setWidth(width + 24);
           if (event.key === "ArrowRight") setWidth(width - 24);
         }}
-        className="absolute inset-y-0 -left-1 z-30 w-2 cursor-col-resize transition-colors duration-150 hover:bg-running/40 focus-visible:bg-running/40 focus-visible:outline-none"
+        className="absolute inset-y-0 -left-1 z-30 w-2 cursor-col-resize transition-colors duration-150 hover:bg-running/40 focus-visible:bg-running/40 focus-visible:outline-none max-sm:hidden"
       />
 
       <header className="flex shrink-0 items-start justify-between gap-3 px-4 pb-2 pt-3">
@@ -203,6 +224,7 @@ export function StepInspector({
             <StepTypeBadge type={step.type} />
             <Duration ms={step.duration_ms} />
           </div>
+          {late && <p className="mt-1 text-xs text-timed-out">{LATE_STEP_HINT[late]}</p>}
         </div>
         <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close step inspector" title="Close (Esc)">
           <X aria-hidden="true" />

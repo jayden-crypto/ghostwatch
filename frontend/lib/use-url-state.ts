@@ -3,6 +3,8 @@
 import { useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
+import { carryPlace } from "@/components/shell/keep-place";
+
 export type UrlPatch = Record<string, string | null | undefined>;
 
 /** The current URL with `patch` applied to its query string. `null`, `undefined` and "" remove a key. */
@@ -31,6 +33,7 @@ export function useUrlState() {
     if (url === `${window.location.pathname}${window.location.search}`) return;
     if (mode === "push") window.history.pushState(null, "", url);
     else window.history.replaceState(null, "", url);
+    carryPlace();
   }, []);
   return [params, setParams] as const;
 }

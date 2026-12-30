@@ -1,0 +1,33 @@
+{
+  "items": [
+    {
+      "id": "anm_00000000000000000000000000000011",
+      "type": "unexpected_pattern",
+      "severity": "high",
+      "status": "expected",
+      "agent_id": "agt_00000000000000000000000000000002",
+      "agent_name": "Invoice Processor",
+      "execution_id": "exe_0000000000000000000000000000004d",
+      "detected_at": "2026-11-14T18:20:00.466Z",
+      "rule_id": "unexpected_pattern.v3",
+      "title": "New tool in this run: email_receipt",
+      "explanation": "Compared with the 6 completed runs of invoice-processor in its baseline, it called 1 tool never seen in the baseline: email_receipt (baseline tools: submit_invoice). Rule fires on a tool never seen in the baseline, on step_count above 2× the baseline maximum and, from 10 baseline runs on, on a missing step that completed in all of them. Severity is high because no earlier normal run used email_receipt, and nothing declares it free of side effects. Mark this as expected if the agent is meant to use it.",
+      "evidence": [
+        {
+          "kind": "step",
+          "label": "Step 3 email_receipt calls a tool not seen in the baseline",
+          "ref_id": "stp_00000000000000000000000000004d03",
+          "field": "tool_name",
+          "observed": "email_receipt",
+          "expected": [
+            "submit_invoice"
+          ],
+          "excerpt": null
+        }
+      ]
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

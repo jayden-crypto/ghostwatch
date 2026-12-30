@@ -13,7 +13,17 @@ from app.services.anomaly.baseline import load_baseline, load_recent_runs
 from app.services.anomaly.engine import evaluate
 from tests import events as ev
 from tests.events import new_step_id, post_events
-from tests.factories import T0, make_agent, make_anomaly, make_execution, make_step
+from tests.factories import (
+    T0,
+    make_agent,
+    make_anomaly,
+    make_controllable_execution,
+    make_execution,
+    make_intervention,
+    make_participant,
+    make_share_link,
+    make_step,
+)
 from tests.test_traces import ANOMALY_KEYS, EVIDENCE_KEYS
 
 HOUR = timedelta(hours=1)
@@ -58,6 +68,44 @@ def healthy_steps(end_ms: int) -> list[dict]:
         ev.step_started(1, step, 10, name="web_search", step_type="tool_call", tool_name="web_search"),
         ev.step_completed(2, step, end_ms - 10, tokens_input=800, tokens_output=200),
         ev.execution_completed(3, end_ms),
+    ]
+
+
+def test_a_step_is_usual_if_it_completed_in_each_of_at_least_10_runs(
+    db_session: Session, agent: Agent
+) -> None:
+    history = seed_baseline(db_session, agent, runs=9)
+    for run in history:
+        make_step(db_session, run, 2, name="submit")
+        make_step(db_session, run, 3, name="submit")  # twice in a run is still one run
+        make_step(db_session, run, 4, name="notify", status="failed")
+    current = make_execution(db_session, agent, started_at=T0, status="completed")
+    assert load_baseline(db_session, current).usual_steps == frozenset()
+
+    tenth = make_execution(db_session, agent, status="completed", started_at=T0 - 10 * HOUR, duration_ms=1000)
+    make_step(db_session, tenth, 1, name="submit")
+    assert load_baseline(db_session, current).usual_steps == {"submit"}
+
+    current.status = "failed"  # it had no chance to do everything
+    assert load_baseline(db_session, current).usual_steps == frozenset()
+
+
+def test_a_run_that_someone_steered_may_leave_a_usual_step_out(
+    db_client: TestClient, db_session: Session, auth: dict, agent: Agent
+) -> None:
+    for run in seed_baseline(db_session, agent, runs=10):
+        make_step(db_session, run, 2, name="refund")
+    steered = make_controllable_execution(db_session, agent, started_at=T0)
+    participant = make_participant(db_session, make_share_link(db_session, steered, role="controller"))
+    make_intervention(db_session, steered, participant, action="instruct", text="No refund this time.")
+    finish_run(db_client, auth, steered, healthy_steps(1000))
+    assert anomalies_of(db_session, steered.id) == {}
+
+    alone = make_execution(db_session, agent, started_at=T0)
+    finish_run(db_client, auth, alone, healthy_steps(1000))
+    found = anomalies_of(db_session, alone.id)
+    assert [(anomaly.type, anomaly.title) for anomaly in found.values()] == [
+        ("unexpected_pattern", "Usual step missing: refund")
     ]
 
 
@@ -129,6 +177,30 @@ def test_recent_runs_are_terminal_non_replay_runs_newest_first_starting_with_thi
     assert [run.status for run in recent[2:]] == ["completed"] * 8
 
 
+@pytest.mark.parametrize(
+    ("calls", "gave_up"),
+    [
+        (["failed", "completed"], False),  # a retry that worked
+        (["completed", "failed"], True),
+        (["failed", "completed", "failed"], True),
+        (["failed", "running"], False),  # nobody knows yet how the last call ends
+        (["completed", "blocked"], False),  # a pause refused the last call: it says nothing about the tool
+        (["failed", "blocked"], True),
+    ],
+)
+def test_a_tool_counts_as_failed_in_a_run_only_if_its_last_call_failed(
+    db_session: Session, agent: Agent, calls: list[str], gave_up: bool
+) -> None:
+    run = make_execution(db_session, agent, status="completed", started_at=T0)
+    for ordinal, status in enumerate(calls, start=1):
+        error = {"type": "SideEffectBlocked", "message": "was not run"} if status == "blocked" else None
+        status = "failed" if error else status
+        make_step(db_session, run, ordinal, status=status, tool_name="retrieve_kb", error=error)
+    make_step(db_session, run, len(calls) + 1, status="completed", tool_name="web_search")
+    (recent,) = load_recent_runs(db_session, run)
+    assert recent.failed_tools == ({"retrieve_kb"} if gave_up else set())
+
+
 def test_a_slow_run_is_flagged_when_it_finishes(
     db_client: TestClient, db_session: Session, auth: dict, agent: Agent
 ) -> None:
@@ -140,7 +212,7 @@ def test_a_slow_run_is_flagged_when_it_finishes(
     (anomaly,) = trace["anomalies"]
     assert set(anomaly) == ANOMALY_KEYS and all(set(item) == EVIDENCE_KEYS for item in anomaly["evidence"])
     assert (anomaly["type"], anomaly["severity"], anomaly["status"], anomaly["rule_id"]) == (
-        "duration_spike", "medium", "open", "duration_spike.v3",
+        "duration_spike", "medium", "open", "duration_spike.v4",
     )  # fmt: skip
     assert (anomaly["agent_id"], anomaly["agent_name"], anomaly["execution_id"]) == (
         agent.id,
@@ -225,7 +297,7 @@ def test_token_spike_and_unexpected_pattern_from_ingested_events(
     raised = anomalies_of(db_session, run.id)
     assert {name: anomaly.severity for name, anomaly in raised.items()} == {
         "token_spike": "high",
-        "unexpected_pattern": "low",
+        "unexpected_pattern": "high",  # send_email doesn't say that it is free of side effects
     }
     assert raised["token_spike"].title == "Token usage 4.5× above baseline"
     assert raised["unexpected_pattern"].evidence[0]["ref_id"] == email
@@ -374,6 +446,28 @@ def test_repeated_tool_failure_across_three_executions(
         "Tool web_search failed in 3 executions in a row",
     )
     assert [item["ref_id"] for item in anomaly.evidence] == [step, earlier[0].id, earlier[1].id]
+
+
+def test_an_agent_that_recovers_from_a_failure_in_every_run_is_not_flagged(
+    db_client: TestClient, db_session: Session, auth: dict, agent: Agent
+) -> None:
+    for index in range(4):
+        run = make_execution(db_session, agent, started_at=T0 + index * HOUR)
+        first, retry = new_step_id(), new_step_id()
+        call = {"name": "web_search", "step_type": "tool_call", "tool_name": "web_search"}
+        finish_run(
+            db_client,
+            auth,
+            run,
+            [
+                ev.step_started(1, first, 10, **call),
+                ev.step_failed(2, first, 20, error={"type": "HTTPError", "message": "503"}),
+                ev.step_started(3, retry, 30, attempt=2, **call),
+                ev.step_completed(4, retry, 40),
+                ev.execution_completed(5, 50),
+            ],
+        )
+        assert anomalies_of(db_session, run.id) == {}
 
 
 def test_replays_are_evaluated_but_never_become_history(

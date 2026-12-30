@@ -1,7 +1,9 @@
 """Contract §8 stale_execution: a running execution that stops sending events is timed out by the sweeper."""
 
 import asyncio
-from datetime import timedelta
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,10 +12,16 @@ from sqlalchemy.orm import Session
 
 from app.models import Anomaly, Event, Execution, Step
 from app.services import ingest
-from app.sweeper import run_sweeper, sweep_stale_executions
+from app.services.anomaly import engine as anomaly_engine
+from app.sweeper import (
+    check_running_executions,
+    end_replays_that_never_started,
+    run_sweeper,
+    sweep_stale_executions,
+)
 from tests import events as ev
 from tests.events import new_step_id, post_events
-from tests.factories import T0, make_agent, make_execution
+from tests.factories import T0, make_agent, make_execution, make_replay
 
 NOW = T0 + timedelta(minutes=10)
 
@@ -35,7 +43,7 @@ def test_a_stale_execution_is_timed_out_through_an_event(
 ) -> None:
     execution = running(db_session, idle_ms=0)
     step = new_step_id()
-    post_events(db_client, auth, execution.id, [ev.step_started(1, step, 100), ev.log(2, 200)])
+    post_events(db_client, auth, execution.id, [ev.step_started(1, step, 100), ev.log(2, 287550)])
     execution.last_event_at = NOW - timedelta(milliseconds=312450)  # the process died 312 s ago
     db_session.flush()
     last_event_at = execution.last_event_at
@@ -56,7 +64,7 @@ def test_a_stale_execution_is_timed_out_through_an_event(
         (2, "log"),
         (3, "execution.timed_out"),
     ]
-    assert (events[-1].payload, events[-1].timestamp) == ({}, NOW)
+    assert (events[-1].payload, events[-1].timestamp) == ({"ended_by": "ghostwatch"}, NOW)
     assert (
         db_session.get(Step, step).status == "running"
     )  # what it was doing when it went quiet stays visible
@@ -79,42 +87,8 @@ def test_a_stale_execution_is_timed_out_through_an_event(
         3,
         1,
     )
-    # The execution is terminal now: a late step event is refused, a retry of old events is still fine.
-    assert post_events(db_client, auth, execution.id, [ev.step_completed(4, step, 700000)]).status_code == 409
-    assert post_events(db_client, auth, execution.id, [ev.log(2, 200)]).json()["duplicates"] == 1
-
-
-def test_what_a_slow_agent_reports_after_its_timeout_is_refused_and_not_called_a_duplicate(
-    db_client: TestClient, db_session: Session, auth: dict
-) -> None:
-    """The timeout takes seq 2, which the agent's SDK uses for its own next event."""
-    execution = running(db_session, idle_ms=0)
-    step = new_step_id()
-    started = ev.step_started(1, step, 100)
-    post_events(db_client, auth, execution.id, [started])
-    execution.last_event_at = NOW - timedelta(minutes=6)
-    db_session.flush()
-    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
-
-    completed, log = ev.step_completed(2, step, 400000), ev.log(2, 400000)
-    for batch in (
-        [completed],
-        [log],
-        [completed, ev.log(3, 400100)],
-        [ev.log(3, 400100), started, completed],
-    ):
-        refused = post_events(db_client, auth, execution.id, batch)
-        assert refused.status_code == 409
-        error = refused.json()["error"]
-        assert error["code"] == "execution_already_terminal"
-        assert error["details"] == {"execution_status": "timed_out", "rejected_seq": 2}
-    stored = select(Event.seq, Event.type).where(Event.execution_id == execution.id).order_by(Event.seq)
-    assert db_session.execute(stored).all() == [(1, "step.started"), (2, "execution.timed_out")]
-
-    # A resend is still a duplicate, also of a timeout, and later log lines are still stored.
-    timeout = {"seq": 2, "type": "execution.timed_out", "timestamp": ev.at(600000), "payload": {}}
-    assert post_events(db_client, auth, execution.id, [started, timeout]).json()["duplicates"] == 2
-    assert post_events(db_client, auth, execution.id, [ev.log(3, 400100)]).json()["accepted"] == 1
+    # What the agent sends later is tested in test_late_events.py. A retry of old events is still fine.
+    assert post_events(db_client, auth, execution.id, [ev.log(2, 287550)]).json()["duplicates"] == 1
 
 
 @pytest.mark.parametrize(
@@ -137,6 +111,48 @@ def test_staleness_is_measured_against_the_executions_timeout(
     assert db_session.scalar(select(Anomaly.type).where(Anomaly.execution_id == execution.id)) == (
         "stale_execution" if stale else None
     )
+
+
+def test_a_run_that_seems_to_have_started_in_1970_can_time_out(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    """The clock was set while the run went on, so its first and last event are decades apart."""
+    execution = running(db_session, idle_ms=0)
+    execution.started_at = datetime(1970, 1, 1, tzinfo=UTC)
+    post_events(db_client, auth, execution.id, [ev.log(1, 200_000)])
+    execution.last_event_at = NOW - timedelta(milliseconds=400_000)
+    db_session.flush()
+    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
+    assert execution.duration_ms == (NOW - execution.started_at) // timedelta(milliseconds=1)
+
+
+@pytest.mark.parametrize("hours_off", [-2, 2])
+def test_a_wrong_clock_on_the_agents_computer_does_not_change_how_long_a_run_took(
+    db_client: TestClient, db_session: Session, auth: dict, hours_off: int
+) -> None:
+    """The agent's clock says when the run started, so the end is told by the same clock."""
+    execution = running(db_session, idle_ms=0)
+    execution.started_at = T0 + timedelta(hours=hours_off)
+    started_ms = hours_off * 3_600_000
+    post_events(db_client, auth, execution.id, [ev.step_started(1, new_step_id(), started_ms + 200_000)])
+    execution.last_event_at = NOW - timedelta(milliseconds=400_000)
+    db_session.flush()
+
+    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
+    assert execution.duration_ms == 200_000 + 400_000
+    assert execution.ended_at == NOW + timedelta(hours=hours_off)
+    assert execution.error["message"] == "Execution timed out after 600000 ms."
+
+
+def test_a_run_whose_clock_is_at_the_end_of_time_can_time_out(
+    db_client: TestClient, db_session: Session, auth: dict
+) -> None:
+    execution = running(db_session, idle_ms=0)
+    last = {**ev.log(1, 0), "timestamp": "9999-12-31T23:59:59.000Z"}
+    assert post_events(db_client, auth, execution.id, [last]).status_code == 202
+    execution.last_event_at = NOW - timedelta(milliseconds=400_000)
+    db_session.flush()
+    assert ingest.time_out_if_stale(db_session, execution.id, NOW) is True
 
 
 def test_terminal_and_unknown_executions_are_left_alone(db_session: Session) -> None:
@@ -180,6 +196,30 @@ def test_an_event_that_arrives_just_before_the_sweep_wins(
     assert execution.status == "running"
 
 
+def test_a_claimed_replay_whose_run_never_starts_ends_as_failed(
+    db_client: TestClient, db_session: Session
+) -> None:
+    """Its worker was killed, or the agent never opened a run. Nothing else would ever end it."""
+    original = make_execution(db_session, make_agent(db_session), status="failed")
+    long_ago, recently = NOW - timedelta(minutes=5), NOW - timedelta(minutes=4, seconds=59)
+    dead = make_replay(db_session, original, status="claimed", claimed_at=long_ago)
+    others = [
+        make_replay(db_session, original, status="claimed", claimed_at=recently),
+        make_replay(db_session, original),  # no worker is running: it waits for one
+        make_replay(
+            db_session, original, status="claimed", claimed_at=long_ago, replay_execution_id=original.id
+        ),
+    ]
+    assert end_replays_that_never_started(db_session, NOW) == 1
+    db_session.expire_all()
+    ended = db_client.get(f"/api/v1/replays/{dead.id}").json()
+    assert (ended["status"], ended["comparison"]) == ("failed", None)
+    assert ended["completed_at"] is not None
+    assert ended["error"]["type"] == "ReplayNotStarted"
+    assert "5 minutes" in ended["error"]["message"]
+    assert [replay.status for replay in others] == ["claimed", "pending", "claimed"]
+
+
 def test_one_failing_execution_does_not_stop_the_sweep(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -205,7 +245,7 @@ def test_the_sweeper_loop_survives_a_failed_pass_and_stops_when_asked() -> None:
     async def scenario() -> None:
         stop = asyncio.Event()
 
-        def sweep() -> None:
+        def sweep(stopping: object) -> None:
             calls.append(len(calls) + 1)
             if len(calls) == 1:
                 raise RuntimeError("database is down")
@@ -224,7 +264,7 @@ def test_the_first_sweep_waits_one_interval() -> None:
 
     async def scenario() -> tuple[int, int]:
         stop, calls = asyncio.Event(), []
-        loop = asyncio.create_task(run_sweeper(0.2, stop, lambda: calls.append(1)))
+        loop = asyncio.create_task(run_sweeper(0.2, stop, calls.append))
         await asyncio.sleep(0.05)
         before = len(calls)
         await asyncio.sleep(0.3)
@@ -246,3 +286,70 @@ def test_the_sweeper_loop_stops_promptly_during_a_long_wait() -> None:
         return loop.time() - started
 
     assert asyncio.run(scenario()) < 2
+
+
+def test_a_sweep_can_ask_whether_it_should_stop() -> None:
+    async def scenario() -> list[bool]:
+        stop, answers = asyncio.Event(), []
+        loop = asyncio.get_running_loop()
+
+        def sweep(stopping: Callable[[], bool]) -> None:
+            answers.append(stopping())
+            loop.call_soon_threadsafe(stop.set)
+            deadline = time.monotonic() + 5
+            while not stopping() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            answers.append(stopping())
+
+        await asyncio.wait_for(run_sweeper(0.01, stop, sweep), timeout=6)
+        return answers
+
+    assert asyncio.run(scenario()) == [False, True]
+
+
+def stop_after(count: int) -> Callable[[], bool]:
+    """Says no `count` times, then yes."""
+    asked = iter([False] * count)
+    return lambda: next(asked, True)
+
+
+def test_a_sweep_that_is_told_to_stop_leaves_the_rest_for_later(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = [running(db_session, idle_ms=400_000) for _ in range(3)]
+    checked = []
+    monkeypatch.setattr(anomaly_engine, "evaluate_running", lambda session, id: checked.append(id) or [])
+    check_running_executions(db_session, stopping=stop_after(2))
+    assert len(checked) == 2
+    assert sweep_stale_executions(db_session, NOW, stop_after(1)) == 1
+    assert sorted(run.status for run in runs) == ["running", "running", "timed_out"]
+
+
+def test_a_run_is_only_checked_again_once_it_has_sent_something_new(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet, busy, failing = (running(db_session, idle_ms=1000) for _ in range(3))
+    checked: list[str] = []
+
+    def evaluate(session: Session, execution_id: str) -> list[Anomaly]:
+        checked.append(execution_id)
+        if execution_id == failing.id:
+            raise RuntimeError("boom")
+        return []
+
+    monkeypatch.setattr(anomaly_engine, "evaluate_running", evaluate)
+    seen: dict[str, datetime] = {}
+    db_session.commit()
+    check_running_executions(db_session, seen)
+    assert sorted(checked) == sorted([quiet.id, busy.id, failing.id])
+
+    busy.last_event_at = NOW
+    db_session.commit()
+    checked.clear()
+    check_running_executions(db_session, seen)
+    assert sorted(checked) == sorted([busy.id, failing.id])  # a check that went wrong is made again
+
+    quiet.status = "completed"
+    db_session.commit()
+    check_running_executions(db_session, seen)
+    assert seen.keys() == {busy.id}  # what has ended isn't remembered

@@ -19,6 +19,7 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
+  CircleEqual,
   CircleHelp,
   CircleMinus,
   CirclePause,
@@ -44,6 +45,7 @@ import {
   Play,
   Plus,
   Radio,
+  Repeat,
   RotateCw,
   Send,
   Route,
@@ -210,11 +212,14 @@ export const ANOMALY_TYPE: Record<AnomalyType, EnumMeta> = {
   },
   stale_execution: { label: "Stale execution", icon: Hourglass, tone: "muted", hint: "The run went silent and was marked timed out." },
   unexpected_pattern: { label: "Unexpected pattern", icon: Shuffle, tone: "muted", hint: "The run's steps differ from the agent's baseline." },
+  repeated_step: { label: "Repeated step", icon: Repeat, tone: "muted", hint: "The run made the same step with the same input again and again." },
+  run_limit_exceeded: { label: "Run limit exceeded", icon: Gauge, tone: "muted", hint: "The run went over a limit it declares, or over the default number of steps." },
 };
 
 export const ANOMALY_STATUS: Record<AnomalyStatus, EnumMeta> = {
   open: { label: "Open", icon: CircleDot, tone: "fg" },
   acknowledged: { label: "Acknowledged", icon: CircleMinus, tone: "muted" },
+  expected: { label: "Expected", icon: CircleEqual, tone: "subtle", hint: "Somebody has marked this as normal for the agent. Later runs are compared with it." },
   resolved: { label: "Resolved", icon: CircleCheck, tone: "subtle" },
 };
 
@@ -254,6 +259,7 @@ export const ROOT_CAUSE_STATUS: Record<RootCauseStatus, EnumMeta> = {
   confirmed: { label: "Confirmed", icon: ShieldCheck, tone: "completed", hint: "Matched by a deterministic signature." },
   probable: { label: "Hypothesis", icon: CircleHelp, tone: "timed-out", hint: "A hypothesis; not confirmed." },
   insufficient_evidence: { label: "Insufficient evidence", icon: CircleDashed, tone: "muted", hint: "The recorded evidence does not determine a root cause." },
+  no_problem_found: { label: "No problem found", icon: CircleCheck, tone: "muted", hint: "The run completed, with no failed step and no anomaly." },
 };
 
 export const EVIDENCE_KIND: Record<EvidenceKind, EnumMeta> = {
@@ -295,7 +301,7 @@ export const REPLAY_SOURCE: Record<ReplaySource, EnumMeta> = {
     label: "Blocked",
     icon: Ban,
     tone: "timed-out",
-    hint: "A tool with side effects and no recording. The sandbox did not run it, so the step failed.",
+    hint: "The sandbox did not run this step, so it failed. Either it has no recording and may have side effects, or its output was not recorded in full. The step's error says which.",
   },
 };
 

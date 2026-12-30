@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import copy
+import io
 import logging
+import os
+import sys
+import threading
+import urllib.request
+from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 from conftest import AGENT, API_KEY, StubApi
 
 import ghostwatch as gw
+from ghostwatch.execution import to_send
 from ghostwatch.replay import RecordedCallError, ReplaySession, recorded_exception, replaying
 
 EXE = "exe_" + "1" * 32
@@ -180,7 +190,7 @@ def test_sandbox_never_runs_an_unrecorded_tool_that_may_have_side_effects(
     ((error_type, message),) = step_errors(api)
     assert error_type == "SandboxRecordingMissing"
     assert message == (
-        f"{name} has no recording for call 1 (the original execution made 0) "
+        f"{name} has no recording for call 1 (the original execution has 0) "
         "and is not declared side_effects=False, so it is not run in a sandbox replay"
     )
     failed = api.events()[-1]
@@ -188,6 +198,239 @@ def test_sandbox_never_runs_an_unrecorded_tool_that_may_have_side_effects(
         "execution.failed",
         "SandboxRecordingMissing",
     )
+
+
+def in_a_pool(function: Any, *args: Any) -> Any:
+    """Call it the way a parallel agent does: from a thread that was not given the caller's context."""
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(function, *args).result()
+
+
+def with_asyncio(function: Any, *args: Any) -> Any:
+    async def main() -> Any:
+        return await asyncio.to_thread(function, *args)
+
+    return asyncio.run(main())
+
+
+@pytest.mark.parametrize("call", [in_a_pool, with_asyncio])
+def test_the_sandbox_covers_calls_from_other_threads(api: StubApi, call: Any) -> None:
+    seen = []
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.append(call(submit_invoice, {"id": 7}))
+            seen.append(call(web_search, "new"))
+            call(send_email, "a@example.test")
+
+    replay(api, claim([recorded("submit_invoice", {"submitted": "recorded"})]), agent)
+
+    assert seen == [{"submitted": "recorded"}, {"results": ["live-new"]}]
+    assert calls == ["web_search"]
+    assert steps(api) == [
+        ("submit_invoice", "recorded", "completed"),
+        ("web_search", "executed", "completed"),
+        ("send_email", "blocked", "failed"),
+    ]
+
+
+def test_a_call_that_never_ended_has_no_recording(api: StubApi) -> None:
+    """The backend leaves such calls out. Those after it keep their numbers."""
+
+    def handler(input: Any) -> None:
+        with gw.execution():
+            assert web_search("a")["results"] == ["recorded-a"]
+            assert web_search("b")["results"] == ["live-b"]  # not None, and not what the third call got
+            assert web_search("c")["results"] == ["recorded-c"]
+            submit_invoice({"id": 1})
+
+    recordings = [
+        recorded("web_search", {"results": ["recorded-a"]}, occurrence=1),
+        recorded("web_search", {"results": ["recorded-c"]}, occurrence=3),
+        recorded("submit_invoice", {"submitted": 2}, occurrence=2),
+    ]
+    replay(api, claim(recordings), handler)
+    assert calls == ["web_search"]
+    assert [source for _, source, _ in steps(api)] == ["recorded", "executed", "recorded", "blocked"]
+
+
+def test_a_call_that_a_pause_refused_is_refused_with_the_same_error_again(api: StubApi) -> None:
+    caught: list[Exception] = []
+
+    def handler(input: Any) -> None:
+        with gw.execution():
+            try:
+                submit_invoice({"id": 1})
+            except gw.SideEffectBlocked as error:  # the class isn't a name in this module, only `gw` is
+                caught.append(error)
+
+    refused = failure("SideEffectBlocked", "submit_invoice was not run: this run was paused")
+    replay(api, claim([recorded("submit_invoice", error=refused)]), handler)
+    assert [str(error) for error in caught] == ["submit_invoice was not run: this run was paused"]
+    assert calls == []
+
+
+def test_the_sandbox_covers_async_tools(api: StubApi) -> None:
+    @gw.tool
+    async def pay(amount: int) -> dict:
+        calls.append(f"pay {amount}")
+        return {"paid": amount}
+
+    @gw.tool(side_effects=False)
+    async def balance() -> int:
+        calls.append("balance")
+        return 9
+
+    seen = []
+
+    async def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.append(await pay(1))
+            seen.append(await balance())
+            await pay(2)
+
+    replay(api, claim([recorded("pay", {"paid": "recorded"})]), lambda input: asyncio.run(agent(input)))
+
+    assert seen == [{"paid": "recorded"}, 9]
+    assert calls == ["balance"]
+    assert steps(api) == [
+        ("pay", "recorded", "completed"),
+        ("balance", "executed", "completed"),
+        ("pay", "blocked", "failed"),
+    ]
+
+
+def refused(function: Any, *args: Any) -> bool:
+    try:
+        function(*args)
+    except gw.SandboxRecordingMissing:
+        return True
+    return False
+
+
+def test_a_run_opened_in_a_thread_without_the_context_is_not_the_replay(api: StubApi) -> None:
+    """It could be a live agent's. The replay ends with the reason, and the tool is refused all the same."""
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            submit_invoice({"id": 7})
+
+    replay(api, claim([]), lambda input: in_a_pool(agent, input))
+
+    assert calls == []
+    own, ended = api.posts("/executions")
+    assert "replay_id" not in own
+    assert ended["replay_id"] == RPL
+    (error,) = [
+        event["payload"]["error"]
+        for event in api.events()
+        if event["type"] == "execution.failed" and event["payload"]["error"]["type"] == "ReplayNotPossible"
+    ]
+    assert "did not open" in error["message"]
+
+
+def test_an_agent_that_fails_before_it_opens_its_run_ends_the_replay_with_that_error(api: StubApi) -> None:
+    def agent(input: dict) -> None:
+        raise KeyError("no such customer")
+
+    replay(api, claim([]), agent)
+
+    (created,) = api.posts("/executions")
+    assert created["replay_id"] == RPL
+    error = api.events()[-1]["payload"]["error"]
+    assert error["type"] == "ReplayNotPossible"
+    assert "no such customer" in error["stacktrace"]
+
+
+def test_a_run_opened_with_asyncio_to_thread_is_the_replay(api: StubApi) -> None:
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            submit_invoice({"id": 7})
+
+    replay(api, claim([]), lambda input: with_asyncio(agent, input))
+
+    assert calls == []
+    (created,) = api.posts("/executions")
+    assert created["replay_id"] == RPL
+    assert steps(api) == [("submit_invoice", "blocked", "failed")]
+
+
+def test_a_live_agent_in_the_same_program_never_becomes_the_replay(sdk: StubApi) -> None:
+    session = ReplaySession(claim([recorded("submit_invoice", {"submitted": "recorded"})]))
+    seen: list[Any] = []
+
+    def live() -> None:
+        with gw.execution(input={"live": True}) as run:
+            seen.extend([run.replay, refused(submit_invoice, {"id": 7})])
+
+    with replaying(session):
+        in_a_pool(live)  # before the replayed agent has opened its run
+        with gw.execution(input={}) as run:
+            assert submit_invoice({"id": 7}) == {"submitted": "recorded"}
+
+    assert seen == [None, True]  # its own run, and an error instead of the recorded result
+    assert run.replay is session
+    assert calls == []
+
+
+@pytest.mark.parametrize("first_to_end", ["first", "second"])
+def test_replays_that_overlap_in_one_program_keep_the_sandbox(sdk: StubApi, first_to_end: str) -> None:
+    blocks = {"first": replaying(ReplaySession(claim([]))), "second": replaying(ReplaySession(claim([])))}
+    order = [first_to_end, "second" if first_to_end == "first" else "first"]
+    ready, end, ended = ({name: threading.Event() for name in blocks} for _ in range(3))
+
+    def worker(name: str) -> None:
+        with blocks[name]:
+            ready[name].set()
+            end[name].wait(10)
+        ended[name].set()
+
+    threads = [threading.Thread(target=worker, args=(name,)) for name in blocks]
+    seen = []
+    for thread, name in zip(threads, blocks, strict=True):
+        thread.start()
+        assert ready[name].wait(10)
+    seen.append(in_a_pool(refused, send_email, "a@example.test"))
+    for name in order:
+        end[name].set()
+        assert ended[name].wait(10)
+        seen.append(in_a_pool(refused, send_email, "a@example.test"))
+    for thread in threads:
+        thread.join()
+
+    assert seen == [True, True, False]  # refused until the last replay has ended, and not longer
+    assert calls == ["send_email"]
+    assert "GHOSTWATCH_IN_SANDBOX" not in os.environ
+
+
+@pytest.mark.parametrize("call", [lambda function, *args: function(*args), in_a_pool])
+def test_the_sandbox_covers_calls_outside_the_replayed_run(api: StubApi, call: Any) -> None:
+    refused = []
+
+    def agent(input: dict) -> None:
+        for _ in range(2):
+            try:
+                call(send_email, "a@example.test")
+            except gw.SandboxRecordingMissing as exc:
+                refused.append(str(exc))
+            with gw.execution(input=input):
+                pass
+        call(web_search, "q")
+        with gw.execution(input={"follow": "up"}):
+            call(send_email, "a@example.test")
+
+    replay(api, claim([]), agent)
+
+    assert calls == ["web_search"]  # declared free of side effects
+    assert (
+        refused
+        == [
+            "send_email was called outside the replayed run and is not declared side_effects=False, "
+            "so it is not run in a sandbox replay"
+        ]
+        * 2
+    )
+    assert steps(api) == [("send_email", "blocked", "failed")]
 
 
 def test_a_recorded_side_effecting_tool_is_served_and_never_called(api: StubApi) -> None:
@@ -207,7 +450,7 @@ def test_a_recorded_side_effecting_tool_is_served_and_never_called(api: StubApi)
         ("submit_invoice", "blocked", "failed"),
     ]
     assert step_errors(api)[0][1].startswith(
-        "submit_invoice has no recording for call 2 (the original execution made 1)"
+        "submit_invoice has no recording for call 2 (the original execution has 1)"
     )
 
 
@@ -229,6 +472,67 @@ def test_calls_are_matched_to_recordings_in_order_and_extra_safe_calls_run(api: 
     assert seen == ["first", "second", "live-c", {"results": ["recorded"]}]
     assert calls == ["lookup"]
     assert [source for _, source, _ in steps(api)] == ["recorded", "recorded", "executed", "recorded"]
+
+
+def recorded_for(name: str, input: dict, output: Any, occurrence: int) -> dict:
+    return recorded(name, output, occurrence=occurrence) | {"input": input}
+
+
+def test_a_call_gets_the_recording_of_the_same_input_whatever_the_order(api: StubApi) -> None:
+    """Calls that run in parallel start in another order each time. They got each other's answers."""
+
+    class Shop:  # shown as "<...Shop object at 0x...>", another address in each run
+        @gw.tool
+        def order(self, items: Any) -> None:
+            calls.append("order")
+
+    seen = []
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.extend(lookup(key) for key in ("b", "a", "b"))
+            seen.extend(Shop().order(items) for items in (("lamp", 2), ("chair", 1)))
+
+    recordings = [
+        recorded_for("lookup", {"key": "a"}, "for a", 1),
+        recorded_for("lookup", {"key": "b"}, "for b, first", 2),
+        recorded_for("lookup", {"key": "b"}, "for b, second", 3),
+        recorded_for("order", to_send({"self": Shop(), "items": ("chair", 1)}), "ordered a chair", 1),
+        recorded_for("order", to_send({"self": Shop(), "items": ("lamp", 2)}), "ordered a lamp", 2),
+    ]
+    replay(api, claim(recordings), agent)
+    assert seen == ["for b, first", "for a", "for b, second", "ordered a lamp", "ordered a chair"]
+    assert calls == []
+
+
+def test_a_call_with_a_new_input_gets_the_recording_of_its_number_unless_that_is_used(api: StubApi) -> None:
+    seen = []
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            seen.extend(lookup(key) for key in ("new", "c", "newer"))
+            submit_invoice({"id": 2})
+            submit_invoice({"id": 3})
+
+    recordings = [
+        recorded_for("lookup", {"key": "a"}, "for a", 1),
+        recorded_for("lookup", {"key": "b"}, "for b", 2),
+        recorded_for("lookup", {"key": "c"}, "for c", 3),
+        recorded_for("submit_invoice", {"invoice": {"id": 1}}, "sent 1", 1),
+        recorded_for("submit_invoice", {"invoice": {"id": 2}}, "sent 2", 2),
+    ]
+    replay(api, claim(recordings), agent)
+    # The third call's own recording went to "c", and nothing says that the one for "b" fits.
+    assert seen == ["for a", "for c", "live-newer"]
+    assert calls == ["lookup"]  # an invoice is never sent, not even when its recording is used
+    assert [source for _, source, _ in steps(api)] == [
+        "recorded",
+        "recorded",
+        "executed",
+        "recorded",
+        "blocked",
+    ]
+    assert "with this input, the recording of call 2 went to another call" in step_errors(api)[0][1]
 
 
 def test_a_recorded_failure_is_raised_again_as_the_same_exception_class(api: StubApi) -> None:
@@ -279,6 +583,35 @@ def test_recorded_exception_keeps_the_class_name_when_the_class_is_unknown() -> 
     # A name that is not an exception class (here, a function in the module) is never instantiated.
     not_a_class = recorded_exception(failure("failure", "x"), web_search)
     assert isinstance(not_a_class, RecordedCallError)
+
+
+def test_the_recording_of_a_generator_is_blocked_instead_of_served(api: StubApi) -> None:
+    """Only the text "<generator object ...>" was recorded. The agent would read that, one letter at a time."""
+    ran = []
+
+    @gw.llm_call
+    def stream(question: str) -> Iterator[str]:
+        ran.append(question)
+        yield "answer"
+
+    @gw.llm_call
+    async def astream(question: str) -> AsyncIterator[str]:
+        ran.append(question)
+        yield "answer"
+
+    def agent(input: dict) -> None:
+        with gw.execution(input=input):
+            for function in (stream, astream):
+                with pytest.raises(gw.SandboxRecordingMissing, match="yields its results one by one"):
+                    function("q")
+
+    replay(
+        api,
+        claim([recorded(name, f"<generator {name}>", llm=True) for name in ("stream", "astream")]),
+        agent,
+    )
+    assert ran == []
+    assert steps(api) == [("stream", "blocked", "failed"), ("astream", "blocked", "failed")]
 
 
 def test_a_truncated_recording_is_blocked_instead_of_served(api: StubApi) -> None:
@@ -389,6 +722,37 @@ def test_an_agent_that_raises_does_not_stop_the_worker(
     assert any("the agent raised ValueError: still broken" in record.message for record in caplog.records)
 
 
+def test_an_agent_that_exits_ends_its_replay_and_not_the_worker(api: StubApi) -> None:
+    def agent(input: Any) -> None:
+        with gw.execution(input=input):
+            sys.exit("no configuration")
+
+    assert replay(api, claim([]), agent) == [RPL]
+    assert api.events()[-1]["type"] == "execution.failed"
+
+
+@pytest.mark.parametrize("answer", [b"<html>Bad gateway</html>", b"{}", b'{"items": ['])
+def test_the_worker_outlives_an_answer_it_cannot_read(
+    api: StubApi, monkeypatch: pytest.MonkeyPatch, answer: bytes
+) -> None:
+    """A proxy's page, or an answer that breaks off when the backend restarts."""
+    answers, urlopen = [answer], urllib.request.urlopen
+
+    def first_unreadable(request: Any, **options: Any) -> Any:
+        return io.BytesIO(answers.pop()) if answers else urlopen(request, **options)
+
+    def agent(input: Any) -> None:
+        raise KeyboardInterrupt  # what ends a worker
+
+    api.add_replay(claim([]), AGENT.slug)
+    worker = gw.ReplayWorker(api_url=api.url, api_key=API_KEY, timeout=2)
+    worker.register(AGENT, agent)
+    monkeypatch.setattr(urllib.request, "urlopen", first_unreadable)
+    with pytest.raises(KeyboardInterrupt):
+        worker.run_forever(poll_interval=0.01)
+    assert answers == []
+
+
 def test_the_worker_leaves_other_agents_replays_and_lost_claims_alone(api: StubApi) -> None:
     ran = []
     api.add_replay(claim([]), "someone-elses-agent")
@@ -411,6 +775,31 @@ def test_the_worker_leaves_other_agents_replays_and_lost_claims_alone(api: StubA
     api._read = claimed_meanwhile  # type: ignore[method-assign]
     assert worker.run_once() == []
     assert ran == [] and api.posts("/executions") == []
+
+
+def test_replays_that_nobody_runs_do_not_hide_the_ones_after_them(
+    api: StubApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def waiting(number: int) -> dict:
+        one = copy.deepcopy(claim([]))
+        original = one["bundle"]["original_execution"]
+        one["replay"]["id"] = f"rpl_{number:032x}"
+        one["replay"]["original_execution_id"] = original["id"] = f"exe_{number:032x}"
+        original["agent_id"] = f"agt_{number:032x}"
+        return one
+
+    for number in range(120):
+        api.add_replay(waiting(number), "nobody-runs-this")
+    api.add_replay(waiting(120), AGENT.slug)
+    reads, read = [], api._read
+    monkeypatch.setattr(api, "_read", lambda path: (reads.append(path), read(path))[1])
+
+    worker = gw.ReplayWorker(api_url=api.url, api_key=API_KEY, timeout=2)
+    worker.register(AGENT, lambda input: None)
+    assert worker.run_once() == [f"rpl_{120:032x}"]
+    reads.clear()
+    assert worker.run_once() == []
+    assert all(path.startswith("/replays?") for path in reads)  # it remembers whose replays they are
 
 
 def test_outside_a_worker_a_session_applies_to_the_next_execution_only(sdk: StubApi) -> None:

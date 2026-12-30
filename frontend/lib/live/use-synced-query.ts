@@ -65,6 +65,8 @@ export interface SyncedQuery<T> {
   onHint: () => void;
   /** Refetches at once, replacing a request on its way (it may hang, e.g. on a phone after a call). */
   reload: () => void;
+  /** Refetches without a hint, at most once per REFETCH_GAP_MS. A request on its way is left to finish. */
+  refresh: () => void;
 }
 
 export function useSyncedQuery<T>({ key, fetch, markOf, latest, ended }: SyncedQueryOptions<T>): SyncedQuery<T> {
@@ -114,5 +116,5 @@ export function useSyncedQuery<T>({ key, fetch, markOf, latest, ended }: SyncedQ
   }, [isBehind, refetch]);
   const reload = useCallback(() => void queryClient.invalidateQueries({ queryKey: key }), [queryClient, key]);
 
-  return { query, onHint, reload };
+  return { query, onHint, reload, refresh: refetch };
 }

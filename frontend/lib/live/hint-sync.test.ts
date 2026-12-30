@@ -104,6 +104,8 @@ describe("startHintSync", () => {
       expect(latest().closed).toBe(true);
       if (i < 2) vi.advanceTimersByTime(RECONNECT_MS);
     }
+    expect(modes).toEqual(["connecting"]); // no poll was answered yet
+    await vi.advanceTimersByTimeAsync(0);
     expect(modes.at(-1)).toBe("polling");
     expect(api.openStream).toHaveBeenCalledTimes(3);
   });
@@ -117,8 +119,9 @@ describe("startHintSync", () => {
     expect(api.openStream).toHaveBeenCalledTimes(3);
     expect(api.hint).not.toHaveBeenCalled();
     latest().handlers.onError?.();
-    expect(modes.at(-1)).toBe("polling");
     expect(api.hint).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(modes.at(-1)).toBe("polling");
 
     await vi.advanceTimersByTimeAsync(POLL_MS * 2);
     expect(api.hint).toHaveBeenCalledTimes(3);
@@ -173,6 +176,67 @@ describe("startHintSync", () => {
     api.hint.mockRejectedValueOnce(unauthorized());
     await vi.advanceTimersByTimeAsync(POLL_MS);
     expect(modes.at(-1)).toBe("revoked");
+  });
+
+  it("says offline, not polling, while polls get no answer, and polling once one does", async () => {
+    const { api, latest, modes } = setup();
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    api.hint.mockRejectedValue(new Error("offline"));
+    for (let i = 0; i < 3; i++) {
+      latest().handlers.onError?.();
+      await vi.advanceTimersByTimeAsync(RECONNECT_MS);
+    }
+    expect(modes).toEqual(["connecting", "live", "connecting", "offline"]);
+    api.hint.mockResolvedValue(hint());
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(modes.at(-1)).toBe("polling");
+    latest().handlers.onError?.();
+    await vi.advanceTimersByTimeAsync(STREAM_RETRY_MS);
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    expect(modes.at(-1)).toBe("live");
+  });
+
+  it("a lost network drops the stream and lets a poll decide at once", async () => {
+    const { api, latest, modes, sync } = setup();
+    api.hint.mockRejectedValue(new Error("offline"));
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    sync.connectionLost();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(modes).toEqual(["connecting", "live", "connecting", "offline"]);
+    // A server on this computer answers without a network.
+    api.hint.mockResolvedValue(hint());
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(modes.at(-1)).toBe("polling");
+    sync.resync();
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    expect(modes.at(-1)).toBe("live");
+  });
+
+  it("a poll that hung doesn't undo what a later one said, nor what the stream says", async () => {
+    const { api, latest, modes } = setup();
+    let failFirst!: (error: Error) => void;
+    let failLast!: (error: Error) => void;
+    const hanging = (keep: (reject: (error: Error) => void) => void) =>
+      new Promise<StreamHint>((_, reject) => keep(reject));
+    api.hint.mockImplementationOnce(() => hanging((reject) => (failFirst = reject)));
+    for (let i = 0; i < 3; i++) {
+      latest().handlers.onError?.();
+      if (i < 2) vi.advanceTimersByTime(RECONNECT_MS);
+    }
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(modes.at(-1)).toBe("polling");
+    failFirst(new Error("timeout"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(modes.at(-1)).toBe("polling");
+
+    // The stream is back while the newest poll still hangs.
+    await vi.advanceTimersByTimeAsync(STREAM_RETRY_MS - POLL_MS);
+    api.hint.mockImplementationOnce(() => hanging((reject) => (failLast = reject)));
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    failLast(new Error("timeout"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(modes.at(-1)).toBe("live");
   });
 
   it("resync reopens the stream at once and asks for a hint, even while waiting to reconnect", async () => {

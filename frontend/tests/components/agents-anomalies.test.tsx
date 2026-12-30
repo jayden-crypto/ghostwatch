@@ -5,6 +5,8 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/errors";
+import { expectedEffects } from "@/lib/expected";
+import type { AnomalyType, Severity } from "@/lib/api/types";
 import { formatRelative } from "@/lib/format";
 import { createMockApi, type MockState } from "@/lib/api/mock";
 import { fixtures } from "@/mocks/fixtures";
@@ -57,8 +59,9 @@ describe("AnomalyCard", () => {
   });
 
   it.each([
-    ["open", ["Acknowledge", "Resolve"]],
-    ["acknowledged", ["Resolve", "Reopen"]],
+    ["open", ["Acknowledge", "Mark as expected…", "Resolve"]],
+    ["acknowledged", ["Mark as expected…", "Resolve", "Reopen"]],
+    ["expected", ["Reopen"]],
     ["resolved", ["Reopen"]],
   ] as const)("offers the right actions for a %s anomaly", (status, labels) => {
     wrap(<AnomalyCard anomaly={{ ...ghost, status }} />);
@@ -75,6 +78,65 @@ describe("AnomalyCard", () => {
     mock = { ...mock, updateAnomaly: async () => Promise.reject(new ApiError("not_found", "PATCH /anomalies is not available.", 404)) };
     await user.click(screen.getByRole("button", { name: "Resolve" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The status could not be changed: PATCH /anomalies is not available.");
+  });
+});
+
+describe("Mark as expected", () => {
+  const spike = { ...ghost, type: "duration_spike", severity: "medium" } as const;
+
+  it("says what it changes, in visible text, before anything is changed", async () => {
+    const user = userEvent.setup();
+    wrap(<AnomalyCard anomaly={spike} />);
+    const opener = screen.getByRole("button", { name: "Mark as expected…" });
+    expect(opener).toHaveAttribute("aria-expanded", "false");
+    await user.click(opener);
+    expect(opener).toHaveAttribute("aria-expanded", "true");
+    const explanation = screen.getByRole("region", { name: "What marking this as expected changes" });
+    expect(explanation).toHaveTextContent(`This says it is normal for ${ghost.agent_name} from now on.`);
+    expect(explanation).toHaveTextContent("flagged only above at least 1.5 times the time this run took");
+    expect((await mock.getAnomaly(ghost.id)).status).toBe("open");
+
+    await user.click(within(explanation).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("region", { name: "What marking this as expected changes" })).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+    expect((await mock.getAnomaly(ghost.id)).status).toBe("open");
+
+    await user.click(opener);
+    await user.click(screen.getByRole("button", { name: "Mark as expected" }));
+    await waitFor(async () => expect((await mock.getAnomaly(ghost.id)).status).toBe("expected"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "What marking this as expected changes" })).not.toBeInTheDocument());
+  });
+
+  it("isn't offered while the run is going, and says why", async () => {
+    const [running] = (await mock.listExecutions({ status: ["running"] })).items;
+    wrap(<AnomalyCard anomaly={{ ...ghost, execution_id: running.id }} />);
+    expect(await screen.findByText("The run is still going. This can be marked as expected once it has ended.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark as expected/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
+  });
+
+  it("shows the API's refusal, and keeps the explanation open", async () => {
+    const user = userEvent.setup();
+    mock = { ...mock, updateAnomaly: async () => Promise.reject(new ApiError("conflict", "The execution is still running.", 409)) };
+    wrap(<AnomalyCard anomaly={ghost} />);
+    await user.click(screen.getByRole("button", { name: "Mark as expected…" }));
+    await user.click(screen.getByRole("button", { name: "Mark as expected" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The status could not be changed: The execution is still running.");
+    expect(screen.getByRole("region", { name: "What marking this as expected changes" })).toBeInTheDocument();
+  });
+
+  it("says something true for each type and severity", () => {
+    const text = (type: AnomalyType, severity: Severity = "high") => expectedEffects({ type, severity }).join(" ");
+    expect(text("unexpected_pattern")).toContain("The tools this run used are known from then on");
+    expect(text("token_spike")).toContain("1.5 times the tokens this run used");
+    expect(text("repeated_step")).toContain("may_repeat=True");
+    for (const type of ["ghost_completion", "repeated_tool_failure", "excessive_retries", "run_limit_exceeded"] as const) {
+      expect(text(type)).toContain("A later run with the same problem is still flagged.");
+    }
+    // Only medium and above keep a run out of the baseline; and nothing says that it counts "again".
+    expect(text("unexpected_pattern", "low")).toContain("doesn't keep a run out of the agent's baseline");
+    expect(text("duration_spike", "medium")).toContain("no longer keeps the run out");
+    expect(text("duration_spike", "medium")).not.toMatch(/counts .*again/);
   });
 });
 

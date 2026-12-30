@@ -24,3 +24,26 @@ test("falls back to polling when the stream will not open", async ({ page }) => 
   await expect(page.getByTestId("sync-badge")).toHaveText("Polling");
   await expect(page.getByRole("tree", { name: "Execution steps" }).getByRole("treeitem").first()).toBeVisible();
 });
+
+test("the steps can be reached, opened and closed with the keyboard alone", async ({ page }) => {
+  await page.goto("/live");
+  const tree = page.getByRole("tree", { name: "Execution steps" });
+  const rows = tree.getByRole("treeitem");
+  await expect(rows.first()).toBeVisible();
+  for (let presses = 0; presses < 30 && !(await tree.evaluate((element) => element === document.activeElement)); presses++) await page.keyboard.press("Tab");
+  await expect(tree).toBeFocused();
+
+  await page.keyboard.press("ArrowDown");
+  await expect(tree).toHaveAttribute("aria-activedescendant", (await rows.first().getAttribute("id"))!);
+  await expect(page.getByTestId("step-inspector")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("step-inspector")).toHaveAccessibleName(/^Step /);
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+
+  // The inspector follows the cursor, and the tree keeps the focus.
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("step-inspector")).toHaveCount(0);
+  await expect(tree).toBeFocused();
+});

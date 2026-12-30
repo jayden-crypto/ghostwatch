@@ -83,7 +83,7 @@ def demo(live_api: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNames
     monkeypatch.setattr(importlib.import_module("ghostwatch.control"), "POLL_INTERVAL", 0.05)
     monkeypatch.setattr(desk.orders, "latency", 0.0)
     monkeypatch.setattr(desk.llm, "latency", 0.0)
-    desk.orders.refunded.clear()
+    desk.orders.bookings.clear()
     gw.init(
         agent=desk.AGENT, api_url=live_api, api_key=get_settings().ghostwatch_api_key, flush_interval=0.05
     )
@@ -195,8 +195,9 @@ def test_no_refund_is_paid_while_a_pause_is_unresolved(
     assert trace.execution.status == "completed"
     blocked = [step for step in trace.steps if step.name == "issue_refund" and step.status == "failed"]
     assert [step.error.type for step in blocked] == ["SideEffectBlocked"] * 4
-    # To the rules these are four failed calls of one tool in a row, and they say so.
-    assert {anomaly.type for anomaly in trace.anomalies} == {"repeated_tool_failure", "excessive_retries"}
+    # The pause did its job: these are no failures of the tool, and no retries.
+    assert [step.attempt for step in blocked] == [1] * 4
+    assert trace.anomalies == []
 
 
 # -- with a local model --------------------------------------------------------------------------

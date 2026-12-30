@@ -38,10 +38,12 @@ export const ANOMALY_TYPES = [
   "ghost_completion",
   "stale_execution",
   "unexpected_pattern",
+  "repeated_step",
+  "run_limit_exceeded",
 ] as const;
 export type AnomalyType = (typeof ANOMALY_TYPES)[number];
 
-export const ANOMALY_STATUSES = ["open", "acknowledged", "resolved"] as const;
+export const ANOMALY_STATUSES = ["open", "acknowledged", "expected", "resolved"] as const;
 export type AnomalyStatus = (typeof ANOMALY_STATUSES)[number];
 
 export const AGENT_HEALTHS = ["healthy", "degraded", "failing", "idle"] as const;
@@ -59,7 +61,7 @@ export type InvestigationProvider = (typeof INVESTIGATION_PROVIDERS)[number];
 export const CONFIDENCES = ["low", "medium", "high"] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
 
-export const ROOT_CAUSE_STATUSES = ["confirmed", "probable", "insufficient_evidence"] as const;
+export const ROOT_CAUSE_STATUSES = ["confirmed", "probable", "insufficient_evidence", "no_problem_found"] as const;
 export type RootCauseStatus = (typeof ROOT_CAUSE_STATUSES)[number];
 
 export const EVIDENCE_KINDS = ["step", "event", "metric", "baseline", "execution", "anomaly", "intervention"] as const;
@@ -244,7 +246,7 @@ export interface ExecutionConfig {
   params: { [k: string]: Json };
   expected_steps: string[] | null;
   timeout_ms: number | null;
-  /** Free-form extras are allowed. */
+  /** Free-form extras are allowed. `limits` is only there if the run declared some: `max_steps`, `max_tokens`, `max_duration_ms`. */
   [k: string]: Json;
 }
 

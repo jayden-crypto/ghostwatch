@@ -29,6 +29,9 @@ const chunksOf = async (browser: Browser, path: string) => {
     if (url.pathname.startsWith("/_next/static/chunks/") && url.pathname.endsWith(".js")) seen.add(url.pathname);
   });
   await page.goto(path);
+  // The network can be idle before a slow page asks for its data's script. That script then looked like the agent
+  // page's own, and the test blocked it for the list as well (2026-12-30, 1 of 3 runs with 8 workers).
+  await expect(page.locator("main")).toContainText(agent.name, { timeout: 30_000 });
   await page.waitForLoadState("networkidle");
   await context.close();
   return seen;
@@ -84,7 +87,11 @@ test("a slow page script is not a failed one", async ({ browser, page }) => {
 test("a failed script that only another page needs doesn't mark a page that loaded", async ({ browser, page }) => {
   // The agents list prefetches the agent page's scripts for its links. One failing must not say this page
   // didn't load (seen by Jayden on 2026-12-26 in 53 of 113 tries).
-  const mine = await ownChunks(browser);
+  // Never block a script that the list needs itself. `/executions` loads one of those only as a prefetch, so
+  // it was taken for the agent page's own if that came late (CI, 2026-12-29: the list stayed empty).
+  const list = await (await page.request.get("/agents")).text();
+  const mine = (await ownChunks(browser)).filter((chunk) => !list.includes(chunk));
+  expect(mine.length).toBeGreaterThan(0);
   const blocked: string[] = [];
   await page.route(
     (url) => mine.includes(url.pathname),
@@ -94,7 +101,7 @@ test("a failed script that only another page needs doesn't mark a page that load
     },
   );
   await page.goto("/agents");
-  await expect(page.locator("main")).toContainText(agent.name);
+  await expect(page.locator("main")).toContainText(agent.name, { timeout: 30_000 }); // its data's script can take over 5 s
   await expect.poll(() => blocked.length, { timeout: 30_000 }).toBeGreaterThan(0);
   await page.waitForLoadState("networkidle");
   await expect(notice(page)).toBeHidden();

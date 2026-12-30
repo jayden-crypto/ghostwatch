@@ -17,6 +17,7 @@ from app.schemas.run_control import CommandBatch, Intervention, InterventionCrea
 from app.schemas.run_control import RunControl as RunControlSchema
 from app.services import control as service
 from app.services import ingest
+from app.services.anomaly.baseline import load_uncounted_time
 from app.sweeper import sweep_stale_executions
 from app.timeutil import utcnow
 from tests import events as ev
@@ -216,6 +217,23 @@ def test_transitions(run: Run, action: str, allowed_from: set[str], after: str |
     else:
         assert refused(run.ask, action, text) == (409, "invalid_control_transition")
         assert (run.control.state, run.trail) == (state, [])
+
+
+def test_a_hold_longer_than_an_integer_column_counts(run: Run) -> None:
+    """25 days, which is above 2^31 ms. It ended before the first step, so it is not a wait for people too."""
+    days = 25 * 24 * 3_600_000
+    run.execution.started_at = T0 - timedelta(milliseconds=days + 500)
+    pause, resume = run.ask("pause"), run.ask("resume")
+    run.send(
+        ev.control_paused(1, pause.id, -days),
+        ev.control(2, "resumed", 0, intervention_id=resume.id, paused_ms=days),
+        ev.step_started(3, step := ev.new_step_id(), 100),
+        ev.step_completed(4, step, 200),
+        ev.execution_completed(5, 300),
+    )
+    assert run.control.paused_ms == days
+    uncounted = load_uncounted_time(run.session, run.execution)
+    assert (uncounted.paused_ms, uncounted.wait_ms) == (days, 600)
 
 
 def test_who_may_ask_and_when(run: Run, db_session: Session) -> None:
@@ -489,7 +507,7 @@ def test_waiting_for_people_to_join_is_not_the_agents_own_time(run: Run, wait_ms
     assert ("duration_spike" in raised) == spike
     if spike:
         anomaly = raised["duration_spike"]
-        assert anomaly.rule_id == "duration_spike.v3"
+        assert anomaly.rule_id == "duration_spike.v4"
         assert anomaly.explanation.startswith(
             f"Execution took 10,000 ms, of which {wait_ms:,} ms were before its first step and are not counted. "
             "Baseline median"
@@ -572,7 +590,7 @@ def test_an_investigation_compares_the_same_time_as_the_rule(run: Run) -> None:
     (fact,) = [fact for fact in facts.facts if fact["id"] == facts.ids["baseline"]]
     assert fact["statement"].startswith(
         "This execution took 10000 ms over 2 steps, or 5000 ms without pauses and the time before its first "
-        "step. Over the last 5 completed runs of"
+        "step. Over the 5 completed runs of"
     )
     observed = fact["evidence"][0]["observed"]
     assert (observed["duration_ms"], observed["paused_ms"], observed["wait_ms"]) == (10_000, 2000, 3000)
@@ -727,4 +745,4 @@ def test_an_investigation_lists_what_people_did(run: Run) -> None:
         (resume.id, "confirmed", None),
         (late.id, "not_applied", "Post it in the support channel as well."),
     ]
-    assert (report.root_cause.status, report.hypotheses) == ("insufficient_evidence", [])
+    assert (report.root_cause.status, report.hypotheses) == ("no_problem_found", [])

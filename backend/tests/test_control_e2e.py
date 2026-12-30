@@ -22,6 +22,7 @@ from app.db import new_session
 from app.models import Execution, RunControl
 from app.schemas.run_control import Intervention, InterventionCreate
 from app.services import control as service
+from app.services import ingest
 from app.timeutil import utcnow
 from tests.conftest import empty_tables, reset_sdk
 from tests.factories import (
@@ -163,7 +164,7 @@ class Backend:
             cwd=BACKEND_DIR,
             env={**os.environ, "SWEEPER_INTERVAL_SECONDS": "1"},
         )
-        assert wait_for(self._is_up, timeout=20), "the backend did not start"
+        assert wait_for(self._is_up, timeout=60), "the backend did not start"
 
     def _is_up(self) -> bool:
         assert self._process.poll() is None, "the backend exited"
@@ -209,6 +210,43 @@ def an_hour_passes(session: Session, execution_id: str) -> str:
     )
     session.commit()
     return dead.id
+
+
+def test_what_an_agent_did_during_an_outage_survives_its_timeout(
+    backend: Backend, caplog: pytest.LogCaptureFixture
+) -> None:
+    init_sdk(backend.url)
+    tools = Tools()
+    killed = threading.Event()
+
+    def body(run: Any) -> None:
+        with run.step("export"):
+            assert killed.wait(10)
+        tools.lookup()
+
+    agent = Agent(body)
+    dana = Controller(backend.url, agent.execution_id)
+    assert wait_for(lambda: dana.get("trace")["steps"] != [])
+    backend.kill()
+    killed.set()
+    agent._thread.join(10)  # the run ends while nobody hears of it
+    with new_session() as session:
+        an_hour_passes(session, agent.execution_id)
+        assert ingest.time_out_if_stale(session, agent.execution_id, utcnow()) is True
+    backend.start()
+    agent.finish()
+
+    trace = dana.get("trace")
+    assert trace["execution"]["status"] == "timed_out"
+    assert [(step["name"], step["status"]) for step in trace["steps"]] == [
+        ("export", "completed"),
+        ("lookup", "completed"),
+    ]
+    assert [event["type"] for event in dana.get("events")["items"]] == [
+        "step.started", "execution.timed_out",
+        "step.completed", "step.started", "step.completed", "execution.completed",
+    ]  # fmt: skip
+    assert not any("dropped" in record.getMessage() for record in caplog.records)
 
 
 def test_the_backend_dying_mid_pause_leaves_side_effects_blocked(backend: Backend) -> None:

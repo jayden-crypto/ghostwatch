@@ -2,7 +2,7 @@
  * Share links on the dashboard (contract §14, plan A1): what state a link is in, and what to say when
  * the API refuses to create one. The server decides every rule; this only names its answers.
  */
-import { errorMessage, isApiError } from "@/lib/api/errors";
+import { errorMessage, fieldProblem, isApiError } from "@/lib/api/errors";
 import type { ShareLink, ShareRole } from "@/lib/api/types";
 
 /** How many links the dialog asks for at once. */
@@ -27,7 +27,7 @@ export interface CreateRefusal {
 
 export function createRefusalOf(error: unknown): CreateRefusal {
   const code = isApiError(error) ? `${error.code} · HTTP ${error.status}` : null;
-  const detail = errorMessage(error);
+  const detail = fieldProblem(error, "label") ?? errorMessage(error);
   if (!isApiError(error)) return { title: "The link could not be created", detail, code };
   switch (error.code) {
     case "run_not_controllable":

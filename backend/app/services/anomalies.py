@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import models
-from app.errors import not_found
+from app.errors import ApiError, not_found
 from app.schemas.anomalies import Anomaly
 from app.schemas.common import Page
 from app.schemas.enums import AnomalyStatus, AnomalyType, Severity
@@ -24,8 +24,20 @@ def get_anomaly(session: Session, anomaly_id: str) -> models.Anomaly:
 
 
 def set_status(session: Session, anomaly_id: str, status: AnomalyStatus) -> models.Anomaly:
-    """Triage an anomaly. Any status may follow any other, so a resolved anomaly can be reopened."""
+    """Triage an anomaly. Any status may follow any other, so a resolved anomaly can be reopened.
+
+    `expected` makes the run part of what is normal for the agent, with everything it did. So the run has to be
+    over: otherwise it could still do something that nobody has looked at.
+    """
     anomaly = get_anomaly(session, anomaly_id)
+    if status == "expected" and anomaly.execution_id is not None:
+        execution = session.get(models.Execution, anomaly.execution_id)
+        if execution.status == "running":
+            raise ApiError(
+                409,
+                "conflict",
+                "The execution is still running. Its anomalies can be marked as expected once it has ended.",
+            )
     anomaly.status = status
     session.commit()
     return anomaly

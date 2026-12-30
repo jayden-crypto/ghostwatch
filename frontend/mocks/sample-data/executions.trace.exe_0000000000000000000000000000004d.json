@@ -1,0 +1,162 @@
+{
+  "execution": {
+    "id": "exe_0000000000000000000000000000004d",
+    "agent_id": "agt_00000000000000000000000000000002",
+    "agent_name": "Invoice Processor",
+    "status": "completed",
+    "started_at": "2026-11-14T18:20:00.000Z",
+    "ended_at": "2026-11-14T18:20:00.416Z",
+    "duration_ms": 416,
+    "step_count": 3,
+    "tokens_total": null,
+    "cost_usd": null,
+    "anomaly_count": 1,
+    "has_investigation": true,
+    "replay_of": null,
+    "error": null,
+    "input": {
+      "invoice": "INV-3107"
+    },
+    "output": {
+      "submitted": true
+    },
+    "config": {
+      "model": null,
+      "params": {},
+      "expected_steps": [
+        "extract_fields",
+        "submit_invoice"
+      ],
+      "timeout_ms": null
+    },
+    "tokens_input": null,
+    "tokens_output": null,
+    "tags": [
+      "demo"
+    ],
+    "replay_ids": []
+  },
+  "steps": [
+    {
+      "id": "stp_00000000000000000000000000004d01",
+      "execution_id": "exe_0000000000000000000000000000004d",
+      "parent_step_id": null,
+      "ordinal": 1,
+      "depth": 0,
+      "name": "extract_fields",
+      "type": "custom",
+      "status": "completed",
+      "started_at": "2026-11-14T18:20:00.001Z",
+      "ended_at": "2026-11-14T18:20:00.107Z",
+      "duration_ms": 106,
+      "offset_ms": 1,
+      "input": {
+        "invoice": "INV-3107"
+      },
+      "output": {
+        "id": "INV-3107",
+        "total": 120
+      },
+      "error": null,
+      "tool_name": null,
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {}
+    },
+    {
+      "id": "stp_00000000000000000000000000004d02",
+      "execution_id": "exe_0000000000000000000000000000004d",
+      "parent_step_id": null,
+      "ordinal": 2,
+      "depth": 0,
+      "name": "submit_invoice",
+      "type": "tool_call",
+      "status": "completed",
+      "started_at": "2026-11-14T18:20:00.107Z",
+      "ended_at": "2026-11-14T18:20:00.310Z",
+      "duration_ms": 203,
+      "offset_ms": 107,
+      "input": {
+        "invoice": {
+          "id": "INV-3107",
+          "total": 120
+        }
+      },
+      "output": {
+        "submitted": "INV-3107"
+      },
+      "error": null,
+      "tool_name": "submit_invoice",
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {
+        "side_effects": true
+      }
+    },
+    {
+      "id": "stp_00000000000000000000000000004d03",
+      "execution_id": "exe_0000000000000000000000000000004d",
+      "parent_step_id": null,
+      "ordinal": 3,
+      "depth": 0,
+      "name": "email_receipt",
+      "type": "tool_call",
+      "status": "completed",
+      "started_at": "2026-11-14T18:20:00.310Z",
+      "ended_at": "2026-11-14T18:20:00.416Z",
+      "duration_ms": 106,
+      "offset_ms": 310,
+      "input": {
+        "invoice": {
+          "id": "INV-3107",
+          "total": 120
+        }
+      },
+      "output": {
+        "sent_to": "accounts@example.com"
+      },
+      "error": null,
+      "tool_name": "email_receipt",
+      "model": null,
+      "tokens_input": null,
+      "tokens_output": null,
+      "attempt": 1,
+      "metadata": {
+        "side_effects": true
+      }
+    }
+  ],
+  "anomalies": [
+    {
+      "id": "anm_00000000000000000000000000000011",
+      "type": "unexpected_pattern",
+      "severity": "high",
+      "status": "expected",
+      "agent_id": "agt_00000000000000000000000000000002",
+      "agent_name": "Invoice Processor",
+      "execution_id": "exe_0000000000000000000000000000004d",
+      "detected_at": "2026-11-14T18:20:00.466Z",
+      "rule_id": "unexpected_pattern.v3",
+      "title": "New tool in this run: email_receipt",
+      "explanation": "Compared with the 6 completed runs of invoice-processor in its baseline, it called 1 tool never seen in the baseline: email_receipt (baseline tools: submit_invoice). Rule fires on a tool never seen in the baseline, on step_count above 2× the baseline maximum and, from 10 baseline runs on, on a missing step that completed in all of them. Severity is high because no earlier normal run used email_receipt, and nothing declares it free of side effects. Mark this as expected if the agent is meant to use it.",
+      "evidence": [
+        {
+          "kind": "step",
+          "label": "Step 3 email_receipt calls a tool not seen in the baseline",
+          "ref_id": "stp_00000000000000000000000000004d03",
+          "field": "tool_name",
+          "observed": "email_receipt",
+          "expected": [
+            "submit_invoice"
+          ],
+          "excerpt": null
+        }
+      ]
+    }
+  ],
+  "event_count": 7
+}

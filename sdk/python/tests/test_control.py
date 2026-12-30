@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +90,8 @@ def live(api: StubApi) -> StubApi:
     return api
 
 
-def init(url: str, timeout: float = 2.0) -> None:
+def init(url: str, timeout: float = 10.0) -> None:
+    """The timeout is long because the stub, unlike the real server, keeps a batch twice if it is sent again."""
     gw.init(agent=AGENT, api_url=url, api_key=API_KEY, flush_interval=0.02, timeout=timeout)
 
 
@@ -263,6 +266,41 @@ def test_threads_of_one_run_share_one_hold(live: StubApi, tools: Tools) -> None:
     assert control_events(live.events()) == ["paused", "resumed"]
 
 
+def test_a_pause_that_is_lost_blocks_tools_called_from_a_pool(live: StubApi, tools: Tools) -> None:
+    with (
+        gw.execution(controllable=True, max_pause_s=0.2, unreachable_s=FOREVER) as run,
+        ThreadPoolExecutor(2) as pool,  # its threads are not told which run they work for
+    ):
+        live.command("pause")
+        polled(live)
+        lookup, refund = pool.submit(tools.lookup), pool.submit(tools.refund)
+        assert isinstance(refund.exception(5), gw.SideEffectBlocked)
+        assert lookup.result(5) == "found"
+        assert refund.exception().execution_id == run.id
+    assert tools.calls == ["lookup"]
+    assert gw.flush() is True
+    assert control_events(live.events()) == ["paused", "pause_expired"]
+
+
+def test_a_pause_that_is_lost_blocks_async_tools(live: StubApi) -> None:
+    ran = []
+
+    @gw.tool
+    async def refund() -> None:
+        ran.append("refund")
+
+    async def agent() -> None:
+        with gw.execution(controllable=True, max_pause_s=0.2, unreachable_s=FOREVER):
+            call = refund()  # made before the pause, but it only starts when it is awaited
+            live.command("pause")
+            polled(live)
+            with pytest.raises(gw.SideEffectBlocked):
+                await call
+
+    asyncio.run(agent())
+    assert ran == []
+
+
 def test_a_run_that_ends_during_a_hold_releases_its_other_threads(live: StubApi, tools: Tools) -> None:
     outcomes: list[Any] = []
 
@@ -353,6 +391,33 @@ def test_an_expired_pause_blocks_side_effects_and_nothing_else(live: StubApi, to
     assert 200 <= expired["payload"]["paused_ms"] < 2000
     (resumed,) = of_type(events, "control.resumed")
     assert resumed["payload"] == {"intervention_id": resume_id, "paused_ms": 0}  # that hold was closed
+
+
+def test_a_blocked_call_is_not_an_attempt(live: StubApi) -> None:
+    """The tool never ran. The next real call goes on counting where the last real one stopped."""
+    works = False
+
+    @gw.tool
+    def charge() -> str:
+        if not works:
+            raise RuntimeError("declined")
+        return "charged"
+
+    with gw.execution(controllable=True, max_pause_s=0.2, unreachable_s=FOREVER):
+        with pytest.raises(RuntimeError):
+            charge()
+        live.command("pause")
+        polled(live)
+        for _ in range(2):
+            with pytest.raises(gw.SideEffectBlocked):
+                charge()
+        live.command("resume")
+        assert seen(live, "control.resumed")
+        works = True
+        charge()
+    assert gw.flush() is True
+    started = [event["payload"]["attempt"] for event in of_type(live.events(), "step.started")]
+    assert started == [1, 2, 2, 2]
 
 
 @pytest.mark.parametrize("status", [503, 401, 404])
@@ -482,12 +547,13 @@ def test_a_recording_that_was_given_up_on_does_not_lift_the_pause(live: StubApi,
 # -- evidence during an outage ---------------------------------------------------------------------
 
 
-def test_a_controllable_run_is_retried_past_the_usual_limit(live: StubApi, tools: Tools) -> None:
+def test_a_controllable_run_is_retried_past_the_usual_limit(
+    live: StubApi, tools: Tools, quick_retries: None
+) -> None:
     live.outage = 503
     with gw.execution(controllable=True) as run:
         tools.refund()  # not paused, so an unreachable Ghostwatch changes nothing for the agent
-        for _ in range(client.MAX_ATTEMPTS * 2):
-            assert gw.flush(timeout=0.5) is False
+        assert wait_for(lambda: gw._sdk.transport._states[0].failed_sends > client.MAX_ATTEMPTS)
         with run.step("later"):
             pass
     live.outage = None
@@ -495,12 +561,11 @@ def test_a_controllable_run_is_retried_past_the_usual_limit(live: StubApi, tools
     assert [event["seq"] for event in live.events()] == [1, 2, 3, 4, 5]
 
 
-def test_an_ordinary_run_is_still_given_up_on(live: StubApi, tools: Tools) -> None:
+def test_an_ordinary_run_is_still_given_up_on(live: StubApi, tools: Tools, quick_retries: None) -> None:
     live.outage = 503
     with gw.execution():
         tools.refund()
-    for _ in range(client.MAX_ATTEMPTS):
-        gw.flush(timeout=0.5)
+    assert wait_for(lambda: gw._sdk.transport.pending_count() == 0)
     live.outage = None
     assert gw.flush() is True
     assert live.events() == []

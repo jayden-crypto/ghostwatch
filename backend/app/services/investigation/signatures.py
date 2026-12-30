@@ -9,8 +9,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.models import Step
+from app.services.anomaly.blocked import is_blocked
+from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from app.services.investigation.context import InvestigationContext
-from app.services.investigation.facts import FactSet, error_text, step_label
+from app.services.investigation.facts import MAX_EVIDENCE_PER_FACT, FactSet, error_text, step_label
 
 
 @dataclass(frozen=True)
@@ -55,49 +57,62 @@ def missing_key_in_upstream_output(context: InvestigationContext, facts: FactSet
     return SignatureMatch(
         signature="missing_key_in_upstream_output",
         statement=(
-            f"{step_label(step)} read the key {key!r}, which the output of {step_label(upstream)} "
-            f"(tool {upstream.tool_name}) does not contain. That output's keys are: {keys}."
+            f"{step_label(step)} failed because the key {key!r} was missing. The output of the last completed "
+            f"tool call before it, {step_label(upstream)} (tool {upstream.tool_name}), has no such key. Its keys are: {keys}."
         ),
         reasoning=(
             f"Signature missing_key_in_upstream_output: the failing step raised KeyError for {key!r} and the "
-            f"nearest preceding tool output has no key {key!r}. Both conditions are read directly from the "
-            "recorded step error and the recorded tool output."
+            f"output of the last completed tool call before it has no key {key!r}. Both conditions are read directly from the "
+            "recorded step error and the recorded tool output. They do not show that the step read this output, "
+            "or whether the output ever had the key."
         ),
         supporting_fact_ids=facts.cite("failing_step", f"output:{upstream.id}"),
         step_ids=[upstream.id, step.id],
         action=(
-            f"Make {step.name} handle the response shape {upstream.tool_name} now returns (keys: {keys}), "
-            f"or pin the response format of {upstream.tool_name}."
+            f"Check where {step.name} reads the key {key!r}. If it is in the output of {upstream.tool_name} "
+            f"(keys: {keys}), make {step.name} handle that shape, or pin the response format of "
+            f"{upstream.tool_name}."
         ),
-        rationale=f"{step.name} indexes the key {key!r} directly, and the tool's output no longer has it.",
+        rationale=(
+            f"{step.name} needed the key {key!r}, and the recorded output of {upstream.tool_name} does not have it."
+        ),
     )
 
 
 def retry_exhaustion(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
-    """The final attempt of a retried step failed, and the execution failed."""
+    """The final attempt of a retried step failed, and the execution failed.
+
+    Only the attempts since the step last completed count: an agent that works through a list calls the same
+    tool for every item.
+    """
     step = facts.failing_step
     if step is None or step.status != "failed" or step.attempt < 2 or context.execution.status != "failed":
         return None
-    attempts = [s for s in context.steps if s.name == step.name]
-    if attempts[-1] is not step or any(s.status == "completed" for s in attempts):
+    if is_blocked(step):
+        return None  # a pause refused the call, so this attempt never ran
+    calls = [s for s in context.steps if s.name == step.name and not is_blocked(s)]
+    last_completed = max((i for i, s in enumerate(calls) if s.status == "completed"), default=-1)
+    attempts = calls[last_completed + 1 :]
+    if len(attempts) < 2 or attempts[-1] is not step:
         return None
+    since = " since it last completed" if last_completed >= 0 else ""
     return SignatureMatch(
         signature="retry_exhaustion",
         statement=(
-            f"{step.name} failed on all {len(attempts)} attempts; the last one ({step_label(step)}) failed "
+            f"{step.name} failed on all {len(attempts)} attempts{since}; the last one ({step_label(step)}) failed "
             f"with {error_text(step.error)}, and the execution failed."
         ),
         reasoning=(
-            f"Signature retry_exhaustion: the step was retried, no attempt completed, and the final attempt "
+            f"Signature retry_exhaustion: the step was retried, no attempt{since} completed, and the final attempt "
             f"(attempt {step.attempt}) failed. The attempt history is read from the recorded steps."
         ),
         supporting_fact_ids=facts.cite(f"retry:{step.name}", "failing_step"),
-        step_ids=[s.id for s in attempts],
+        step_ids=[s.id for s in attempts[-MAX_EVIDENCE_PER_FACT:]],
         action=(
             f"Find out why {step.name} keeps failing before raising its retry budget; "
             "add backoff between attempts."
         ),
-        rationale=f"Every one of the {len(attempts)} attempts failed, so retrying alone did not help.",
+        rationale=f"Every one of the {len(attempts)} attempts{since} failed, so retrying alone did not help.",
     )
 
 
@@ -140,28 +155,79 @@ def tool_http_error(context: InvestigationContext, facts: FactSet) -> SignatureM
     )
 
 
+def stuck_in_loop(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
+    """The run failed or timed out while it was still repeating one step with the same input."""
+    loop = context.loop
+    if loop is None:
+        return None
+    ended = "failed" if context.execution.status == "failed" else "timed out"
+    last = next(step for step in context.steps if step.id == loop.last_id)
+    declare, failure = "", ""
+    if last.status == "failed":
+        failure = f" The last of them failed with {error_text(last.error)}."
+    elif last.tool_name:
+        declare = f" If {loop.name} is meant to be called again and again, declare it with may_repeat=True."
+    return SignatureMatch(
+        signature="stuck_in_loop",
+        statement=(
+            f"The run was repeating {loop.name} when it {ended}: {loop.count} times with the same input, from "
+            f"step {loop.first_ordinal} to step {loop.last_ordinal}, with no new tool call in between."
+        ),
+        reasoning=(
+            "Signature stuck_in_loop: the same step with the same input ran at least "
+            f"{REPEATED_STEP_LIMIT} times since the run's last new tool call, and the run was still doing so "
+            "at its end. The count is read from the recorded steps. It does not show why the agent repeated "
+            "itself."
+        ),
+        supporting_fact_ids=facts.cite("loop", "anomaly:repeated_step"),
+        step_ids=[loop.first_id, loop.last_id],
+        action=(
+            f"Make the agent stop, or do something else, when {loop.name} gets the same input again and "
+            f"again.{declare}"
+        ),
+        rationale=(
+            f"{loop.name} ran {loop.count} times with the same input, and the run called no new tool in "
+            f"between.{failure}"
+        ),
+    )
+
+
 def timeout_in_step(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
     """The execution timed out while a step was still running."""
     step = facts.failing_step
     if context.execution.status != "timed_out" or step is None or step.status != "running":
         return None
+    later = context.late.ended.get(step.id) if context.late else None
+    action = (
+        f"If {step.name} can take this long, raise the run's config.timeout_ms. If not, give it a timeout of "
+        "its own, so that it fails with an error."
+    )
+    rationale = (
+        f"{step.name} had started and reported nothing more by then. That does not show whether it was stuck "
+        "or only slow."
+    )
+    if later is not None:
+        rationale = (
+            f"{step.name} {later.status} {later.duration_ms} ms after it had started, and Ghostwatch heard of "
+            "it only after the timeout."
+        )
+        if later.status == "completed":
+            rationale += " So it was not stuck: it was slow, or its report was."
+        else:  # it may have been stuck until something else ended it
+            action = f"Find out why {step.name} failed: {error_text(later.error)}."
     return SignatureMatch(
         signature="timeout_in_step",
-        statement=f"{step_label(step)} had not finished when the execution timed out.",
+        statement=f"{step_label(step)} had not reported its end when the execution timed out.",
         reasoning=(
-            "Signature timeout_in_step: the execution's status is timed_out and a step that had started "
-            "has no completion or failure event."
+            "Signature timeout_in_step: the execution's status is timed_out, and at the timeout a step that "
+            "had started had no completion or failure event."
         ),
-        supporting_fact_ids=facts.cite("failing_step", "anomaly:stale_execution"),
+        supporting_fact_ids=facts.cite(
+            "failing_step", "anomaly:stale_execution", *(["late_report"] if later else [])
+        ),
         step_ids=[step.id],
-        action=(
-            f"If {step.name} can take this long, raise the run's config.timeout_ms. If not, give it a "
-            "timeout of its own, so that it fails with an error."
-        ),
-        rationale=(
-            f"{step.name} had started and reported nothing more by then. That does not show whether it was "
-            "stuck or only slow."
-        ),
+        action=action,
+        rationale=rationale,
     )
 
 
@@ -200,6 +266,7 @@ SIGNATURES: tuple[Callable[[InvestigationContext, FactSet], SignatureMatch | Non
     missing_key_in_upstream_output,
     retry_exhaustion,
     tool_http_error,
+    stuck_in_loop,
     timeout_in_step,
     ghost_completion,
 )

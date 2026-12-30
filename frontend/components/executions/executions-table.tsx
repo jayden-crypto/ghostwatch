@@ -46,10 +46,11 @@ const COLUMNS: Record<string, Column<ExecutionSummary>> = {
     header: "Error",
     cell: (e) =>
       e.error ? (
-        <span className="block max-w-[22rem] truncate font-mono text-xs text-fg-muted" title={`${e.error.type}: ${e.error.message}`}>
+        <span className="font-mono text-xs text-fg-muted" title={`${e.error.type}: ${e.error.message}`}>
           <span className="text-failed">{e.error.type}</span>: {e.error.message}
         </span>
       ) : null,
+    fills: true,
     skeleton: "w-0",
     showFrom: "wide",
   },

@@ -1,0 +1,166 @@
+{
+  "id": "inv_0000000000000000000000000000004d",
+  "execution_id": "exe_0000000000000000000000000000004d",
+  "status": "completed",
+  "trigger": "auto_anomaly",
+  "provider": "rule_based",
+  "model": null,
+  "created_at": "2026-11-14T18:20:00.474Z",
+  "completed_at": "2026-11-14T18:20:00.513Z",
+  "error": null,
+  "report": {
+    "summary": "The execution completed. Anomalies raised on it: unexpected_pattern. The recorded evidence is not sufficient to determine a root cause.",
+    "failing_step_id": null,
+    "root_cause": {
+      "status": "insufficient_evidence",
+      "statement": "No deterministic signature matched this execution and no supported hypothesis is available, so the recorded evidence is not sufficient to name a root cause.",
+      "hypothesis_id": null,
+      "signature": null
+    },
+    "facts": [
+      {
+        "id": "F1",
+        "statement": "Execution of invoice-processor ended with status completed after 416 ms and 3 steps.",
+        "evidence": [
+          {
+            "kind": "execution",
+            "label": "Final status of the execution",
+            "ref_id": "exe_0000000000000000000000000000004d",
+            "field": "status",
+            "observed": "completed",
+            "expected": null,
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F2",
+        "statement": "Step 1 extract_fields (custom, completed) returned an object with keys: id, total.",
+        "evidence": [
+          {
+            "kind": "step",
+            "label": "Output of Step 1 extract_fields",
+            "ref_id": "stp_00000000000000000000000000004d01",
+            "field": "output",
+            "observed": [
+              "id",
+              "total"
+            ],
+            "expected": null,
+            "excerpt": "{\"id\":\"INV-3107\",\"total\":120}"
+          }
+        ]
+      },
+      {
+        "id": "F3",
+        "statement": "Step 2 submit_invoice (tool_call, completed) returned an object with keys: submitted.",
+        "evidence": [
+          {
+            "kind": "step",
+            "label": "Output of Step 2 submit_invoice",
+            "ref_id": "stp_00000000000000000000000000004d02",
+            "field": "output",
+            "observed": [
+              "submitted"
+            ],
+            "expected": null,
+            "excerpt": "{\"submitted\":\"INV-3107\"}"
+          }
+        ]
+      },
+      {
+        "id": "F4",
+        "statement": "Step 3 email_receipt (tool_call, completed) returned an object with keys: sent_to.",
+        "evidence": [
+          {
+            "kind": "step",
+            "label": "Output of Step 3 email_receipt",
+            "ref_id": "stp_00000000000000000000000000004d03",
+            "field": "output",
+            "observed": [
+              "sent_to"
+            ],
+            "expected": null,
+            "excerpt": "{\"sent_to\":\"accounts@example.com\"}"
+          }
+        ]
+      },
+      {
+        "id": "F5",
+        "statement": "The execution is configured to expect these steps to complete: extract_fields, submit_invoice. Steps that completed: extract_fields, submit_invoice, email_receipt. Expected steps that did not complete: none.",
+        "evidence": [
+          {
+            "kind": "execution",
+            "label": "Expected steps compared with completed steps",
+            "ref_id": "exe_0000000000000000000000000000004d",
+            "field": "config.expected_steps",
+            "observed": [
+              "extract_fields",
+              "submit_invoice",
+              "email_receipt"
+            ],
+            "expected": [
+              "extract_fields",
+              "submit_invoice"
+            ],
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F6",
+        "statement": "Anomaly unexpected_pattern (high) was raised on this execution: New tool in this run: email_receipt.",
+        "evidence": [
+          {
+            "kind": "anomaly",
+            "label": "Why rule unexpected_pattern.v3 fired",
+            "ref_id": "anm_00000000000000000000000000000011",
+            "field": "explanation",
+            "observed": "New tool in this run: email_receipt",
+            "expected": null,
+            "excerpt": "Compared with the 6 completed runs of invoice-processor in its baseline, it called 1 tool never seen in the baseline: email_receipt (baseline tools: submit_invoice). Rule fires on a tool never seen in the baseline, on step_count above 2× the baseline maximum and, from 10 baseline runs on, on a missing step that completed in all of them. Severity is high because no earlier normal run used email_receipt, and nothing declares it free of side effects. Mark this as expected if the agent"
+          },
+          {
+            "kind": "step",
+            "label": "Step 3 email_receipt calls a tool not seen in the baseline",
+            "ref_id": "stp_00000000000000000000000000004d03",
+            "field": "tool_name",
+            "observed": "email_receipt",
+            "expected": [
+              "submit_invoice"
+            ],
+            "excerpt": null
+          }
+        ]
+      },
+      {
+        "id": "F7",
+        "statement": "This execution took 416 ms over 3 steps. Over the 6 completed runs of invoice-processor in its baseline, the median duration is 310 ms (p95 312 ms) and the largest step count is 2.",
+        "evidence": [
+          {
+            "kind": "baseline",
+            "label": "This execution compared with 6 completed runs",
+            "ref_id": null,
+            "field": null,
+            "observed": {
+              "step_count": 3,
+              "duration_ms": 416,
+              "tokens_total": null
+            },
+            "expected": {
+              "max_step_count": 2,
+              "p95_duration_ms": 312,
+              "median_duration_ms": 310.0,
+              "median_tokens_total": null
+            },
+            "excerpt": null
+          }
+        ]
+      }
+    ],
+    "hypotheses": [],
+    "recommendations": [],
+    "evidence_gaps": [],
+    "relevant_step_ids": []
+  }
+}

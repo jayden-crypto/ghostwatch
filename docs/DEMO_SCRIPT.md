@@ -154,7 +154,7 @@ Ghostwatch   : execution exe_…
    3. parse_results: failed, 2 ms  <- KeyError: 'results'
   anomalies  : none
   investigation: confirmed (signature missing_key_in_upstream_output), provider rule_based
-               Step 3 parse_results read the key 'results', which the output of Step 2 web_search (tool web_search) does not contain. That output's keys are: data, meta.
+               Step 3 parse_results failed because the key 'results' was missing. The output of the last completed tool call before it, Step 2 web_search (tool web_search), has no such key. Its keys are: data, meta.
 ```
 
 **Copy the execution id.** Step 6 needs it.
@@ -264,6 +264,7 @@ curl -s -X POST localhost:8000/api/v1/executions/<execution_id>/replay -H 'conte
 | `status : still pending. Is a worker running?` | No replay worker | Start it in terminal 3. A pending replay is picked up as soon as a worker starts; no need to request again |
 | The dashboard shows numbers that do not match the terminal | It is in mock mode | Check `/settings`; fix `frontend/.env.local`, then `npm run build` and `npm run start` again |
 | The dashboard is unusable | | Carry on from the terminal. Every step above prints the same facts the dashboard shows, read from the same API |
+| Step 5 shows the critical anomaly, but `investigation: none` | Not a fault: the same problem was investigated in an earlier run, so it isn't investigated again. This happens when `ghost-invoice` is run a second time, or the first time after `seed.py --all` | Open the run in the dashboard and click **Investigate**, then **Investigate** again in the tab that opens. The report is the same, but says "Manual". For a run that is investigated by itself, start from empty data and seed without `--all` |
 | A step was run twice or out of order | | The story still holds, but the counts in "Expect" will be off. For a clean run, repeat the setup |
 
 ## What this demo does not show

@@ -138,7 +138,7 @@ export function AnomaliesView() {
       {error ? (
         <ErrorState error={error} onRetry={() => void refetch()} title="Anomalies could not be loaded" />
       ) : !others ? (
-        <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading anomalies">
+        <div className="flex flex-col gap-3" role="group" aria-busy="true" aria-label="Loading anomalies">
           {Array.from({ length: 3 }, (_, index) => (
             <Skeleton key={index} className="h-32 w-full rounded-lg" />
           ))}
@@ -159,7 +159,7 @@ export function AnomaliesView() {
           <EmptyState
             icon={ShieldCheck}
             title="No open anomalies"
-            description="No run currently breaks a detection rule. The eight rules run on every execution as it ends; acknowledged and resolved anomalies are behind the Status filter."
+            description="No run currently breaks a detection rule. The rules check every execution when it ends, and most of them while it runs. Acknowledged, expected and resolved anomalies are behind the Status filter."
           />
         )
       ) : (

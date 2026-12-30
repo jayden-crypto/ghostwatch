@@ -63,6 +63,7 @@ for (const { path, loaded, empty, error } of pages) {
         await page.goto(`${path}?__state=empty`);
         await expect(page.locator("main")).toContainText(empty);
         await expect(page.getByRole("alert").filter({ hasText: "internal_error" })).toHaveCount(0);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
       });
     }
 
@@ -71,6 +72,7 @@ for (const { path, loaded, empty, error } of pages) {
       const alert = page.getByRole("alert").filter({ hasText: error });
       await expect(alert).toContainText("internal_error · HTTP 500");
       await expect(alert.getByRole("button", { name: "Retry" })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     });
   });
 }

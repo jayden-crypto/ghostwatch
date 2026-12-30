@@ -18,10 +18,10 @@ import { JsonViewer } from "@/components/data/json-viewer";
 import { ErrorState, Panel } from "@/components/data/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { isNotFound } from "@/lib/api/errors";
-import { useControl, useTrace } from "@/lib/api/hooks";
+import { isApiError, isNotFound } from "@/lib/api/errors";
+import { useControl, useLateEvents, useTrace } from "@/lib/api/hooks";
 import type { ID, Trace } from "@/lib/api/types";
-import { formatCount } from "@/lib/format";
+import { formatCount, formatUtcTime } from "@/lib/format";
 import { traceSpan } from "@/lib/trace/layout";
 import { buildTree, reveal, visibleRows } from "@/lib/trace/tree";
 import { useUrlState } from "@/lib/use-url-state";
@@ -32,6 +32,7 @@ import { InvestigationPanel } from "@/components/investigation/investigation-pan
 import { ControlTab } from "./control-tab";
 
 import { AnomalyStrip, evidenceStepIds } from "./anomaly-strip";
+import { LateReport } from "./late-report";
 import { RawEvents } from "./raw-events";
 import { PresenceRow } from "./presence-row";
 import { INSPECTOR_TABS, StepInspector, type InspectorTab } from "./step-inspector";
@@ -60,7 +61,7 @@ const isTyping = (target: EventTarget | null): boolean =>
 
 export function TraceSkeleton() {
   return (
-    <div className="flex h-full flex-col" aria-busy="true" aria-label="Loading trace">
+    <div className="flex h-full flex-col" role="group" aria-busy="true" aria-label="Loading trace">
       <div className="flex flex-col gap-4 px-6 pb-4 pt-5">
         <div className="flex items-center gap-3">
           <Skeleton className="h-6 w-48" />
@@ -97,6 +98,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
   const { execution, steps, anomalies } = trace;
   const running = execution.status === "running";
   const now = useTicker(running);
+  const { late, error: lateError, loading: lateLoading, refetch: readLateAgain, watching } = useLateEvents(executionId, trace);
 
   const control = useControl(executionId, running);
   const controllable = control.data?.controllable === true;
@@ -213,7 +215,8 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
     <div className="flex h-full min-h-0 flex-col">
       <TraceHeader execution={execution} live={running} />
       <PresenceRow executionId={executionId} running={running} control={control.data} />
-      <AnomalyStrip anomalies={anomalies} activeId={activeAnomaly?.id ?? null} onActiveChange={(id) => setParams({ anomaly: id })} />
+      <LateReport late={late} error={lateError} loading={lateLoading} watching={watching} onRetry={() => void readLateAgain()} />
+      <AnomalyStrip anomalies={anomalies} running={running} activeId={activeAnomaly?.id ?? null} onActiveChange={(id) => setParams({ anomaly: id })} />
 
       <div role="tablist" aria-label="Execution views" className="flex shrink-0 items-center gap-5 border-b border-line-subtle px-6">
         {tabs.map(([name, label, count]) => (
@@ -240,7 +243,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-60 flex-1">
         <div className="min-w-0 flex-1" role="tabpanel">
           {tab === "waterfall" &&
             (steps.length === 0 ? (
@@ -259,10 +262,11 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
               <Waterfall
                 rows={rows}
                 span={span}
-                nowOffset={nowOffset}
+                nowOffset={running ? nowOffset : null}
                 selectedId={selectedStepId}
                 cursorId={cursorId}
                 highlighted={highlighted}
+                late={late?.steps}
                 onSelect={(stepId) => {
                   setCursorId(stepId);
                   selectStep(stepId);
@@ -309,6 +313,7 @@ function TraceBody({ trace, executionId }: { trace: Trace; executionId: ID }) {
           <StepInspector
             step={selected.step}
             attempts={selected.attempts}
+            late={late?.steps.get(selected.step.id)}
             tab={detail}
             onTabChange={(next: InspectorTab) => setParams({ detail: next === "overview" ? null : next })}
             onClose={() => setParams({ step: null, detail: null })}
@@ -331,13 +336,19 @@ export function TraceRoute() {
   return <TraceView executionId={id} />;
 }
 
+/** No answer, or a 5xx: the backend may be back in a moment. A 4xx is an answer about this run. */
+const noAnswer = (error: Error) => !isApiError(error) || error.status === null || error.status >= 500;
+
 export function TraceView({ executionId }: { executionId: ID }) {
-  const { data, error, refetch } = useTrace(executionId);
-  if (error) {
+  const { data, error, refetch, dataUpdatedAt } = useTrace(executionId);
+  // A trace somebody is reading stays when one refresh gets no answer: a running one asks again every 3 s.
+  const outdated = data !== undefined && error !== null && noAnswer(error);
+  if (error && !outdated) {
     return (
       <div className="p-6">
         {isNotFound(error) ? (
           <EmptyState
+            isPage
             icon={SearchX}
             title="This execution does not exist"
             description={error.message}
@@ -348,11 +359,31 @@ export function TraceView({ executionId }: { executionId: ID }) {
             }
           />
         ) : (
-          <ErrorState error={error} onRetry={() => void refetch()} title="This trace could not be loaded" />
+          <ErrorState isPage error={error} onRetry={() => void refetch()} title="This trace could not be loaded" />
         )}
       </div>
     );
   }
   if (!data) return <TraceSkeleton />;
-  return <TraceBody trace={data} executionId={executionId} />;
+  return (
+    <div className="flex h-full flex-col">
+      <div aria-live="polite">
+        {outdated && (
+          <p className="border-b border-timed-out/50 bg-timed-out/10 px-6 py-2 text-timed-out">
+            This trace could not be refreshed: {error.message} You see it as it was at {formatUtcTime(new Date(dataUpdatedAt).toISOString()).slice(0, 8)} UTC.
+            {data.execution.status === "running" ? (
+              " Trying again."
+            ) : (
+              <button type="button" onClick={() => void refetch()} className="ml-2 underline underline-offset-2">
+                Retry
+              </button>
+            )}
+          </p>
+        )}
+      </div>
+      <div className="min-h-0 flex-1">
+        <TraceBody trace={data} executionId={executionId} />
+      </div>
+    </div>
+  );
 }

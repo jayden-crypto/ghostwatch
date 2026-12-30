@@ -1,5 +1,6 @@
 """Executions: creation, the filterable list, and the contract's summary and detail shapes."""
 
+import hashlib
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -46,15 +47,29 @@ def get_execution(session: Session, execution_id: str) -> Execution:
     return execution
 
 
-def create_execution(session: Session, body: ExecutionCreate) -> Execution:
+def create_execution(
+    session: Session, body: ExecutionCreate, key: str | None = None
+) -> tuple[Execution, bool]:
+    """Returns the execution, and whether it is new.
+
+    The same agent and `key` always give the same id. So a request that is sent again, because its answer got
+    lost, finds the execution that the first one created.
+    """
     if session.get(Agent, body.agent_id) is None:
         raise not_found("Agent", body.agent_id)
+    execution_id = ids.new_id(ids.EXECUTION) if key is None else _id_for_key(body.agent_id, key)
+    if key is not None:
+        # The first request may still be at work: wait until it has committed.
+        session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(execution_id, 0))))
+        existing = session.get(Execution, execution_id)
+        if existing is not None:
+            return existing, False
     if body.replay_of is not None and session.get(Execution, body.replay_of) is None:
         raise not_found("Execution", body.replay_of)
     replay = _claimed_replay(session, body) if body.replay_id is not None else None
     now = utcnow()
     execution = Execution(
-        id=ids.new_id(ids.EXECUTION),
+        id=execution_id,
         agent_id=body.agent_id,
         status="running",
         started_at=body.started_at or now,
@@ -73,11 +88,18 @@ def create_execution(session: Session, body: ExecutionCreate) -> Execution:
     if body.controllable:
         session.add(RunControl(execution_id=execution.id))
     session.commit()
-    return execution
+    return execution, True
+
+
+def _id_for_key(agent_id: str, key: str) -> str:
+    return f"{ids.EXECUTION}_{hashlib.sha256(f'{agent_id} {key}'.encode()).hexdigest()[:32]}"
 
 
 def _claimed_replay(session: Session, body: ExecutionCreate) -> Replay:
-    """The replay this new execution is the run of. It must be claimed, unstarted and for `replay_of`."""
+    """The replay this new execution is the run of. It must be claimed, unstarted and for `replay_of`.
+
+    One that the sweeper gave up on, because its run took so long to start, is taken up again.
+    """
     replay = session.scalars(
         select(Replay).where(Replay.id == body.replay_id).with_for_update()
     ).one_or_none()
@@ -91,10 +113,11 @@ def _claimed_replay(session: Session, body: ExecutionCreate) -> Replay:
             "Request validation failed.",
             [{"loc": ["body", "replay_of"], "msg": message}],
         )
-    if replay.status != "claimed" or replay.replay_execution_id is not None:
+    if replay.status not in ("claimed", "failed") or replay.replay_execution_id is not None:
         raise ApiError(
             409, "conflict", f"Replay {replay.id} is {replay.status} and cannot start a new execution."
         )
+    replay.status, replay.error, replay.completed_at = "claimed", None, None
     return replay
 
 

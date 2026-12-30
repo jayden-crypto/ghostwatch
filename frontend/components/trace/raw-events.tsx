@@ -137,7 +137,7 @@ export function RawEvents({
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} title="The event log could not be loaded" className="m-6" />;
   if (!data) {
     return (
-      <div className="flex flex-col" aria-busy="true" aria-label="Loading events">
+      <div className="flex flex-col" role="group" aria-busy="true" aria-label="Loading events">
         {Array.from({ length: 10 }, (_, index) => (
           <div key={index} className={cn(GRID, "h-[34px] border-b border-line-subtle px-4")}>
             <Skeleton className="h-3 w-6" />
@@ -174,21 +174,26 @@ export function RawEvents({
           Event {missingSeq} is not in this execution&apos;s event log.
         </p>
       )}
-      <div className={cn(GRID, "h-8 shrink-0 border-b border-line-subtle px-4 text-xs font-medium text-fg-subtle")}>
-        <span>Seq</span>
-        <span>Type</span>
-        <span>Recorded (UTC)</span>
-        <span title="Time between the event being recorded by the agent and received by Ghostwatch">Received</span>
-        <span>Payload</span>
+      {/* One scroll area, so that in a narrow window the headings move sideways with their columns. */}
+      <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-w-[46rem]">
+          <div className={cn(GRID, "sticky top-0 z-10 h-8 border-b border-line-subtle bg-background px-4 text-xs font-medium text-fg-subtle")}>
+            <span>Seq</span>
+            <span>Type</span>
+            <span>Recorded (UTC)</span>
+            <span title="Time between the event being recorded by the agent and received by Ghostwatch">Received</span>
+            <span>Payload</span>
+          </div>
+          <ol className={cn("transition-opacity duration-150", isPlaceholderData && "opacity-60")}>
+            {data.items.map((event) => {
+              const focused = event.id === focusedEventId || event.seq === focusedSeq;
+              // A focused event starts open; toggling flips whichever state a row started in.
+              const open = focused !== toggled.has(event.id);
+              return <EventRow key={event.id} event={event} open={open} focused={focused} onToggle={() => toggle(event.id)} onOpenStep={onOpenStep} />;
+            })}
+          </ol>
+        </div>
       </div>
-      <ol className={cn("min-h-0 flex-1 overflow-auto transition-opacity duration-150", isPlaceholderData && "opacity-60")}>
-        {data.items.map((event) => {
-          const focused = event.id === focusedEventId || event.seq === focusedSeq;
-          // A focused event starts open; toggling flips whichever state a row started in.
-          const open = focused !== toggled.has(event.id);
-          return <EventRow key={event.id} event={event} open={open} focused={focused} onToggle={() => toggle(event.id)} onOpenStep={onOpenStep} />;
-        })}
-      </ol>
       {data.total > data.limit && <Pagination total={data.total} limit={data.limit} offset={data.offset} onOffsetChange={setOffset} noun="events" />}
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 /** Small typed values: durations, timestamps, token counts, cost, ids. All mono, all null-safe. */
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -63,27 +63,40 @@ export function Timestamp({
 }
 
 export function CopyButton({ value, label, className }: { value: string; label: string; className?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
+    if (!result) return;
+    const timer = setTimeout(() => setResult(null), result === "copied" ? 1500 : 5000);
     return () => clearTimeout(timer);
-  }, [copied]);
-  const Icon = copied ? Check : Copy;
+  }, [result]);
+  const Icon = result === "copied" ? Check : result === "failed" ? X : Copy;
+  const text =
+    result === "copied" ? "Copied" : result === "failed" ? `Could not copy the ${label.replace(/^the /, "")}` : `Copy ${label}`;
+  async function copy() {
+    try {
+      // Undefined on a page over plain http, and the browser may refuse it. Whatever was copied before is still there then.
+      await navigator.clipboard.writeText(value);
+      setResult("copied");
+    } catch {
+      setResult("failed");
+    }
+  }
   return (
     <button
       type="button"
-      aria-label={copied ? "Copied" : `Copy ${label}`}
-      title={copied ? "Copied" : `Copy ${label}`}
+      aria-label={text}
+      title={text}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        void navigator.clipboard.writeText(value).then(() => setCopied(true));
+        void copy();
       }}
       className={cn(
         "relative z-10 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-subtle transition-colors duration-150 ease-out hover:bg-hover hover:text-fg",
-        copied && "text-completed",
+        result === "copied" && "text-completed",
         className,
+        // Last, so that it wins over the "only while hovered" of an id's button.
+        result === "failed" && "text-failed opacity-100",
       )}
     >
       <Icon className="size-3" aria-hidden="true" />
@@ -97,13 +110,18 @@ export function IdChip({ id, href, full = false, className }: { id: string; href
   return (
     <span className={cn("group/id inline-flex items-center gap-0.5 font-mono text-xs", className)}>
       {href ? (
-        <Link href={href} title={id} className="relative z-10 rounded-sm text-fg underline-offset-2 hover:underline">
+        <Link href={href} title={id} className="relative z-10 -my-0.5 inline-flex min-h-6 items-center rounded-sm text-fg underline-offset-2 hover:underline">
           {text}
         </Link>
       ) : (
         <span title={id}>{text}</span>
       )}
-      <CopyButton value={id} label="id" className="opacity-0 focus-visible:opacity-100 group-hover/id:opacity-100" />
+      {/* 24 px to hit, without making the line higher. A touch screen has no hover, so there it always shows. */}
+      <CopyButton
+        value={id}
+        label="id"
+        className="-my-0.5 size-6 opacity-0 focus-visible:opacity-100 group-hover/id:opacity-100 pointer-coarse:opacity-100"
+      />
     </span>
   );
 }

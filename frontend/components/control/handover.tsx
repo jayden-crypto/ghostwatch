@@ -107,6 +107,20 @@ export function ControllerTools({
 
   return (
     <div className="flex flex-col gap-2 text-sm">
+      {/* Always there, so that a screen reader says a new request. Not the list itself: its times change all the time. */}
+      <p role="status" className="sr-only">
+        {requests.length > 0 && (
+          <>
+            Asking for control:{" "}
+            {requests.map(({ participant }, index) => (
+              <span key={participant.id}>
+                {index > 0 && ", "}
+                <PersonName person={participant} />
+              </span>
+            ))}
+          </>
+        )}
+      </p>
       {requests.length > 0 && (
         <ol aria-label="Requests for control" className="flex flex-col gap-2">
           {requests.map((request) => {
@@ -117,10 +131,18 @@ export function ControllerTools({
                   <PersonName person={request.participant} /> asked for control, <Timestamp value={request.requested_at} />.
                   {away && " They aren't here right now, so control can't be handed to them."}
                 </p>
-                <div className="flex gap-2">
+                <div className="flex max-w-full flex-wrap gap-2">
                   {!away && (
-                    <Button size="xs" variant="outline" disabled={busy} onClick={() => onHandOff(request.participant)}>
-                      Hand off to {request.participant.display_name}
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="h-auto min-h-6 max-w-full whitespace-normal"
+                      disabled={busy}
+                      onClick={() => onHandOff(request.participant)}
+                    >
+                      <span className="min-w-0">
+                        Hand off to <bdi className="wrap-anywhere">{request.participant.display_name}</bdi>
+                      </span>
                     </Button>
                   )}
                   <Button size="xs" variant="ghost" onClick={() => onNotNow(request)}>
