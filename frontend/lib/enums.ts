@@ -301,7 +301,7 @@ export const REPLAY_SOURCE: Record<ReplaySource, EnumMeta> = {
     label: "Blocked",
     icon: Ban,
     tone: "timed-out",
-    hint: "A tool with side effects and no recording. The sandbox did not run it, so the step failed.",
+    hint: "The sandbox did not run this step, so it failed. Either it has no recording and may have side effects, or its output was not recorded in full. The step's error says which.",
   },
 };
 
