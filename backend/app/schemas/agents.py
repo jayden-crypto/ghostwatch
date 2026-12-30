@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import StringConstraints
 
-from app.schemas.common import AgentId, ContractModel, IngestedModel, Json, Timestamp
+from app.schemas.common import AgentId, ContractModel, ExecutionId, IngestedModel, Json, Timestamp
 from app.schemas.enums import AgentHealth
 from app.schemas.executions import ExecutionSummary
 
@@ -34,6 +34,38 @@ class Agent(ContractModel):
     metadata: dict[str, Json]
     created_at: Timestamp
     stats: AgentStats
+
+
+class BacktestGroup(ContractModel):
+    """The calls of one tool in some of the agent's runs."""
+
+    runs: int  # that called the tool
+    calls: int
+    blocked: int  # calls that the limit would have stopped
+    not_checked: int  # calls whose value can't be told from what is stored
+    runs_blocked: int  # runs with at least one blocked call
+    highest: (
+        float | None
+    )  # the highest value; null if there is none, or if it is beyond what JSON readers take
+
+
+class BacktestRun(ContractModel):
+    """A run in which the limit would have stopped a call."""
+
+    execution_id: ExecutionId
+    started_at: Timestamp
+    good: bool
+    blocked: int
+    highest: float | None
+
+
+class LimitBacktest(ContractModel):
+    tool_name: str
+    field: str
+    max_value: float
+    good: BacktestGroup
+    other: BacktestGroup
+    runs: list[BacktestRun]
 
 
 class AgentUpsert(IngestedModel):

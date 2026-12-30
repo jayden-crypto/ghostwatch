@@ -314,6 +314,75 @@ curl -s "http://localhost:8000/api/v1/agents?health=failing,degraded&sort=name"
 
 One agent, in the same shape as a list item. `404` if unknown.
 
+### `GET /agents/{agent_id}/backtest`
+
+What a limit such as `gw.max_value("amount", 100)` would have done to the agent's stored runs. It only reads, and it says
+nothing about how the agent would have reacted to a call that was stopped.
+
+| Query | Notes |
+|---|---|
+| `tool_name` | Required. The tool, as its steps name it |
+| `field` | Required. The argument that is limited, by its name in the step's `input` |
+| `max_value` | Required. The highest value it may have |
+
+```bash
+curl -s "http://localhost:8000/api/v1/agents/agt_c035417658094d1782ee0ff80d55cdfb/backtest?tool_name=issue_refund&field=amount&max_value=100"
+```
+
+`200`
+
+```json
+{
+ "tool_name": "issue_refund",
+ "field": "amount",
+ "max_value": 100.0,
+ "good": {
+  "runs": 27,
+  "calls": 87,
+  "blocked": 24,
+  "not_checked": 0,
+  "runs_blocked": 12,
+  "highest": 189.0
+ },
+ "other": {
+  "runs": 3,
+  "calls": 8,
+  "blocked": 3,
+  "not_checked": 0,
+  "runs_blocked": 3,
+  "highest": 189.0
+ },
+ "runs": [
+  {
+   "execution_id": "exe_fdc0b6e83e6703e211791747c19b7f4e",
+   "started_at": "2026-12-29T21:38:19.977Z",
+   "good": true,
+   "blocked": 2,
+   "highest": 189.0
+  },
+  {
+   "execution_id": "exe_a22bf96164f176041d786ff9eaa44db5",
+   "started_at": "2026-12-29T21:38:19.976Z",
+   "good": true,
+   "blocked": 2,
+   "highest": 189.0
+  },
+  "… 13 more"
+ ]
+}
+```
+
+- `good` are the runs that completed without an anomaly of `medium` severity or above. Anomalies marked as `expected` don't
+  count, and neither does `tool_limit`: a limit that only observes would otherwise hide the runs that speak against it.
+  `other` are the rest. Replays and runs that are still going are left out. A limit that fits blocks nothing in `good`.
+- `blocked` counts calls with a higher value, and calls whose value is `null`, true or false, a list or an object: a limit
+  stops those too.
+- `not_checked` counts calls whose value can't be told from what is stored. The input was over 64 KB, or it has no such
+  field (an argument that the function takes with `**kwargs` is stored inside that one), or the value is text. Text would be stopped, but a Python `Decimal` is stored as text as well.
+- `highest` is null if no call had a number, or if the number is too large for a 64-bit float.
+- `runs` lists the runs with a blocked call, the good ones first and then the newest, at most 50. The groups count all.
+- A tool that was never called gives zeros, not an error.
+
 ## Executions
 
 ### `POST /executions` 🔑

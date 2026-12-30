@@ -2,11 +2,12 @@
 
 import math
 import statistics
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Exists, cast, exists, func, select
+from sqlalchemy import BigInteger, ColumnElement, Exists, and_, cast, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -114,16 +115,27 @@ def _history(execution: Execution):
 
 def _normal_runs(execution: Execution):
     """The agent's earlier runs that show how it behaves when all is well (Baseline)."""
-    least = thresholds.SEVERITY_RANK[thresholds.KEEPS_OUT_OF_BASELINE]
-    keeps_out = [severity for severity, rank in thresholds.SEVERITY_RANK.items() if rank >= least]
     return _history(execution).where(
-        Execution.status == "completed",
+        went_well(),
         Execution.id != execution.id,
         ~_was_steered(Execution.id),
+    )
+
+
+def went_well(*, whatever: Collection[str] = ()) -> ColumnElement[bool]:
+    """Whether a run completed and nothing of `medium` or above was found, except what somebody marked as expected.
+
+    `whatever` are types of anomalies that don't count.
+    """
+    least = thresholds.SEVERITY_RANK[thresholds.KEEPS_OUT_OF_BASELINE]
+    keeps_out = [severity for severity, rank in thresholds.SEVERITY_RANK.items() if rank >= least]
+    return and_(
+        Execution.status == "completed",
         ~exists().where(
             Anomaly.execution_id == Execution.id,
             Anomaly.severity.in_(keeps_out),
             Anomaly.status != "expected",
+            Anomaly.type.not_in(whatever),
         ),
     )
 
