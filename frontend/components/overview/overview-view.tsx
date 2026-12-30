@@ -65,13 +65,13 @@ function Tiles({ stats, window }: { stats: StatsOverview; window: StatsWindow })
 function AgentRow({ agent }: { agent: Agent }) {
   const { stats } = agent;
   return (
-    <li className="relative flex h-11 items-center gap-3 border-b border-line-subtle px-4 transition-colors duration-150 last:border-0 hover:bg-raised">
+    <li className="relative flex min-h-11 items-center gap-3 border-b border-line-subtle px-4 py-0.5 transition-colors duration-150 last:border-0 hover:bg-raised">
       <HealthBadge health={stats.health} iconOnly />
       <div className="min-w-0 flex-1">
         <Link href={`/agents/${agent.id}`} className="block truncate font-medium after:absolute after:inset-0">
           {agent.name}
         </Link>
-        <p className="truncate text-xs text-fg-subtle">
+        <p className="text-xs text-fg-subtle">
           {stats.last_execution ? (
             <>
               last run <Timestamp value={stats.last_execution.started_at} />
