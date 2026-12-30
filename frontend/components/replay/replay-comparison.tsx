@@ -112,7 +112,7 @@ function Delta({ text, unknown }: { text: string; unknown: boolean }) {
 function SummaryTable({ comparison }: { comparison: ReplayComparison }) {
   const { original, replay } = comparison;
   return (
-    <section aria-label="Original and replay" className="overflow-hidden rounded-lg border border-line-subtle bg-surface">
+    <section aria-label="Original and replay" className="overflow-x-auto rounded-lg border border-line-subtle bg-surface">
       <table className="w-full border-collapse">
         <caption className="sr-only">The original execution and the replay, side by side</caption>
         <thead>
@@ -194,7 +194,7 @@ function StepDiffTable({ comparison }: { comparison: ReplayComparison }) {
       {diffs.length === 0 ? (
         <p className="text-fg-muted">Neither run recorded a step.</p>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-line-subtle bg-surface">
+        <div className="overflow-x-auto rounded-lg border border-line-subtle bg-surface">
           <table className="w-full border-collapse">
             <caption className="sr-only">Step-by-step comparison of the original and the replay</caption>
             <thead>
