@@ -55,7 +55,7 @@ function Tiles({ stats, window }: { stats: StatsOverview; window: StatsWindow })
       <StatTile
         label="Open anomalies"
         value={formatCount(stats.open_anomalies)}
-        detail="open now, any time"
+        detail="open, any time"
         tone={stats.open_anomalies > 0 ? "timed-out" : undefined}
       />
     </>
