@@ -3,7 +3,7 @@
  * gateway that holds one mock world (e2e/shared-gateway.ts). The rules are the mock's; what is tested is
  * that every page follows what the others do, and what a page says while the connection is gone.
  */
-import { expect as baseExpect, test as base, type Browser, type Page } from "@playwright/test";
+import { expect as baseExpect, test as base, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
 import { fixtures } from "../mocks/fixtures";
 import { TWO_PEOPLE_PORT } from "../playwright.config";
@@ -28,8 +28,8 @@ const test = base.extend<{ gateway: Awaited<ReturnType<typeof startGateway>> }>(
 // One gateway at a time: the share-only server knows one address.
 test.describe.configure({ mode: "default" });
 
-async function join(browser: Browser, name: string, token: string): Promise<Page> {
-  const context = await browser.newContext();
+async function join(browser: Browser, name: string, token: string, options: BrowserContextOptions = {}): Promise<Page> {
+  const context = await browser.newContext(options);
   const page = await context.newPage();
   await page.goto(`${LINK}#t=${token}`);
   await page.getByLabel("Your name").fill(name);
@@ -115,4 +115,26 @@ test("a link that is revoked signs out only the people who came through it", asy
   await expect(vera.getByText("This link was revoked or has expired")).toBeVisible();
   await expect(ann.getByTestId("sync-badge")).toHaveAttribute("data-mode", "live");
   await expect(people(ann)).not.toContainText("Vera");
+});
+
+test("the longest names stay on a phone's screen, wherever they are shown", async ({ browser, gateway }) => {
+  void gateway;
+  const phone = { viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true };
+  const ann = await join(browser, "A".repeat(40), CONTROLLER, phone);
+  await control(ann).getByRole("button", { name: "Take control" }).tap();
+  await expect(control(ann)).toContainText("You have control.");
+  const ben = await join(browser, "B".repeat(40), CONTROLLER, phone);
+  await control(ben).getByRole("button", { name: "Ask for control" }).tap();
+  await expect(control(ben)).toContainText("You asked for control.");
+  await expect(ann.getByTestId("control-request")).toBeVisible();
+
+  for (const page of [ann, ben]) {
+    // The page clips what is too wide, so nothing scrolls sideways: look at the names and buttons themselves.
+    const cut = await page.locator("main bdi, main button").evaluateAll((all) =>
+      all.filter((one) => !one.closest(".sr-only") && one.getBoundingClientRect().right > window.innerWidth).map((one) => one.textContent),
+    );
+    expect(cut).toEqual([]);
+  }
+  await ann.getByRole("button", { name: /^Hand off to B+$/ }).tap();
+  await expect(control(ben)).toContainText("You have control.");
 });
