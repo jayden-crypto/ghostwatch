@@ -5,11 +5,13 @@ from __future__ import annotations
 import contextlib
 import functools
 import inspect
-from collections.abc import Awaitable, Callable, Iterator
+import logging
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any, TypeVar, overload
 
 from ghostwatch.control import SideEffectBlocked
 from ghostwatch.execution import is_a, run_of_this_call, to_send
+from ghostwatch.limits import MaxValue, ToolLimitExceeded, ToolLimits
 from ghostwatch.replay import (
     BLOCKED,
     EXECUTED,
@@ -20,6 +22,7 @@ from ghostwatch.replay import (
 )
 
 F = TypeVar("F", bound=Callable[..., Any])
+logger = logging.getLogger("ghostwatch")
 
 
 class _Call:
@@ -30,14 +33,25 @@ class _Call:
         self.result: Any = None
 
 
-def _recorded(function: F, *, step_type: str, name: str, model: str | None, info: dict[str, Any]) -> F:
+def _recorded(
+    function: F,
+    *,
+    step_type: str,
+    name: str,
+    model: str | None,
+    info: dict[str, Any],
+    limits: Sequence[MaxValue] = (),
+) -> F:
     signature = inspect.signature(function)
+    tool_limits = ToolLimits(name, limits, signature)
+    warned = False
     is_tool = step_type == "tool_call"
     yields = inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function)
 
     @contextlib.contextmanager
     def recording_of(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Iterator[_Call]:
         """Records the call that the `with` block makes, or raises instead if it must not be made."""
+        nonlocal warned
         run = run_of_this_call()
         source, recording, blocked_because = EXECUTED, None, None
         if (run is None or run.replay is None) and info["side_effects"] and in_sandbox():
@@ -46,17 +60,24 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
                 f"{name} was called outside the replayed run and is not declared side_effects=False, "
                 "so it is not run in a sandbox replay",
             )
-        if run is None:
-            if source == BLOCKED:
-                raise SandboxRecordingMissing(blocked_because)
-            yield _Call()
-            return
+        if run is None and source == BLOCKED:
+            raise SandboxRecordingMissing(blocked_because)
         try:
             bound = signature.bind(*args, **kwargs)
             bound.apply_defaults()
-            call_input: Any = dict(bound.arguments)
+            arguments = dict(bound.arguments)
         except TypeError:
-            call_input = {"args": list(args), "kwargs": kwargs}  # the call itself will raise below
+            arguments = None  # the call itself will raise below
+        over_limit = tool_limits.passed(arguments)
+        if run is None:
+            if over_limit is not None and over_limit.stops:
+                raise over_limit.error(name)
+            if over_limit is not None and not warned:
+                warned = True
+                logger.warning("Ghostwatch: %s ran outside a run, although %s", name, over_limit.why)
+            yield _Call()
+            return
+        call_input: Any = {"args": list(args), "kwargs": kwargs} if arguments is None else arguments
         metadata: dict[str, Any] = {"side_effects": info["side_effects"]} if is_tool else {}
         if info.get("may_repeat"):
             metadata["may_repeat"] = True
@@ -65,6 +86,10 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             source, recording, blocked_because = run.replay.resolve(
                 step_type, name, to_send(call_input), safe=safe, yields=yields
             )
+            if over_limit is not None and over_limit.stops:
+                source = BLOCKED  # its recording is used up all the same, so that the other calls keep theirs
+        if over_limit is not None:
+            metadata["limit"] = over_limit.record
         if run.replay is not None or source == BLOCKED:
             metadata["replay_source"] = source
         step = run.step(
@@ -79,6 +104,8 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
         call = _Call(source)
         try:
             with step:  # raises SideEffectBlocked itself when a paused run may not make this call
+                if over_limit is not None and over_limit.stops:
+                    raise over_limit.error(name)
                 if source == BLOCKED:
                     raise SandboxRecordingMissing(blocked_because)
                 if source == RECORDED:
@@ -97,7 +124,7 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
                     # A served recording used no tokens in this run, so none are reported for it.
                     step.tokens_input = usage.get("input_tokens")
                     step.tokens_output = usage.get("output_tokens")
-        except SideEffectBlocked:
+        except (SideEffectBlocked, ToolLimitExceeded):
             raise  # the tool never ran, so this is neither a failed attempt nor a success
         except BaseException:
             run._record_tool_result(name, failed=True)
@@ -129,12 +156,21 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
 def tool(func: F) -> F: ...
 @overload
 def tool(
-    *, side_effects: bool = True, name: str | None = None, may_repeat: bool = False
+    *,
+    side_effects: bool = True,
+    name: str | None = None,
+    may_repeat: bool = False,
+    limits: Sequence[MaxValue] = (),
 ) -> Callable[[F], F]: ...
 
 
 def tool(
-    func: Any = None, *, side_effects: bool = True, name: str | None = None, may_repeat: bool = False
+    func: Any = None,
+    *,
+    side_effects: bool = True,
+    name: str | None = None,
+    may_repeat: bool = False,
+    limits: Sequence[MaxValue] = (),
 ) -> Any:
     """Record calls of the decorated function as tool_call steps of the current execution.
 
@@ -146,7 +182,9 @@ def tool(
     pause cannot be resolved: a tool with side effects then fails with SideEffectBlocked.
     `may_repeat=True` is for a tool that is meant to be called again and again with the same arguments,
     such as one that asks whether a job is done. Ghostwatch then does not take it for a loop.
-    Outside an execution the function runs exactly as if it were not decorated.
+    `limits=[ghostwatch.max_value("amount", 200)]` flags every call over a limit. With `mode="enforce"` such a
+    call doesn't run: it raises ToolLimitExceeded. Limits also hold outside an execution and in a replay.
+    Apart from that, outside an execution the function runs exactly as if it were not decorated.
     """
 
     def decorate(function: F) -> F:
@@ -154,7 +192,9 @@ def tool(
         info: dict[str, Any] = {"name": tool_name, "side_effects": side_effects}
         if may_repeat:
             info["may_repeat"] = True
-        return _recorded(function, step_type="tool_call", name=tool_name, model=None, info=info)
+        return _recorded(
+            function, step_type="tool_call", name=tool_name, model=None, info=info, limits=limits
+        )
 
     return decorate(func) if func is not None else decorate
 

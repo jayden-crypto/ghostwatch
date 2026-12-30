@@ -89,7 +89,7 @@ def retry_exhaustion(context: InvestigationContext, facts: FactSet) -> Signature
     if step is None or step.status != "failed" or step.attempt < 2 or context.execution.status != "failed":
         return None
     if is_blocked(step):
-        return None  # a pause refused the call, so this attempt never ran
+        return None  # a pause or a limit refused the call, so this attempt never ran
     calls = [s for s in context.steps if s.name == step.name and not is_blocked(s)]
     last_completed = max((i for i, s in enumerate(calls) if s.status == "completed"), default=-1)
     attempts = calls[last_completed + 1 :]

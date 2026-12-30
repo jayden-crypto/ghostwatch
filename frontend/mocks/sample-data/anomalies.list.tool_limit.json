@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "id": "anm_00000000000000000000000000000015",
+      "type": "tool_limit",
+      "severity": "high",
+      "status": "open",
+      "agent_id": "agt_00000000000000000000000000000002",
+      "agent_name": "Invoice Processor",
+      "execution_id": "exe_0000000000000000000000000000002b",
+      "detected_at": "2026-11-14T17:45:22.414Z",
+      "rule_id": "tool_limit.v1",
+      "title": "submit_invoice went over its limit: total is 5600, and its limit is 5000",
+      "explanation": "Step 3 submit_invoice went over a limit that only observes: total is 5600, and its limit is 5000. Rule fires when a call goes over a limit that the agent's code declares for the tool, or when its value can't be checked. With the mode observe the limit doesn't stop the call. With enforce it does.",
+      "evidence": [
+        {
+          "kind": "step",
+          "label": "Step 3 submit_invoice went over a limit that only observes: total is 5600, and its limit is 5000",
+          "ref_id": "stp_00000000000000000000000000002b03",
+          "field": "metadata.limit",
+          "observed": 5600,
+          "expected": 5000,
+          "excerpt": null
+        }
+      ]
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}

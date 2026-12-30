@@ -861,9 +861,9 @@ curl -s "http://localhost:8000/api/v1/stats/timeseries?window=7d"
 
 ## Anomalies
 
-Ten deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
+Eleven deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
-`unexpected_pattern`, `repeated_step`, `run_limit_exceeded`. Their thresholds are constants in
+`unexpected_pattern`, `repeated_step`, `run_limit_exceeded`, `tool_limit`. Their thresholds are constants in
 `backend/app/services/anomaly/thresholds.py`.
 
 - All but `repeated_timeouts`, `ghost_completion` and `stale_execution` also run on every sweep
@@ -883,11 +883,16 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
   tool that an earlier normal run used, but none of the last 20, is `low`.
 - `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
   500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
+- `tool_limit` (`high`) is a call that went over a limit which the agent's code declares for the tool, or whose value could
+  not be checked. The SDK writes it into the step's `metadata.limit`: `kind` (`max_value`), `field`, `limit`, `value`,
+  `reason` (`over` or `unreadable`) and `mode`. `observe` doesn't stop the call, but a pause or a replay still can. With `enforce` it didn't run, and the
+  step failed with the error type `ToolLimitExceeded`.
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
   call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
   meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with
   `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out.
-- A call that a pause blocked (error type `SideEffectBlocked`) is a failed step in the trace, but its tool never ran. So
+- A call that a pause or a limit blocked (error type `SideEffectBlocked` or `ToolLimitExceeded`) is a failed step in the
+  trace, but its tool never ran. So
   `repeated_tool_failure`, `excessive_retries` and `repeated_step` leave it out.
 - The baseline is the agent's last 20 completed executions that are not replays, that nobody has intervened in, and that
   have no anomaly of `medium` severity or above, except ones marked as `expected`. So an agent that keeps misbehaving does
@@ -1269,7 +1274,7 @@ Every step of a replay's execution carries `metadata.replay_source`:
 |---|---|
 | `recorded` | Served from the original run's recording; nothing was called |
 | `executed` | Ran for real in this replay |
-| `blocked` | Not recorded and not safe to run in a sandbox, or recorded but impossible to serve: the output was over 64 KB, or the function yields its results one by one. The step failed without calling the tool |
+| `blocked` | Not recorded and not safe to run in a sandbox, or recorded but impossible to serve: the output was over 64 KB, or the function yields its results one by one. Or a limit of the tool stopped it (`metadata.limit`, error type `ToolLimitExceeded`), also if there is a recording. The step failed without calling the tool |
 
 ### `POST /executions/{execution_id}/replay`
 

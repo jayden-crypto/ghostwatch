@@ -214,6 +214,7 @@ export const ANOMALY_TYPE: Record<AnomalyType, EnumMeta> = {
   unexpected_pattern: { label: "Unexpected pattern", icon: Shuffle, tone: "muted", hint: "The run's steps differ from the agent's baseline." },
   repeated_step: { label: "Repeated step", icon: Repeat, tone: "muted", hint: "The run made the same step with the same input again and again." },
   run_limit_exceeded: { label: "Run limit exceeded", icon: Gauge, tone: "muted", hint: "The run went over a limit it declares, or over the default number of steps." },
+  tool_limit: { label: "Tool limit", icon: Gauge, tone: "timed-out", hint: "A tool was called with more than the limit that the agent's code declares for it." },
 };
 
 export const ANOMALY_STATUS: Record<AnomalyStatus, EnumMeta> = {

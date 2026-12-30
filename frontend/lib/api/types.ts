@@ -40,6 +40,7 @@ export const ANOMALY_TYPES = [
   "unexpected_pattern",
   "repeated_step",
   "run_limit_exceeded",
+  "tool_limit",
 ] as const;
 export type AnomalyType = (typeof ANOMALY_TYPES)[number];
 

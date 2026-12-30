@@ -184,6 +184,28 @@ In a sandbox replay, a call gets what the same call returned in the original run
 - **A function that yields its results one by one** can't be replayed. Decorate one that returns the whole result.
 - **A tool with side effects that the original run never called is blocked,** and the replay fails there. So a fix that gets further than the original run can end at such a tool.
 
+### Limit what a tool may be called with
+
+```python
+@gw.tool(limits=[gw.max_value("amount", 200)])
+def refund(order_id: str, amount: float) -> dict:
+    return bank.refund(order_id, amount)
+```
+
+A call over the limit raises the anomaly `tool_limit` (high). A new limit only observes: the call still runs. Once you have seen that it flags the right calls, let it stop them:
+
+```python
+@gw.tool(limits=[gw.max_value("amount", 200, mode="enforce")])
+```
+
+The tool then isn't called, and the agent gets a `gw.ToolLimitExceeded`. It can catch it and do something else, such as asking a person.
+
+- **A value that is missing or not a number counts as over the limit,** so `enforce` stops it too.
+- **Only a highest value can be declared.** A negative amount is below it, so check for that in the tool itself.
+- **A limit also holds outside a run and without Ghostwatch.** It is checked in your own process.
+- **Try it on a past run:** add the limit and [replay the run](#replay-your-agents-runs). The recorded call is blocked, and nothing real is touched. If your agent fails because of it, the replay says "Regressed", because the first run completed.
+- **It protects against mistakes, not against hostile code.** Only calls through the decorated function are covered.
+
 ## Share and control a run
 
 Other people can watch a run live in their browser, and pause it, resume it or send it instructions. Two kinds of link exist: a viewer link only watches, a controller link also steers. One person at a time has control; others can ask for it. People type a name to join, and nobody checks it.
