@@ -366,7 +366,7 @@ export function TraceView({ executionId }: { executionId: ID }) {
   }
   if (!data) return <TraceSkeleton />;
   return (
-    <>
+    <div className="flex h-full flex-col">
       <div aria-live="polite">
         {outdated && (
           <p className="border-b border-timed-out/50 bg-timed-out/10 px-6 py-2 text-timed-out">
@@ -381,7 +381,9 @@ export function TraceView({ executionId }: { executionId: ID }) {
           </p>
         )}
       </div>
-      <TraceBody trace={data} executionId={executionId} />
-    </>
+      <div className="min-h-0 flex-1">
+        <TraceBody trace={data} executionId={executionId} />
+      </div>
+    </div>
   );
 }
