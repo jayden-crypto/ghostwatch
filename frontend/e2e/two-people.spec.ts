@@ -18,9 +18,11 @@ const VIEWER = fixtures["share_links.create.viewer"].token;
 
 
 const test = base.extend<{ gateway: Awaited<ReturnType<typeof startGateway>> }>({
-  gateway: async ({}, provide) => {
+  gateway: async ({ browser }, provide) => {
     const gateway = await startGateway();
     await provide(gateway);
+    // Playwright closes only the pages it opened itself. The others would go on polling and slow down the next tests.
+    await Promise.all(browser.contexts().map((context) => context.close()));
     await gateway.down();
   },
 });

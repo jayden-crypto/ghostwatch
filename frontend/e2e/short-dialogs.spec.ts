@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { openPalette } from "./palette";
+
 /** 640 × 360 px is what a page gets on a 1280 × 720 laptop at 200% zoom. */
 test.use({ viewport: { width: 640, height: 360 } });
 
@@ -19,8 +21,7 @@ test("every part of the replay dialog can be reached in a short window", async (
 test("the last command of the menu can be reached in a short window", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("h1").first()).toBeVisible({ timeout: 15_000 });
-  await page.keyboard.press("Control+k");
-  const menu = page.getByRole("dialog");
+  const menu = await openPalette(page);
   await expect(menu).toBeInViewport({ ratio: 0.99 });
   await page.keyboard.press("End");
   await expect(menu.getByRole("option").last()).toBeInViewport({ ratio: 0.99 });
