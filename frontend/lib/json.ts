@@ -15,3 +15,11 @@ export function replaySourceOf(step: Pick<Step, "metadata">): ReplaySource | nul
   const source = step.metadata.replay_source;
   return typeof source === "string" && (REPLAY_SOURCES as readonly string[]).includes(source) ? (source as ReplaySource) : null;
 }
+
+const textOf = (value: Json | undefined): string | null => (typeof value === "string" && value.trim() !== "" ? value : null);
+
+/** `metadata.title`: what the agent calls a step for people, such as the order it handles. Null if it didn't say. */
+export const stepTitleOf = (step: Pick<Step, "metadata">): string | null => textOf(step.metadata.title);
+
+/** `metadata.summary`: how the step came out, in the agent's own words. Null if it didn't say. */
+export const stepSummaryOf = (step: Pick<Step, "metadata">): string | null => textOf(step.metadata.summary);

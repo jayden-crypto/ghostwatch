@@ -10,7 +10,7 @@
 import { Loader2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import { BrandMark } from "@/components/live/brand";
+import { BrandMark } from "@/components/brand";
 import { LiveModeBadge } from "@/components/live/live-mode-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

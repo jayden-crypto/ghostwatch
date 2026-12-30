@@ -220,6 +220,23 @@ describe("LiveRun", () => {
     await vi.waitFor(() => expect(screen.queryByTestId("held-step")).toBeNull(), { timeout: 4_000 });
   });
 
+  it("shows cards only for a run whose agent names its steps, and the same steps on the timeline", async () => {
+    const [first, ...rest] = TRACE.steps;
+    share.trace.mockResolvedValue({ ...TRACE, steps: [{ ...first, metadata: { title: "Desk lamp", summary: "Paid" } }, ...rest] });
+    show();
+    expect(await screen.findByTestId("step-cards")).toBeInTheDocument();
+    expect(screen.queryByTestId("waterfall")).toBeNull();
+    act(() => screen.getByRole("button", { name: "Timeline" }).click());
+    expect(screen.getByTestId("waterfall")).toBeInTheDocument();
+    expect(screen.queryByTestId("step-cards")).toBeNull();
+  });
+
+  it("keeps the timeline, without a switch, for every other run", async () => {
+    show();
+    expect(await screen.findByTestId("waterfall")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cards" })).toBeNull();
+  });
+
   it("keeps the newest step in view, the last ones too, which arrive together with the end of the run", async () => {
     const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(500);
     show();

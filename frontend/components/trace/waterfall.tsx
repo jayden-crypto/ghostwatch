@@ -15,7 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { ID } from "@/lib/api/types";
 import { isBlockedByPause, metaOf, REPLAY_SOURCE, stepStatusMeta, STEP_TYPE, TONE_TEXT } from "@/lib/enums";
 import { formatDuration } from "@/lib/format";
-import { replaySourceOf } from "@/lib/json";
+import { replaySourceOf, stepTitleOf } from "@/lib/json";
 import { LATE_STEP_HINT, type LateStep } from "@/lib/trace/late";
 import { axisTicks, barFor, tickLabel } from "@/lib/trace/layout";
 import type { TraceRow } from "@/lib/trace/tree";
@@ -156,6 +156,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
           {items.map((item) => {
             const row = rows[item.index];
             const { step } = row;
+            const title = stepTitleOf(step);
             const type = metaOf(STEP_TYPE, step.type, "StepType");
             const status = stepStatusMeta(step);
             const TypeIcon = type.icon;
@@ -220,6 +221,7 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
                     <span className="sr-only">{type.label}</span>
                   </span>
                   <span className={cn("truncate font-mono text-xs", step.status === "failed" && !isBlockedByPause(step) && "text-failed")}>{step.name}</span>
+                  {title && <span className="min-w-0 truncate text-xs text-fg-subtle">{title}</span>}
                   {row.node.attempts > 1 && (
                     <span
                       title={`Attempt ${step.attempt} of ${row.node.attempts}`}

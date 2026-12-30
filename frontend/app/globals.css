@@ -26,7 +26,6 @@
   --color-sev-medium: var(--sev-medium);
   --color-sev-high: var(--sev-high);
   --color-sev-critical: var(--sev-critical);
-  /* The shared run page only (.live-shell). */
   --color-desk: var(--desk);
   --color-avatar: var(--avatar);
   --color-here: var(--here);
@@ -75,28 +74,35 @@
 }
 
 :root {
-  /* Ghostwatch is dark-only. Surfaces step up in lightness; the chrome is monochrome. */
-  --background: #0a0a0b;
-  --surface: #111113;
-  --raised: #18181b;
-  --hover: #1e1e22;
-  --line: #232326;
-  --line-subtle: #1c1c1f;
+  /*
+   * Ghostwatch is dark-only: a lighter pane on a dark desk, after the run-page design of 2026-12-28. Surfaces step up
+   * in lightness; the chrome is monochrome.
+   */
+  --desk: #141415;
+  --background: #1b1b1c;
+  --surface: #252526;
+  --raised: #303032;
+  --hover: #353538;
+  --line: #3a3a3d;
+  --line-subtle: #2c2c2e;
 
-  --foreground: #ededef;
-  --fg-muted: #a1a1aa;
-  /* #71717A in the brief is 4.1:1 on the background; this is 5.8:1. */
-  --fg-subtle: #8a8a93;
+  --foreground: #f5f5f6;
+  --fg-muted: #d2d2d6;
+  --fg-subtle: #a9a9b0;
 
   /* Colour carries meaning only: execution and step status, then severity. */
-  --completed: #3fb950;
-  --failed: #f85149;
-  --timed-out: #d29922;
-  --running: #58a6ff;
-  --sev-low: #8a8a93;
-  --sev-medium: #d29922;
-  --sev-high: #f0883e;
-  --sev-critical: #f85149;
+  --completed: #7be392;
+  --failed: #ffaaa3;
+  --timed-out: #f5cb6b;
+  --running: #a3d0ff;
+  --sev-low: #a9a9b0;
+  --sev-medium: #f5cb6b;
+  --sev-high: #ffb27a;
+  --sev-critical: #ffaaa3;
+
+  /* People on a shared run: their initial, and the dot for "here now". */
+  --avatar: #5f5f65;
+  --here: #2f9e4c;
 
   /* JSON syntax. Desaturated on purpose so payloads never compete with status colour. */
   --json-string: #a8c7a0;
@@ -109,7 +115,7 @@
   --popover: var(--raised);
   --popover-foreground: var(--foreground);
   --primary: var(--foreground);
-  --primary-foreground: var(--background);
+  --primary-foreground: #111113;
   --secondary: var(--raised);
   --secondary-foreground: var(--foreground);
   --muted: var(--raised);
@@ -126,7 +132,7 @@
   --chart-4: var(--running);
   --chart-5: var(--fg-subtle);
   --radius: 0.375rem;
-  --sidebar: var(--background);
+  --sidebar: var(--desk);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--foreground);
   --sidebar-primary-foreground: var(--background);
@@ -134,38 +140,6 @@
   --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: var(--line-subtle);
   --sidebar-ring: var(--running);
-}
-
-/*
- * The shared run page (/live): a lighter pane on a dark desk, after the run-page design of 2026-12-28. Same names as
- * the tokens above, so everything drawn inside takes these shades. The shadcn ones are repeated because :root has
- * already filled them in with its own.
- */
-.live-shell {
-  --desk: #141415;
-  --background: #1b1b1c;
-  --surface: #252526;
-  --raised: #303032;
-  --hover: #353538;
-  --line: #3a3a3d;
-  --line-subtle: #2c2c2e;
-  --foreground: #f5f5f6;
-  --fg-muted: #d2d2d6;
-  --fg-subtle: #a9a9b0;
-  --completed: #7be392;
-  --failed: #ffaaa3;
-  --timed-out: #f5cb6b;
-  --running: #a3d0ff;
-  --avatar: #5f5f65;
-  --here: #2f9e4c;
-  --primary: var(--foreground);
-  --primary-foreground: #111113;
-  --muted: var(--raised);
-  --border: var(--line);
-  --input: var(--line);
-  --ring: var(--running);
-  background: var(--desk);
-  color: var(--foreground);
 }
 
 @layer base {
@@ -177,7 +151,7 @@
     color-scheme: dark;
   }
   body {
-    @apply bg-background text-13 text-foreground;
+    @apply bg-desk text-13 text-foreground;
     /* Names, errors and URLs from agents can be one long word: it breaks rather than leaving its box. */
     overflow-wrap: break-word;
   }

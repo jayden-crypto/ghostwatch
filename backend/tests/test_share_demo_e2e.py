@@ -126,6 +126,19 @@ def test_left_alone_the_agent_follows_its_policy(demo: SimpleNamespace) -> None:
     assert (trace.execution.status, trace.anomalies) == ("completed", [])
 
 
+def test_every_request_is_one_named_piece_of_work(demo: SimpleNamespace) -> None:
+    demo.desk.run({"requests": demo.script.REQUESTS[:2]})
+    steps = demo.trace().steps
+    paid, left = [step for step in steps if step.name == "refund_request"]
+    assert paid.metadata == {"title": "Desk lamp (ORD-3101)", "summary": "Paid $42.00"}
+    assert left.metadata == {
+        "title": "Standing desk (ORD-3102)",
+        "summary": "Left for a person: over the 200 limit",
+    }
+    # Everything the agent did is inside one of them.
+    assert {step.parent_step_id for step in steps if step.name != "refund_request"} == {paid.id, left.id}
+
+
 def test_people_pause_instruct_and_resume_the_run(
     demo: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

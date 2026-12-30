@@ -9,6 +9,8 @@ It decides in one of two ways:
   same two endings. The model gets the instructions and may hold a refund back because of them. It can
   never pay one that is against policy, whatever it was told: names on share links are not verified.
 
+Everything for one request happens inside a step of its own, `refund_request`.
+
 If the model fails or its answer cannot be used, the script takes over for the rest of the run.
 """
 
@@ -160,6 +162,7 @@ def read_instructions(run: gw.Execution, instructions: list[str]) -> bool:
     with run.step("read_instructions") as step:
         new = run.instructions()
         instructions += new
+        step.metadata["summary"] = f"{len(new)} new" if new else "Nothing new"
         step.output = {"new": new, "all": list(instructions)}
     return bool(new)
 
@@ -216,27 +219,35 @@ def run(
             on_start(run)
         for request in input["requests"]:
             order_id, customer_reason = request["order_id"], request["reason"]
-            order = look_up_order(order_id)
-            if model is not None:
-                try:
-                    why = decide_by_model(run, model, customer_reason, order, instructions)
-                except (ModelUnavailable, UnusableAnswer) as exc:
-                    model = None  # for the rest of the run
-                    with run.step("switch_to_script") as step:
-                        step.output = {"why": str(exc)}
-                    output["switched_to_script"] = {"at": order_id, "why": str(exc)}
-            if model is None:
-                why = decide_by_script(run, customer_reason, order, instructions)
+            # One step around everything done for this request, so that people see it as one piece of work.
+            # `title` and `summary` are what the shared run's page shows of it.
+            with run.step(
+                "refund_request", input={"order_id": order_id}, metadata={"title": order_id}
+            ) as request_step:
+                order = look_up_order(order_id)
+                request_step.metadata["title"] = f"{order['item']} ({order_id})"
+                if model is not None:
+                    try:
+                        why = decide_by_model(run, model, customer_reason, order, instructions)
+                    except (ModelUnavailable, UnusableAnswer) as exc:
+                        model = None  # for the rest of the run
+                        with run.step("switch_to_script") as step:
+                            step.output = {"why": str(exc)}
+                        output["switched_to_script"] = {"at": order_id, "why": str(exc)}
+                if model is None:
+                    why = decide_by_script(run, customer_reason, order, instructions)
 
-            if why is None:
-                try:
-                    issue_refund(order_id, order["amount"])
-                    output["refunded"].append(order_id)
-                except gw.SideEffectBlocked as exc:
-                    why = str(exc)
-            if why is not None:
-                with run.step(ASK, input={"order_id": order_id}) as step:
-                    output["needs_approval"][order_id] = why
-                    step.output = {"why": why}
+                if why is None:
+                    try:
+                        issue_refund(order_id, order["amount"])
+                        output["refunded"].append(order_id)
+                        request_step.metadata["summary"] = f"Paid ${order['amount']:.2f}"
+                    except gw.SideEffectBlocked as exc:
+                        why = str(exc)
+                if why is not None:
+                    with run.step(ASK, input={"order_id": order_id}) as step:
+                        output["needs_approval"][order_id] = why
+                        step.output = {"why": why}
+                    request_step.metadata["summary"] = f"Left for a person: {why}"
         run.output = output
     return output

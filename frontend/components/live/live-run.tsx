@@ -23,7 +23,7 @@
  * stopped asking for requests (lib/live/agent-silence).
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { Ghost, Pause, Radio, RefreshCw, Unplug } from "lucide-react";
+import { Ghost, Radio, RefreshCw, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { AuditTimeline } from "@/components/control/audit-timeline";
@@ -36,6 +36,7 @@ import { BrandMark } from "@/components/brand";
 import { ControlBar } from "@/components/live/control-bar";
 import { LiveModeBadge } from "@/components/live/live-mode-badge";
 import { PeopleList } from "@/components/live/people-list";
+import { HeldStep, StepCards } from "@/components/live/step-cards";
 import { StepInspector, type InspectorTab } from "@/components/trace/step-inspector";
 import { ROW_HEIGHT, Waterfall, WATERFALL_HEADER } from "@/components/trace/waterfall";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,6 +44,7 @@ import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
 import type { ControlRequest, ID, RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { pluralize } from "@/lib/format";
+import { stepTitleOf } from "@/lib/json";
 import { hear, SILENCE_CHECK_MS, silenceOf, type Heard } from "@/lib/live/agent-silence";
 import { requestKey } from "@/lib/live/handover";
 import { startHeartbeat, type HeartbeatAnswer } from "@/lib/live/heartbeat";
@@ -380,6 +382,25 @@ function ViewSwitch({ view, onView }: { view: View; onView: (view: View) => void
   );
 }
 
+/** The same steps, as the agent's own units of work or along the time axis. */
+function LayoutSwitch({ timeline, onChange }: { timeline: boolean; onChange: (timeline: boolean) => void }) {
+  return (
+    <div role="group" aria-label="Show the steps as" className="mx-4 mb-2 flex shrink-0 justify-end gap-1 md:mx-6">
+      {[false, true].map((value) => (
+        <button
+          key={String(value)}
+          type="button"
+          aria-pressed={timeline === value}
+          onClick={() => onChange(value)}
+          className={cn("h-7 rounded-md px-2.5 text-xs text-fg-muted hover:text-fg", timeline === value && "bg-surface font-medium text-fg")}
+        >
+          {value ? "Timeline" : "Cards"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const NO_REQUESTS: ControlRequest[] = [];
 
 /**
@@ -495,6 +516,10 @@ function RunBody({
   const [cursorId, setCursorId] = useState<ID | null>(null);
   const [tab, setTab] = useState<InspectorTab>("overview");
   const rows = useMemo(() => visibleRows(tree, collapsed), [tree, collapsed]);
+  /** Only an agent that names its steps for people gets cards; every other run is shown on its timeline. */
+  const hasCards = tree.roots.some((node) => stepTitleOf(node.step) !== null);
+  const [timeline, setTimeline] = useState(false);
+  const asCards = hasCards && !timeline;
   const selected = selectedId ? (tree.byId.get(selectedId) ?? null) : null;
   const span = traceSpan(execution, steps, now);
   const nowOffset = now - Date.parse(execution.started_at);
@@ -558,35 +583,38 @@ function RunBody({
       ) : (
         <div className={cn("relative mt-3 flex min-h-0 flex-1 overflow-hidden", view === "people" && "max-md:hidden")}>
           <div className="flex min-w-0 flex-1 flex-col">
+            {hasCards && <LayoutSwitch timeline={timeline} onChange={setTimeline} />}
             <div
               className="min-h-0 flex-1"
               // As tall as its steps, so that the held one follows right after the last of them.
-              style={heldBefore ? { flex: `0 1 ${WATERFALL_HEADER + rows.length * ROW_HEIGHT}px` } : undefined}
+              style={heldBefore && !asCards ? { flex: `0 1 ${WATERFALL_HEADER + rows.length * ROW_HEIGHT}px` } : undefined}
             >
-              <Waterfall
-                rows={rows}
-                span={span}
-                nowOffset={running ? nowOffset : null}
-                selectedId={selected?.step.id ?? null}
-                cursorId={cursorId}
-                highlighted={EMPTY}
-                onSelect={select}
-                onToggle={toggle}
-                onKeyDown={onKeyDown}
-                focusRequest={null}
-                followEnd={follow}
-              />
+              {asCards ? (
+                <StepCards
+                  roots={tree.roots}
+                  held={heldBefore}
+                  nowOffset={running ? nowOffset : null}
+                  selectedId={selected?.step.id ?? null}
+                  onSelect={select}
+                  followEnd={follow}
+                />
+              ) : (
+                <Waterfall
+                  rows={rows}
+                  span={span}
+                  nowOffset={running ? nowOffset : null}
+                  selectedId={selected?.step.id ?? null}
+                  cursorId={cursorId}
+                  highlighted={EMPTY}
+                  onSelect={select}
+                  onToggle={toggle}
+                  onKeyDown={onKeyDown}
+                  focusRequest={null}
+                  followEnd={follow}
+                />
+              )}
             </div>
-            {heldBefore && (
-              <p data-testid="held-step" className="mx-3 mt-1 flex shrink-0 items-center gap-3 rounded-[9px] bg-timed-out/15 px-3 py-2 text-xs md:mx-4">
-                <span className="min-w-0 truncate font-mono text-13 font-medium">{heldBefore.name}</span>
-                <span className="text-fg-muted">Not started</span>
-                <span className="ml-auto inline-flex items-center gap-1.5 text-timed-out">
-                  <Pause className="size-3 fill-current" aria-hidden="true" />
-                  Held
-                </span>
-              </p>
-            )}
+            {heldBefore && !asCards && <HeldStep step={heldBefore} className="mx-3 mt-1 md:mx-4" />}
           </div>
           {selected && (
             <StepInspector

@@ -566,6 +566,10 @@ Build the tree from `parent_step_id`. `depth` and `offset_ms` (start relative to
 computed by the backend. A step whose parent is not in the execution is laid out as a root. Every step of a
 replay's execution has `metadata.replay_source` (see Replays).
 
+A step can carry two texts for people in its `metadata`: `title`, what this piece of work is, and `summary`, how it came
+out. The page of a shared run shows a step with a title as a card, with the steps inside it. In the SDK they are
+set with `run.step("refund_request", metadata={"title": "Desk lamp"})` and, inside the block, `step.metadata["summary"] = "Paid"`.
+
 This is the schema-change failure from the demo: `web_search` returned `data` and `meta`, and
 `parse_results` asked for `results`.
 

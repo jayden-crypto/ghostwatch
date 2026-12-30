@@ -6,13 +6,12 @@ export const metadata: Metadata = {
 };
 
 /**
- * The share page's own frame, with its own shades (`live-shell` in globals.css). No dashboard navigation or
- * links: people here see one run and nothing else. Served by the share-only server too, so it must not import
+ * The share page's own frame. No dashboard navigation or links: people here see one run and nothing else. Served by the share-only server too, so it must not import
  * dashboard code.
  */
 export default function LiveLayout({ children }: LayoutProps<"/live">) {
   return (
-    <main id="main" className="live-shell h-full overflow-y-auto">
+    <main id="main" className="h-full overflow-y-auto">
       {children}
     </main>
   );
