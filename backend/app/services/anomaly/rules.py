@@ -1,4 +1,4 @@
-"""The ten deterministic anomaly rules.
+"""The eleven deterministic anomaly rules.
 
 Each rule is a pure function of stored data. It returns a draft, or None when it does not fire.
 Explanations are templates that state the observed value, the baseline figures and the threshold
@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any
 
 from app.models import Execution, Step
+from app.services import outcomes
 from app.services.anomaly import thresholds as t
 from app.services.anomaly.baseline import NOTHING_UNCOUNTED, Baseline, RecentRun, UncountedTime
 from app.services.anomaly.blocked import is_blocked
@@ -752,6 +753,44 @@ def run_limit_exceeded(rule_input: RuleInput) -> AnomalyDraft | None:
     )
 
 
+def outcome_mismatch(rule_input: RuleInput) -> AnomalyDraft | None:
+    """A tool reported one thing, and its check found another. The run's own status doesn't matter."""
+    wrong = [step for step in rule_input.steps if outcomes.has_result(step, outcomes.MISMATCH)]
+    if not wrong:
+        return None
+    first = wrong[0]
+    found = "found nothing" if first.outcome["observed"] is None else "found something else"
+    if first.status == "completed":
+        title = f"{first.name} reported success, but its check {found}"
+    else:
+        title = f"{first.name} reported a failure, but its check found something"
+    said = [
+        f"{_step_label(step)} {outcomes.what_the_check_saw(step)}" for step in wrong[: t.MAX_EVIDENCE_ITEMS]
+    ]
+    more = f" {len(wrong) - len(said)} more calls are not listed." if len(wrong) > len(said) else ""
+    return AnomalyDraft(
+        type="outcome_mismatch",
+        severity="critical",
+        title=title if len(title) <= 80 else "What a tool reported is not what its check found",
+        explanation=(
+            f"{'. '.join(said)}.{more} Rule fires when the check of a tool call (`verify`) finds another value than "
+            "the call should have led to, nothing at all, or something although the call failed."
+        ),
+        evidence=[
+            _evidence(
+                "step",
+                f"{_step_label(step)} {outcomes.what_the_check_saw(step)}",
+                ref_id=step.id,
+                field="outcome.observed",
+                observed=step.outcome["observed"],
+                expected=outcomes.expected_value(step),
+            )
+            for step in wrong[: t.MAX_EVIDENCE_ITEMS]
+        ],
+        about=frozenset(step.name for step in wrong),
+    )
+
+
 RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     duration_spike,
     token_spike,
@@ -763,6 +802,7 @@ RULES: tuple[Callable[[RuleInput], AnomalyDraft | None], ...] = (
     unexpected_pattern,
     repeated_step,
     run_limit_exceeded,
+    outcome_mismatch,
 )
 BASELINE_RULES = frozenset({"duration_spike", "token_spike", "unexpected_pattern"})
 # What these find is about the run as a whole, so their drafts have no `about`.

@@ -551,6 +551,14 @@ Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 
 - A batch is all-or-nothing: if any event is rejected, none is stored.
 - `step.completed` or `step.failed` for a step that was never started in this execution, or has already
   ended, is a `422`. A step id can be started once.
+- `outcome.checked` says what a tool's own check saw when it looked up what a call really did. It carries the
+  `step_id` of a step that has ended, and a step can be checked once. `answer` is one of these:
+  - `seen`: the check found something. `expected` is what a successful call leads to, `observed` what is there.
+  - `nothing`: the check found nothing. `expected` is optional.
+  - `no_answer`: with the `reason` `error` (then `error` says what went wrong), `timeout` or `not_run`.
+
+  The backend compares, and the step's `outcome` in the trace has the result. Both values are stored, so they should not
+  hold more personal data than needed. A check has to come before the run's terminal event.
 - After a terminal event, a new non-`log` event is a `409 execution_already_terminal`.
 - When Ghostwatch times a run out, the agent may only have been slow or cut off, so **late events** are still stored, until
   the agent reports its own end. After that, only `log` events are accepted again.
@@ -590,6 +598,20 @@ Build the tree from `parent_step_id`. `depth` and `offset_ms` (start relative to
 computed by the backend. A step whose parent is not in the execution is laid out as a root. Every step of a
 replay's execution has `metadata.replay_source` (see Replays).
 
+`outcome` is what the tool's check saw after the call (`outcome.checked`), or `null` if the call was not checked:
+
+| The step | The check found | `result` |
+|---|---|---|
+| completed | the expected value | `match` |
+| completed | another value, or nothing | `mismatch` |
+| failed | nothing, or an empty value such as `0` where another was expected | `match` |
+| failed | anything else | `mismatch` |
+| either | no answer | `unknown`, with a `reason` |
+
+Numbers are compared as numbers: 45 and 45.0 are the same, and the rounding error of a sum of floats (below 1e-9) is no
+difference. The order of a list is one. A value above the size limit is cut when it is stored. A
+completed step with such a value is `unknown` with the reason `too_large`.
+
 This is the schema-change failure from the demo: `web_search` returned `data` and `meta`, and
 `parse_results` asked for `results`.
 
@@ -623,12 +645,12 @@ counted in the overview but are not in the points.
 
 ## Anomalies
 
-Ten deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
+Eleven deterministic rules run when an execution ends: `duration_spike`, `token_spike`,
 `repeated_tool_failure`, `excessive_retries`, `repeated_timeouts`, `ghost_completion`, `stale_execution`,
-`unexpected_pattern`, `repeated_step`, `run_limit_exceeded`. Their thresholds are constants in
+`unexpected_pattern`, `repeated_step`, `run_limit_exceeded`, `outcome_mismatch`. Their thresholds are constants in
 `backend/app/services/anomaly/thresholds.py`.
 
-- All but `repeated_timeouts`, `ghost_completion` and `stale_execution` also run on every sweep
+- All but `repeated_timeouts`, `ghost_completion`, `stale_execution` and `outcome_mismatch` also run on every sweep
   (`SWEEPER_INTERVAL_SECONDS`, default 30) while the execution is still `running`; `repeated_tool_failure` then only looks
   inside that execution. What they find stays true, whatever the run does next. An investigation starts at the end, not
   before.
@@ -645,6 +667,9 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
   tool that an earlier normal run used, but none of the last 20, is `low`.
 - `run_limit_exceeded` compares the run with its own `config.limits` (`high`). A run that declares none is flagged above
   500 steps (`medium`). Steps that a pause blocked count too, and paused time doesn't.
+- `outcome_mismatch` (`critical`) is a step whose `outcome.result` is `mismatch`, whatever the run's own status is. An
+  `unknown` outcome raises nothing. For checks that arrive after Ghostwatch has timed the run out, no anomaly is raised,
+  because the run stays as it ended. The investigation of the late events names them.
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
   call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
   meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with
@@ -713,8 +738,8 @@ A report separates three things:
   and noted under `evidence_gaps`.
 - **`root_cause.status`** is `confirmed` only when a deterministic signature matched
   (`missing_key_in_upstream_output`, `retry_exhaustion`, `tool_http_error`, `stuck_in_loop`,
-  `timeout_in_step`, `ghost_completion`). The first match in this order is the root cause, and the others are listed
-  as further hypotheses. A model's hypothesis is `probable` at most. With no signature and no surviving hypothesis it
+  `timeout_in_step`, `outcome_mismatch`, `ghost_completion`). The first match in this order is the root cause, and the
+  others are listed as further hypotheses. A model's hypothesis is `probable` at most. With no signature and no surviving hypothesis it
   is `no_problem_found` if the run completed, all of its steps completed and no anomaly was raised on it, and
   `insufficient_evidence` otherwise. `no_problem_found` is about the record. Ghostwatch doesn't check whether the
   agent's result is right.
@@ -722,6 +747,8 @@ A report separates three things:
   step that failed did so with another error, and the agent went on after it. No signature about that step matches then.
 - **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least
   10 times since its last new tool call, counted as for `repeated_step`. It says that the run was repeating itself, not why.
+- **`outcome_mismatch`** means that a tool's check found something else than the tool had reported. The check is code of
+  the agent's developer. The report says what it saw, not why the two differ.
 
 `provider` says who contributed the hypotheses. If the model call fails or no key is configured, the report is
 produced by `rule_based`, `provider` says so, and `evidence_gaps` gives the reason. `summary` is always a

@@ -1,8 +1,8 @@
 """Contract §5: event ingestion."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.schemas.common import (
     MAX_EXACT_INTEGER,
@@ -98,6 +98,30 @@ class ControlInstructionReadPayload(ContractModel):
     intervention_ids: list[InterventionId] = Field(min_length=1)
 
 
+class OutcomeCheckedPayload(ContractModel):
+    """What a check saw when it looked up what a tool call really did. The backend compares (services/outcomes.py)."""
+
+    step_id: StepId
+    check: str = Field(min_length=1)
+    answer: Literal["seen", "nothing", "no_answer"]
+    expected: Json = None
+    observed: Json = None
+    reason: Literal["error", "timeout", "not_run"] | None = None
+    error: ErrorInfoInput | None = None
+
+    @model_validator(mode="after")
+    def _answer_has_its_fields(self) -> Self:
+        if self.answer == "seen" and (self.expected is None or self.observed is None):
+            raise ValueError("answer 'seen' needs `expected` and `observed`")
+        if self.answer != "seen" and self.observed is not None:
+            raise ValueError("only answer 'seen' has `observed`")
+        if (self.answer == "no_answer") != (self.reason is not None):
+            raise ValueError("`reason` is set exactly when the answer is 'no_answer'")
+        if (self.reason == "error") != (self.error is not None):
+            raise ValueError("`error` is set exactly when the reason is 'error'")
+        return self
+
+
 class _Event(ContractModel):
     seq: int = Field(ge=1, lt=MAX_INTEGER)  # after a timeout it is stored one higher (late_events)
     timestamp: EventTime
@@ -163,6 +187,11 @@ class ControlInstructionRead(_Event):
     payload: ControlInstructionReadPayload
 
 
+class OutcomeChecked(_Event):
+    type: Literal["outcome.checked"]
+    payload: OutcomeCheckedPayload
+
+
 ControlEvent = (
     ControlPaused | ControlResumed | ControlPauseExpired | ControlInstructionReceived | ControlInstructionRead
 )
@@ -175,6 +204,7 @@ IngestEvent = Annotated[
     | ExecutionFailed
     | ExecutionTimedOut
     | Log
+    | OutcomeChecked
     | ControlEvent,
     Field(discriminator="type"),
 ]

@@ -31,6 +31,7 @@ class InvestigationContext:
     interventions: Sequence[tuple[Intervention, str]] = ()
     loop: Repeat | None = None  # what the run was still repeating when it failed or timed out
     late: LateReport | None = None  # what the agent sent after the sweeper had timed the run out
+    checked: Sequence[Step] = ()  # the steps whose outcome was checked, also if that came after the timeout
 
 
 def _load_loop(session: Session, execution: Execution, late: LateReport | None) -> Repeat | None:
@@ -69,4 +70,5 @@ def load_context(session: Session, execution: Execution) -> InvestigationContext
         ).all(),
         loop=_load_loop(session, execution, late),
         late=late,
+        checked=[step for step in steps if step.outcome is not None],
     )
