@@ -8,6 +8,7 @@ export function EmptyState({
   description,
   command,
   action,
+  isPage = false,
 }: {
   icon: LucideIcon;
   title: string;
@@ -15,12 +16,15 @@ export function EmptyState({
   /** A shell command that produces data for this view. */
   command?: string;
   action?: ReactNode;
+  /** This is all the page shows, so the title is the page's heading. */
+  isPage?: boolean;
 }) {
+  const Title = isPage ? "h1" : "p";
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-line px-6 py-14 text-center">
       <Icon className="size-5 text-fg-subtle" strokeWidth={1.5} aria-hidden="true" />
       <div className="max-w-md">
-        <p className="text-sm font-medium">{title}</p>
+        <Title className="text-sm font-medium">{title}</Title>
         <p className="mt-1 text-fg-muted">{description}</p>
       </div>
       {command && (

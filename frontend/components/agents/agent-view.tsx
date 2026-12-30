@@ -81,6 +81,7 @@ export function AgentView({ agentId }: { agentId: ID }) {
       <div className="p-6">
         {isNotFound(agent.error) ? (
           <EmptyState
+            isPage
             icon={SearchX}
             title="This agent does not exist"
             description={agent.error.message}
@@ -91,7 +92,7 @@ export function AgentView({ agentId }: { agentId: ID }) {
             }
           />
         ) : (
-          <ErrorState error={agent.error} onRetry={() => void agent.refetch()} title="This agent could not be loaded" />
+          <ErrorState isPage error={agent.error} onRetry={() => void agent.refetch()} title="This agent could not be loaded" />
         )}
       </div>
     );

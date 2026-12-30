@@ -343,6 +343,7 @@ export function TraceView({ executionId }: { executionId: ID }) {
       <div className="p-6">
         {isNotFound(error) ? (
           <EmptyState
+            isPage
             icon={SearchX}
             title="This execution does not exist"
             description={error.message}
@@ -353,7 +354,7 @@ export function TraceView({ executionId }: { executionId: ID }) {
             }
           />
         ) : (
-          <ErrorState error={error} onRetry={() => void refetch()} title="This trace could not be loaded" />
+          <ErrorState isPage error={error} onRetry={() => void refetch()} title="This trace could not be loaded" />
         )}
       </div>
     );
