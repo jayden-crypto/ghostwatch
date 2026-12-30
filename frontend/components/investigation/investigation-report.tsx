@@ -15,7 +15,7 @@
  */
 import { ArrowRight, CircleCheck, CircleDashed, CircleHelp, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { ConfidenceBadge } from "@/components/data/badges";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -161,7 +161,7 @@ function Tag({ children, className }: { children: ReactNode; className?: string 
 
 function FactCard({ fact, executionId, flash }: { fact: Fact; executionId: ID; flash: boolean }) {
   return (
-    <li id={anchor("fact", fact.id)} className="relative scroll-mt-4 rounded-lg border border-line bg-surface">
+    <li id={anchor("fact", fact.id)} tabIndex={-1} className="relative scroll-mt-4 rounded-lg border border-line bg-surface">
       {flash && <span aria-hidden="true" className="row-flash pointer-events-none absolute inset-0 rounded-lg" />}
       <div className="flex gap-3 px-4 py-3">
         <span className="num mt-px h-5 shrink-0 rounded-sm bg-fg px-1.5 font-mono text-xs font-semibold leading-5 text-background">{fact.id}</span>
@@ -195,7 +195,7 @@ function HypothesisCard({
 }) {
   const isRoot = rootCause.hypothesis_id === hypothesis.id;
   return (
-    <li id={anchor("hypothesis", hypothesis.id)} className="relative scroll-mt-4 rounded-lg border border-dashed border-line">
+    <li id={anchor("hypothesis", hypothesis.id)} tabIndex={-1} className="relative scroll-mt-4 rounded-lg border border-dashed border-line">
       {flash && <span aria-hidden="true" className="row-flash pointer-events-none absolute inset-0 rounded-lg" />}
       <div className="flex gap-3 px-4 py-3">
         <span className="num mt-px h-5 shrink-0 rounded-sm border border-dashed border-fg-muted px-1.5 font-mono text-xs font-semibold leading-[18px]">{hypothesis.id}</span>
@@ -257,9 +257,17 @@ export function InvestigationReportView({
 
   const open = useCallback((kind: "fact" | "hypothesis", id: string) => {
     const target = anchor(kind, id);
-    document.getElementById(target)?.scrollIntoView({ block: "center", behavior: "smooth" });
     setFlash({ target, at: Date.now() });
   }, []);
+  // After the render: the flash replaces the card. The focus goes along, so that a screen reader reads the card and Tab goes on from it.
+  useEffect(() => {
+    const card = flash && document.getElementById(flash.target);
+    if (!card) return;
+    // The rule in globals.css for less motion doesn't reach a scroll started from here.
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    card.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+    card.focus({ preventScroll: true });
+  }, [flash]);
   const flashing = (kind: "fact" | "hypothesis", id: string) => flash?.target === anchor(kind, id);
 
   const stepLabel = (id: ID) => {

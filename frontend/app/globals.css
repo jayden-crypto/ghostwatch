@@ -207,4 +207,9 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  /* It marks where a link landed, so it stays for a moment, without fading. */
+  .row-flash {
+    animation-duration: 2s !important;
+    animation-timing-function: step-end !important;
+  }
 }
