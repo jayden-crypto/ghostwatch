@@ -226,6 +226,23 @@ describe("ControlBar", () => {
     expect(region()).toHaveTextContent("They aren't here right now");
   });
 
+  it("announces a pause, who has control and who asks for it, but no running times", () => {
+    const announced = () => screen.getAllByRole("status").map((one) => one.textContent);
+    const { rerender } = bar({ control: { ...CONTROL, controller: SAM } });
+    const [state] = screen.getAllByRole("status");
+    expect(announced()).toEqual(["ControlRunningSam (name not verified) has control."]);
+
+    rerender({ control: { ...CONTROL, state: "paused", paused_since: new Date().toISOString() } });
+    // The same element with a new text: a screen reader only announces changes of a status that is already there.
+    expect(screen.getAllByRole("status")[0]).toBe(state);
+    expect(announced()).toEqual(["ControlPausedYou have control.", ""]);
+
+    const requests = screen.getAllByRole("status")[1];
+    rerender({ control: { ...CONTROL, control_requests: [{ participant: SAM, requested_at: "2026-11-15T17:00:00.000Z" }] } });
+    expect(screen.getAllByRole("status")[1]).toBe(requests);
+    expect(announced()).toEqual(["ControlRunningYou have control.", "Asking for control: Sam (name not verified)"]);
+  });
+
   it("gives up control at once while running, and warns first while the run is held", async () => {
     bar();
     await userEvent.click(button("Give up control"));
