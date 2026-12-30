@@ -13,6 +13,8 @@
  *   poll, means the link was revoked or expired.
  * - `resync()` is for a page that becomes visible again (a phone after a call): it reopens the stream
  *   at once and asks for a hint, whatever state the timers were in.
+ * - `connectionLost()` is for a browser that says it lost its network. An open stream can look fine for up to
+ *   SILENCE_MS then, so it is dropped and a poll decides at once: a server on this computer still answers.
  */
 import { isApiError } from "@/lib/api/errors";
 import type { ShareApi, ShareStream } from "@/lib/api/share-client";
@@ -41,6 +43,7 @@ export type SyncMode =
 
 export interface HintSync {
   resync(): void;
+  connectionLost(): void;
   stop(): void;
 }
 
@@ -185,6 +188,10 @@ export function startHintSync({ api, onHint, onMode }: HintSyncOptions): HintSyn
       failures = 0;
       poll();
       open();
+    },
+    connectionLost() {
+      failures = FAILURES_BEFORE_POLLING;
+      broke();
     },
     stop() {
       finished = true;

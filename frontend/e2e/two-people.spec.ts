@@ -106,6 +106,34 @@ test("without an answer from the server a page says so, and catches up afterward
   await expect(control(ben).getByText("Ann (name not verified) has control.")).toBeVisible();
 });
 
+test("a page whose own network is gone says so at once, and catches up when it is back", async ({ browser, gateway }) => {
+  void gateway;
+  const ann = await join(browser, "Ann", CONTROLLER);
+  const badge = ann.getByTestId("sync-badge");
+  await ann.context().setOffline(true);
+  await expect(badge).toHaveAttribute("data-mode", "offline", { timeout: 5_000 });
+  await expect(ann.getByText("what you see here may be out of date")).toBeVisible();
+  // Meanwhile somebody else takes control.
+  const ben = await join(browser, "Ben", CONTROLLER);
+  await control(ben).getByRole("button", { name: "Take control" }).click();
+  await expect(control(ben)).toContainText("You have control.");
+  await ann.context().setOffline(false);
+  await expect(badge).toHaveAttribute("data-mode", "live", { timeout: 5_000 });
+  await expect(control(ann)).toContainText("Ben (name not verified) has control.");
+});
+
+test("a lost answer to Take control isn't a question any more once the page shows who has control", async ({ browser, gateway }) => {
+  void gateway;
+  const ann = await join(browser, "Ann", CONTROLLER);
+  await ann.route("**/share/control/request", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await control(ann).getByRole("button", { name: "Take control" }).click();
+  await expect(control(ann)).toContainText("You have control.");
+  await expect(control(ann)).not.toContainText("may or may not have arrived");
+});
+
 test("a link that is revoked signs out only the people who came through it", async ({ browser, gateway }) => {
   const ann = await join(browser, "Ann", CONTROLLER);
   const vera = await join(browser, "Vera", VIEWER);

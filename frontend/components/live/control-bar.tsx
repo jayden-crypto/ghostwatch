@@ -46,6 +46,12 @@ interface HandoverAttempt {
 const sendHandover = (op: HandoverOp): Promise<RunControl> =>
   op.op === "request" ? shareApi.requestControl() : op.op === "hand_off" ? shareApi.handOff(op.to.id) : shareApi.releaseControl();
 
+/** Whether `control` shows that a request went through. When it was sent, the opposite was true. */
+function isDone(op: HandoverOp, youId: ID, control: RunControl): boolean {
+  const has = control.controller?.id;
+  return op.op === "request" ? has === youId : op.op === "release" ? has !== youId : has === op.to.id;
+}
+
 /** Why taking, asking for, handing over or giving up control was refused. */
 function handoverRefusal(error: unknown, op: HandoverOp): ReactNode {
   if (!isApiError(error)) return refusal(error);
@@ -160,6 +166,10 @@ export function ControlBar({
 
   const state = control.state;
   const standing = standingOf(session, control);
+  // Its answer was lost, but the run's control says it went through: nothing left to try again.
+  if (handover && !handover.sending && unanswered(handover.error) && isDone(handover.op, session.participant.id, control)) {
+    setHandover(null);
+  }
   const sending = attempt?.sending ?? false;
   const failed = attempt && !attempt.sending ? attempt : null;
 

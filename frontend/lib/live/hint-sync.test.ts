@@ -196,6 +196,22 @@ describe("startHintSync", () => {
     expect(modes.at(-1)).toBe("live");
   });
 
+  it("a lost network drops the stream and lets a poll decide at once", async () => {
+    const { api, latest, modes, sync } = setup();
+    api.hint.mockRejectedValue(new Error("offline"));
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    sync.connectionLost();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(modes).toEqual(["connecting", "live", "connecting", "offline"]);
+    // A server on this computer answers without a network.
+    api.hint.mockResolvedValue(hint());
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    expect(modes.at(-1)).toBe("polling");
+    sync.resync();
+    latest().handlers.onMessage({ event: "hello", data: hint() });
+    expect(modes.at(-1)).toBe("live");
+  });
+
   it("a poll that hung doesn't undo what a later one said, nor what the stream says", async () => {
     const { api, latest, modes } = setup();
     let failFirst!: (error: Error) => void;

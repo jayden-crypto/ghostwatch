@@ -278,6 +278,24 @@ describe("ControlBar", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("drops the warning about a lost answer once the run's control shows that the request went through", async () => {
+    const lost = () => new ApiError("network_error", "Could not reach the share server.", null);
+    share.requestControl.mockRejectedValueOnce(lost());
+    const { rerender } = bar({ control: { ...CONTROL, controller: null } });
+    await userEvent.click(button("Take control"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trying again is safe.");
+    rerender({ control: { ...CONTROL, controller: SAM } }); // somebody else has it: that says nothing about the request
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    rerender({ control: CONTROL });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    share.releaseControl.mockRejectedValueOnce(lost());
+    await userEvent.click(button("Give up control"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trying again is safe.");
+    rerender({ control: { ...CONTROL, controller: null } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("says who has control when a hand-off is refused for not having it", async () => {
     share.handOff.mockRejectedValueOnce(new ApiError("not_in_control", "taken", 409, { controller: { ...SAM, display_name: "Kim" } }));
     const control = { ...CONTROL, control_requests: [{ participant: SAM, requested_at: "2026-11-15T17:00:00.000Z" }] };
