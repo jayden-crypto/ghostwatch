@@ -6,16 +6,18 @@
  *
  * Only what is confirmed is shown: the state comes from `/share/control`, and nothing changes on screen
  * until it says so. `pause_requested` is not paused yet; the agent stops at its next checkpoint.
- * Who is here is shown above it (components/control/people-here). Taking control, asking for it, handing
+ * Who is here is shown beside the run (components/live/people-list). Taking control, asking for it, handing
  * it over and giving it up (A10) are components/control/handover, sent from here.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowUp, Check, Pause, Play } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
 import { ControlOffer, ControllerTools } from "@/components/control/handover";
 import { PersonName } from "@/components/control/person-name";
 import { ControlStateBadge, InterventionStatusBadge } from "@/components/data/badges";
 import { ErrorState } from "@/components/data/states";
 import { Duration, Timestamp } from "@/components/data/values";
+import { Avatar } from "@/components/live/avatar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { isApiError } from "@/lib/api/errors";
@@ -228,7 +230,7 @@ export function ControlBar({
   const instruct = (event: FormEvent) => {
     event.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || sending) return;
     void send(
       retryOf((body) => body.action === "instruct" && body.text === trimmed) ?? {
         action: "instruct",
@@ -238,7 +240,16 @@ export function ControlBar({
     );
   };
 
+  /** Enter sends, as in a chat. On a phone it stays a line break: there the button is within reach of the thumb. */
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  };
+
   const note = ended ? null : stateNote(control);
+  const inControl = !ended && standing === "in_control";
 
   return (
     <section
@@ -247,196 +258,227 @@ export function ControlBar({
       tabIndex={-1}
       onFocus={(event) => (focused.current = event.target)}
       onBlur={() => (focused.current = null)}
-      className="flex flex-col gap-3 rounded-md border border-line p-3"
+      className="mx-auto flex w-full max-w-3xl flex-col gap-2.5 outline-none"
     >
-      {/* A status: others change it too, so a screen reader has to say when the run is paused or control changes hands. */}
-      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-        <h2 className="font-medium">Control</h2>
-        {!ended && <ControlStateBadge state={state} />}
-        <p className="text-fg-muted">
-          {ended ? (
-            // Now it is whoever had it last. Null can also mean that their link has ended since, so that says nothing.
-            control.controller && <>{standing === "in_control" ? "You" : nameOf(control.controller)} had control last.</>
-          ) : standing === "in_control" ? (
-            <>You have control.</>
-          ) : control.controller ? (
-            <>{nameOf(control.controller)} has control.</>
-          ) : (
-            <>Nobody has control right now.</>
-          )}
-        </p>
-        {ended && (
-          <p className="basis-full text-fg-muted">
-            The run has ended, so it can&apos;t be paused or instructed any more.
-            {control.paused_ms > 0 && (
-              <>
-                {" "}
-                It was paused for <Duration ms={control.paused_ms} /> in all.
-              </>
-            )}
-          </p>
-        )}
-      </div>
+      {instructionsError ? (
+        <ErrorState compact error={instructionsError} onRetry={onRetryInstructions} title="Instructions could not be loaded" />
+      ) : (
+        instructions.length > 0 && <Instructions rows={instructions} youId={session.participant.id} />
+      )}
 
-      {ended ? (
-        text.trim() && (
+      <div className="flex max-h-[55dvh] flex-col gap-3 overflow-y-auto rounded-[20px] border border-line bg-surface p-3 shadow-[0_16px_44px_#00000073]">
+        <div className="flex flex-wrap items-center gap-3">
+          <Avatar name={ended ? null : (control.controller?.display_name ?? null)} className="size-8.5 text-13" />
+          <div className="flex min-w-0 flex-1 basis-52 flex-col gap-0.5">
+            {/* A status: others change it too, so a screen reader has to say when the run is paused or control changes hands. */}
+            <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
+              <h2 className="sr-only">Control</h2>
+              {!ended && <ControlStateBadge state={state} className="font-semibold" />}
+              <p className="min-w-0 text-fg-muted">
+                {ended ? (
+                  // Now it is whoever had it last. Null can also mean that their link has ended since, so that says nothing.
+                  control.controller && <>{standing === "in_control" ? "You" : nameOf(control.controller)} had control last.</>
+                ) : standing === "in_control" ? (
+                  <>You have control.</>
+                ) : control.controller ? (
+                  <>{nameOf(control.controller)} has control.</>
+                ) : (
+                  <>Nobody has control right now.</>
+                )}
+              </p>
+              {ended && (
+                <p className="basis-full text-fg-muted">
+                  The run has ended, so it can&apos;t be paused or instructed any more.
+                  {control.paused_ms > 0 && (
+                    <>
+                      {" "}
+                      It was paused for <Duration ms={control.paused_ms} /> in all.
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+            {!ended && note && (
+              <p data-testid="control-note" className="text-sm text-fg wrap-anywhere">
+                {note}
+                {pausedSince !== null && (
+                  <span className="text-fg-muted">
+                    {" "}
+                    Held for <Duration ms={Math.max(0, now - Date.parse(pausedSince))} />.
+                  </span>
+                )}
+              </p>
+            )}
+          </div>
+          {inControl && (
+            <div className="flex gap-2">
+              <Button variant="outline" className="px-3.5" disabled={sending || !allows("pause", state)} onClick={() => act("pause")}>
+                <Pause aria-hidden="true" className="fill-current" />
+                Pause
+              </Button>
+              <Button
+                variant={allows("resume", state) ? "default" : "outline"}
+                className="px-3.5"
+                disabled={sending || !allows("resume", state)}
+                onClick={() => act("resume")}
+              >
+                <Play aria-hidden="true" className="fill-current" />
+                Resume
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {ended && text.trim() && (
           <div className="text-sm">
             {/* Its request may still be on the way or lost, so this doesn't say that it was not sent. */}
             <p className="text-fg-muted">Still in the box when the run ended:</p>
             <p className="whitespace-pre-wrap break-words">{text.trim()}</p>
           </div>
-        )
-      ) : (
-        note && (
-          <p data-testid="control-note" className="text-sm text-fg">
-            {note}
-            {pausedSince !== null && (
-              <span className="text-fg-muted">
-                {" "}
-                Held for <Duration ms={Math.max(0, now - Date.parse(pausedSince))} />.
-              </span>
-            )}
+        )}
+
+        {!ended && silence && (
+          <p data-testid="agent-silent" className="text-sm text-timed-out">
+            {silence.lastPollAt === null ? (
+              <>The agent hasn&apos;t checked for requests yet.</>
+            ) : (
+              <>
+                The agent hasn&apos;t checked for requests for at least <Duration ms={silence.ms} /> (last at{" "}
+                <Timestamp value={silence.lastPollAt} mode="time" /> UTC).
+              </>
+            )}{" "}
+            It normally does about once a second. Until it does, nothing sent from here reaches it.
           </p>
-        )
-      )}
+        )}
 
-      {!ended && silence && (
-        <p data-testid="agent-silent" className="text-sm text-timed-out">
-          {silence.lastPollAt === null ? (
-            <>The agent hasn&apos;t checked for requests yet.</>
-          ) : (
-            <>
-              The agent hasn&apos;t checked for requests for at least <Duration ms={silence.ms} /> (last at{" "}
-              <Timestamp value={silence.lastPollAt} mode="time" /> UTC).
-            </>
-          )}{" "}
-          It normally does about once a second. Until it does, nothing sent from here reaches it.
-        </p>
-      )}
+        {!ended && standing === "viewer" && (
+          <p className="text-sm text-fg-muted">
+            You&apos;re watching with a viewer link. Only the person with control can pause, resume or instruct the run.
+          </p>
+        )}
+        {!ended && standing === "not_in_control" && (
+          <ControlOffer offer={offer} busy={handing} onRequest={() => void changeHands({ op: "request" })} />
+        )}
 
-      {!ended && standing === "viewer" && (
-        <p className="text-sm text-fg-muted">
-          You&apos;re watching with a viewer link. Only the person with control can pause, resume or instruct the run.
-        </p>
-      )}
-      {!ended && standing === "not_in_control" && (
-        <ControlOffer offer={offer} busy={handing} onRequest={() => void changeHands({ op: "request" })} />
-      )}
-
-      {!ended && standing === "in_control" && (
-        <ControllerTools
-          {...shownRequests(control, session.participant.id, dismissed)}
-          present={present}
-          busy={handing}
-          warnOnRelease={allows("resume", state)}
-          onHandOff={(to) => void changeHands({ op: "hand_off", to })}
-          onNotNow={(request) => setDismissed((now) => new Map(now).set(request.participant.id, request.requested_at))}
-          onShowHidden={() => setDismissed(new Map())}
-          onRelease={() => void changeHands({ op: "release" })}
-        />
-      )}
-
-      {handoverFailed && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm">
-          <p className="min-w-0 flex-1">{handoverRefusal(handoverFailed.error, handoverFailed.op)}</p>
-          {unanswered(handoverFailed.error) && !ended && (
-            <Button size="xs" variant="outline" onClick={() => void changeHands(handoverFailed.op)}>
-              Try again
-            </Button>
-          )}
-          <Button size="xs" variant="ghost" onClick={() => setHandover(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
-
-      {!ended && standing === "in_control" && (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={sending || !allows("pause", state)} onClick={() => act("pause")}>
-              Pause
-            </Button>
-            <Button size="sm" variant="outline" disabled={sending || !allows("resume", state)} onClick={() => act("resume")}>
-              Resume
+        {handoverFailed && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm">
+            <p className="min-w-0 flex-1">{handoverRefusal(handoverFailed.error, handoverFailed.op)}</p>
+            {unanswered(handoverFailed.error) && !ended && (
+              <Button size="xs" variant="outline" onClick={() => void changeHands(handoverFailed.op)}>
+                Try again
+              </Button>
+            )}
+            <Button size="xs" variant="ghost" onClick={() => setHandover(null)}>
+              Dismiss
             </Button>
           </div>
-          <form onSubmit={instruct} className="flex flex-col gap-2">
-            <label htmlFor="instruction" className="text-sm text-fg-muted">
+        )}
+
+        {failed && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm">
+            <p className="min-w-0 flex-1">{refusal(failed.error)}</p>
+            {unanswered(failed.error) && inControl && (
+              <Button size="xs" variant="outline" onClick={() => void send(failed.body)}>
+                Try again
+              </Button>
+            )}
+            <Button size="xs" variant="ghost" onClick={() => setAttempt(null)}>
+              Dismiss
+            </Button>
+          </div>
+        )}
+
+        {inControl && (
+          <form
+            onSubmit={instruct}
+            className="flex items-end gap-1.5 rounded-xl border border-transparent bg-raised p-1 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50"
+          >
+            <label htmlFor="instruction" className="sr-only">
               Instruction for the agent
             </label>
             <Textarea
               id="instruction"
+              rows={1}
               value={text}
               maxLength={INSTRUCTION_MAX}
               onChange={(event) => setText(event.target.value)}
-              placeholder="The agent reads it at its next checkpoint."
-              className="min-h-16"
+              onKeyDown={onKeyDown}
+              placeholder="Instruct the agent"
+              className="max-h-32 min-h-9 min-w-0 flex-1 resize-none border-0 bg-transparent py-1.5 focus-visible:ring-0 dark:bg-transparent"
             />
-            <div className="flex items-center gap-3">
-              <Button type="submit" size="sm" disabled={sending || !text.trim()}>
-                Send instruction
-              </Button>
-              {sending && <span className="text-xs text-fg-muted">Sending…</span>}
-            </div>
-          </form>
-        </div>
-      )}
-
-      {failed && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm">
-          <p className="min-w-0 flex-1">{refusal(failed.error)}</p>
-          {unanswered(failed.error) && !ended && standing === "in_control" && (
-            <Button size="xs" variant="outline" onClick={() => void send(failed.body)}>
-              Try again
+            <Button type="submit" size="icon" aria-label="Send instruction" title="Send instruction" className="mb-0.5 rounded-full" disabled={sending || !text.trim()}>
+              <ArrowUp aria-hidden="true" />
             </Button>
-          )}
-          <Button size="xs" variant="ghost" onClick={() => setAttempt(null)}>
-            Dismiss
-          </Button>
-        </div>
-      )}
+          </form>
+        )}
 
-      {instructionsError ? (
-        <ErrorState compact error={instructionsError} onRetry={onRetryInstructions} title="Instructions could not be loaded" />
-      ) : (
-        instructions.length > 0 && <Instructions rows={instructions} />
-      )}
+        {inControl && (
+          <ControllerTools
+            {...shownRequests(control, session.participant.id, dismissed)}
+            present={present}
+            busy={handing}
+            warnOnRelease={allows("resume", state)}
+            onHandOff={(to) => void changeHands({ op: "hand_off", to })}
+            onNotNow={(request) => setDismissed((now) => new Map(now).set(request.participant.id, request.requested_at))}
+            onShowHidden={() => setDismissed(new Map())}
+            onRelease={() => void changeHands({ op: "release" })}
+          />
+        )}
+      </div>
     </section>
   );
 }
 
-function Instructions({ rows }: { rows: Intervention[] }) {
+/** What people told the agent, as in a chat: yours on the right in white, and the newest at the bottom, in view. */
+function Instructions({ rows, youId }: { rows: Intervention[]; youId: ID }) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [rows.length]);
   return (
-    <div className="flex flex-col gap-2 border-t border-line-subtle pt-3">
-      <h3 className="text-sm font-medium">Instructions</h3>
-      <ol className="flex flex-col gap-2">
-        {rows.map((row) => (
-          <li key={row.id} data-testid="instruction" className="flex flex-col gap-1 text-sm">
-            <p className="break-words">{row.text}</p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-              <span>
-                From {nameOf(row.actor)}, <Timestamp value={row.created_at} />
-              </span>
-              {row.status === "cancelled" || row.status === "not_applied" ? (
-                <InterventionStatusBadge status={row.status} />
-              ) : (
-                <ol aria-label="Progress" className="flex flex-wrap items-center gap-2">
-                  {stagesOf(row).map((stage) => (
-                    <li
-                      key={stage.label}
-                      data-reached={stage.at !== null || undefined}
-                      title={stage.at ? `${stage.hint} ${new Date(stage.at).toISOString()}` : `Not yet: ${stage.hint.toLowerCase()}`}
-                      className={cn("rounded-sm border px-1.5 py-0.5", stage.at ? "border-completed/50 text-completed" : "border-line text-fg-subtle")}
-                    >
-                      {stage.label}
-                      <span className="sr-only">{stage.at ? " (done)" : " (not yet)"}</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </div>
-          </li>
-        ))}
+    <div ref={list} role="group" aria-labelledby="instructions-heading" tabIndex={0} className="max-h-[26dvh] overflow-y-auto rounded-md px-1">
+      <h2 id="instructions-heading" className="sr-only">
+        Instructions
+      </h2>
+      <ol className="flex flex-col gap-2.5">
+        {rows.map((row) => {
+          const mine = row.actor.id === youId;
+          return (
+            <li key={row.id} data-testid="instruction" className={cn("flex max-w-[85%] flex-col gap-1 text-sm", mine ? "items-end self-end" : "items-start self-start")}>
+              <p
+                className={cn(
+                  "max-w-full whitespace-pre-wrap rounded-[17px] px-3.5 py-1.5 wrap-anywhere",
+                  mine ? "bg-primary text-primary-foreground" : "bg-raised text-fg",
+                )}
+              >
+                {row.text}
+              </p>
+              <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1.5 text-xs text-fg-subtle", mine && "justify-end")}>
+                <span>
+                  From {nameOf(row.actor)}, <Timestamp value={row.created_at} />
+                </span>
+                {row.status === "cancelled" || row.status === "not_applied" ? (
+                  <InterventionStatusBadge status={row.status} />
+                ) : (
+                  <ol aria-label="Progress" className="flex flex-wrap items-center gap-x-2.5">
+                    {stagesOf(row).map((stage) => (
+                      <li
+                        key={stage.label}
+                        data-reached={stage.at !== null || undefined}
+                        title={stage.at ? `${stage.hint} ${new Date(stage.at).toISOString()}` : `Not yet: ${stage.hint.toLowerCase()}`}
+                        className={cn("inline-flex items-center gap-1", stage.at ? "text-completed" : "text-fg-subtle")}
+                      >
+                        {stage.at && <Check className="size-3" aria-hidden="true" />}
+                        {stage.label}
+                        <span className="sr-only">{stage.at ? " (done)" : " (not yet)"}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </div>
   );

@@ -441,6 +441,31 @@ describe("ControlBar", () => {
     expect(calls[2].client_request_id).not.toBe(calls[0].client_request_id);
   });
 
+  it("sends with Enter, once, and starts a new line with Shift and Enter", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    let answer = () => {};
+    share.createIntervention.mockImplementation(() => new Promise((resolve) => (answer = () => resolve(INSTRUCTION))));
+    bar();
+    const box = screen.getByLabelText("Instruction for the agent");
+    await userEvent.type(box, "{Enter}");
+    expect(share.createIntervention).not.toHaveBeenCalled();
+    await userEvent.type(box, "First line{Shift>}{Enter}{/Shift}second line{Enter}{Enter}");
+    expect(share.createIntervention).toHaveBeenCalledTimes(1);
+    expect(share.createIntervention.mock.calls[0][0]).toMatchObject({ action: "instruct", text: "First line\nsecond line" });
+    await act(async () => answer());
+    expect(box).toHaveValue("");
+    vi.unstubAllGlobals();
+  });
+
+  it("starts a new line with Enter on a touch screen", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+    bar();
+    await userEvent.type(screen.getByLabelText("Instruction for the agent"), "One{Enter}two");
+    expect(screen.getByLabelText("Instruction for the agent")).toHaveValue("One\ntwo");
+    expect(share.createIntervention).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it("keeps what was typed while an instruction was being sent", async () => {
     let accept!: (row: Intervention) => void;
     share.createIntervention.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));

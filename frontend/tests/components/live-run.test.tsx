@@ -205,6 +205,21 @@ describe("LiveRun", () => {
     expect(within(run).getByText("Running")).toBeInTheDocument();
   });
 
+  it("shows the step a pause holds back after the others, and only while it is held and not in the list", async () => {
+    const paused: RunControl = { ...fixtures["control.get.paused"], execution_id: TRACE.execution.id, controller: SESSION.participant };
+    const held = paused.held_before!.name;
+    const step = { ...TRACE.steps[0], name: held, status: "running" as const, ended_at: null, duration_ms: null };
+    share.trace.mockResolvedValue({ ...TRACE, steps: TRACE.steps.filter((one) => one.name !== held) });
+    share.control.mockResolvedValue(paused);
+    show();
+    await vi.waitFor(() => expect(screen.getByTestId("held-step")).toHaveTextContent(`${held}Not startedHeld`));
+    await frame({ event: "hello", data: hint() });
+    // It has started after all: the list says so, and nothing says that it hasn't.
+    share.trace.mockResolvedValue({ ...TRACE, steps: [step] });
+    await frame({ event: "changed", data: hint({ last_seq: 5 }) });
+    await vi.waitFor(() => expect(screen.queryByTestId("held-step")).toBeNull(), { timeout: 4_000 });
+  });
+
   it("says who is here from its heartbeat, and sends one again when the page becomes visible", async () => {
     show();
     await screen.findByRole("heading", { name: TRACE.execution.agent_name });

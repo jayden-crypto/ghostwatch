@@ -19,6 +19,14 @@ describe("AuditTimeline", () => {
     for (const row of screen.getAllByTestId("audit-row")) expect(within(row).getByText("(name not verified)")).toBeVisible();
   });
 
+  it("puts the newest first when asked to", () => {
+    const order = () => screen.getAllByTestId("audit-row").map((row) => row.textContent);
+    const { rerender } = render(<AuditTimeline rows={ROWS} total={ROWS.length} ended />);
+    const oldestFirst = order();
+    rerender(<AuditTimeline rows={ROWS} total={ROWS.length} ended newestFirst />);
+    expect(order()).toEqual([...oldestFirst].reverse());
+  });
+
   it("shows rows without a confirming event as not confirmed, with no link", () => {
     render(<AuditTimeline rows={ROWS} total={ROWS.length} ended eventHref={href} />);
     for (const ordinal of [1, 6]) {

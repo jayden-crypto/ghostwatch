@@ -22,6 +22,8 @@ import type { TraceRow } from "@/lib/trace/tree";
 import { cn } from "@/lib/utils";
 
 export const ROW_HEIGHT = 28;
+/** The line of times above the steps. */
+export const WATERFALL_HEADER = 32;
 const INDENT = 14;
 /** The tree column: wide enough for a nested name, never more than its share of a narrow pane. */
 const COLUMNS = "grid grid-cols-[minmax(180px,36%)_minmax(0,1fr)]";
@@ -51,9 +53,11 @@ interface WaterfallProps {
   onKeyDown?: (event: KeyboardEvent) => void;
   /** Changes when a deep link should be scrolled to and flashed. */
   focusRequest: { stepId: ID; at: number } | null;
+  /** Keep the newest step in view as steps arrive, unless the reader has scrolled up. */
+  followEnd?: boolean;
 }
 
-export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlighted, late, onSelect, onToggle, onKeyDown, focusRequest }: WaterfallProps) {
+export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlighted, late, onSelect, onToggle, onKeyDown, focusRequest, followEnd = false }: WaterfallProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const treeId = useId();
   // TanStack Virtual returns functions the React Compiler cannot memoize, so it leaves this component
@@ -85,8 +89,31 @@ export function Waterfall({ rows, span, nowOffset, selectedId, cursorId, highlig
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRequest]);
 
+  // Whether the reader is at the end. Measured when they scroll, because by the time a step has arrived the end has moved.
+  const atEnd = useRef(true);
+  useEffect(() => {
+    const element = scroller.current;
+    if (!followEnd || !element) return;
+    const toEnd = () => {
+      if (atEnd.current) element.scrollTop = element.scrollHeight;
+    };
+    toEnd();
+    // The space for the list changes too: a pause or an instruction makes the box below it taller.
+    const watch = new ResizeObserver(toEnd);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, [followEnd, rows.length]);
+
   return (
-    <div ref={scroller} className="h-full overflow-auto" data-testid="waterfall">
+    <div
+      ref={scroller}
+      className="h-full overflow-auto"
+      data-testid="waterfall"
+      onScroll={(event) => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        atEnd.current = scrollHeight - scrollTop - clientHeight < ROW_HEIGHT;
+      }}
+    >
       <div className="min-w-[380px]">
         {/* Axis header */}
         <div className={cn(COLUMNS, "sticky top-0 z-20 h-8 border-b border-line-subtle bg-background text-xs text-fg-subtle")}>

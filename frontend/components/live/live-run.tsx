@@ -15,27 +15,33 @@
  * It says that this person is here (plan A9, lib/live/heartbeat) and shows who else is, from the answers.
  * The answers' lease says how long until the controller counts as away (A10, lib/live/handover).
  *
+ * The layout follows the run-page design of 2026-12-28: people and what they did on the left, the agent's steps in
+ * the middle, control and the box for instructions at the bottom. On a phone, two buttons switch between the steps
+ * and the people; the box at the bottom stays.
+ *
  * While the run goes on it also asks for `/share/control` every SILENCE_CHECK_MS, to say when the agent has
  * stopped asking for requests (lib/live/agent-silence).
  */
 import { useQueryClient } from "@tanstack/react-query";
-import { Ghost, Radio, RefreshCw, Unplug } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Ghost, Pause, Radio, RefreshCw, Unplug } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { AuditTimeline } from "@/components/control/audit-timeline";
-import { PeopleHere } from "@/components/control/people-here";
 import { PersonName } from "@/components/control/person-name";
 import { ControlStateBadge, StatusBadge } from "@/components/data/badges";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorState } from "@/components/data/states";
 import { Duration } from "@/components/data/values";
+import { BrandMark } from "@/components/live/brand";
 import { ControlBar } from "@/components/live/control-bar";
+import { LiveModeBadge } from "@/components/live/live-mode-badge";
+import { PeopleList } from "@/components/live/people-list";
 import { StepInspector, type InspectorTab } from "@/components/trace/step-inspector";
-import { Waterfall } from "@/components/trace/waterfall";
+import { ROW_HEIGHT, Waterfall, WATERFALL_HEADER } from "@/components/trace/waterfall";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isApiError } from "@/lib/api/errors";
 import { shareApi } from "@/lib/api/share-client";
-import type { ControlRequest, ControlState, ID, RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
+import type { ControlRequest, ID, RunControl, ShareSession, StreamHint, Trace } from "@/lib/api/types";
 import { pluralize } from "@/lib/format";
 import { hear, SILENCE_CHECK_MS, silenceOf, type Heard } from "@/lib/live/agent-silence";
 import { requestKey } from "@/lib/live/handover";
@@ -102,11 +108,11 @@ export function SyncBadge({ mode }: { mode: SyncMode }) {
       data-mode={mode}
       title={MODE_HINT[mode]}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-xs font-medium",
-        mode === "live" && "border-running/50 text-running",
-        mode === "polling" && "border-timed-out/50 text-timed-out",
-        (mode === "connecting" || mode === "ended") && "border-line text-fg-muted",
-        (mode === "revoked" || mode === "offline") && "border-failed/50 text-failed",
+        "inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap",
+        mode === "live" && "text-running",
+        mode === "polling" && "text-timed-out",
+        (mode === "connecting" || mode === "ended") && "text-fg-muted",
+        (mode === "revoked" || mode === "offline") && "text-failed",
       )}
     >
       <Icon className="size-3" aria-hidden />
@@ -230,92 +236,146 @@ export function LiveRun({ session }: { session: ShareSession }) {
     [resyncHeartbeat],
   );
 
+  const [view, setView] = useState<View>("steps");
+  const over = trace.data !== undefined && (trace.data.execution.status !== "running" || ended);
+  const control = controlSync.query.data;
+  const controlled = running && control?.controllable ? control : null;
+
+  const badges = (
+    <>
+      <LiveModeBadge />
+      <SyncBadge mode={signedOut ? "revoked" : mode} />
+    </>
+  );
+  const notice = signedOut ? (
+    <p role="status" className="mx-4 mt-3 rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm text-fg md:mx-6">
+      This link was revoked or has expired, so this page gets no more updates. Ask whoever shared it for a new one.
+    </p>
+  ) : mode === "offline" ? (
+    <p role="status" className="mx-4 mt-3 rounded-md border border-timed-out/40 bg-timed-out/5 px-3 py-2 text-sm text-fg md:mx-6">
+      The share server isn&apos;t answering, so what you see here may be out of date. Trying again every 3 seconds.
+    </p>
+  ) : null;
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted">
-        <p>
-          You joined as <PersonName person={session.participant} />, with a {session.participant.role} link.
+    <div className="flex h-full min-h-[32rem] flex-col md:flex-row">
+      <div
+        className={cn(
+          "flex flex-col gap-5 overflow-y-auto p-4 md:w-72 md:shrink-0 md:px-5",
+          "max-md:order-2 max-md:min-h-0 max-md:flex-1",
+          view === "steps" && "max-md:hidden",
+        )}
+      >
+        <p className="flex items-center gap-2.5 text-sm font-semibold max-md:hidden">
+          <BrandMark className="size-5" />
+          Ghostwatch
         </p>
-        <span className="ml-auto">
-          <SyncBadge mode={signedOut ? "revoked" : mode} />
-        </span>
+        <div className="flex flex-col gap-2">
+          {!signedOut && here === null && <p className="text-13 text-fg-subtle">Could not check who is here. Trying again.</p>}
+          {!signedOut && here && (
+            <PeopleList people={here.presence.people} controllerId={running ? controllerId : null} youId={session.participant.id} />
+          )}
+          <p className="text-xs text-fg-subtle">
+            You joined as <PersonName person={session.participant} />, with a {session.participant.role} link.
+          </p>
+        </div>
+
+        {trace.data && !signedOut && control?.controllable && (
+          <section aria-labelledby="audit-heading" className="flex flex-col gap-1">
+            <h2 id="audit-heading" className="text-xs font-semibold text-fg-muted">
+              Who did what
+            </h2>
+            {interventionsSync.query.data ? (
+              <AuditTimeline
+                rows={interventionsSync.query.data.items}
+                total={interventionsSync.query.data.total}
+                changes={changesSync.query.data?.items}
+                changesError={changesSync.query.data ? null : changesSync.query.error}
+                ended={over}
+                newestFirst
+              />
+            ) : interventionsSync.query.error ? (
+              <ErrorState compact error={interventionsSync.query.error} onRetry={reloadInterventions} title="The history could not be loaded" />
+            ) : (
+              <Skeleton className="h-4 w-full" />
+            )}
+            <p className="mt-1 text-xs text-fg-subtle">Event numbers point into the run&apos;s event log, which the Ghostwatch dashboard shows.</p>
+          </section>
+        )}
       </div>
 
-      {!signedOut && mode === "offline" && (
-        <p role="status" className="rounded-md border border-timed-out/40 bg-timed-out/5 px-3 py-2 text-sm text-fg">
-          The share server isn&apos;t answering, so what you see here may be out of date. Trying again every 3 seconds.
-        </p>
-      )}
-      {!signedOut && here === null && <p className="text-sm text-fg-subtle">Could not check who is here. Trying again.</p>}
-      {!signedOut && here && (
-        <PeopleHere
-          people={here.presence.people}
-          controllerId={running ? (controlSync.query.data?.controller?.id ?? null) : null}
-          youId={session.participant.id}
-        />
-      )}
+      {/* On a phone the pane's two parts are laid out with the people: the steps, or the people, then the control box. */}
+      <div className="max-md:contents md:my-2 md:mr-2 md:flex md:min-w-0 md:flex-1 md:flex-col md:overflow-hidden md:rounded-[14px] md:border md:border-line-subtle md:bg-background">
+        {trace.data ? (
+          <RunBody trace={trace.data} control={controlled} badges={badges} notice={notice} view={view} onView={setView} />
+        ) : (
+          <div className={cn("flex min-h-0 flex-col max-md:order-1 max-md:bg-background md:flex-1", view === "steps" && "flex-1")}>
+            <TopBar badges={badges}>
+              <p className="text-[15px] leading-snug font-semibold">Shared run</p>
+            </TopBar>
+            <ViewSwitch view={view} onView={setView} />
+            {notice}
+            <div className={cn("p-4 md:p-6", view === "people" && "max-md:hidden")}>
+              {trace.isError && !signedOut ? (
+                <ErrorState error={trace.error} onRetry={() => void trace.refetch()} title="The run could not be loaded" />
+              ) : trace.isPending ? (
+                <RunSkeleton />
+              ) : null}
+            </div>
+          </div>
+        )}
 
-      {signedOut && (
-        <p role="status" className="rounded-md border border-failed/40 bg-failed/5 px-3 py-2 text-sm text-fg">
-          This link was revoked or has expired, so this page gets no more updates. Ask whoever shared it for a new one.
-        </p>
-      )}
-
-      {trace.data && !signedOut && (
-        <ControlBar
-          session={session}
-          control={controlSync.query.data}
-          controlError={controlSync.query.error}
-          onRetryControl={reloadControl}
-          instructions={(interventionsSync.query.data?.items ?? []).filter((row) => row.action === "instruct")}
-          instructionsError={interventionsSync.query.data ? null : interventionsSync.query.error}
-          onRetryInstructions={reloadInterventions}
-          ended={trace.data.execution.status !== "running" || mode === "ended"}
-          onSent={reloadControlAndInterventions}
-          onControl={answered}
-          silence={heard?.runId === session.execution_id ? silenceOf(heard) : null}
-          lease={lease}
-          present={present}
-          onCheckAway={checkAway}
-        />
-      )}
-
-      {trace.data ? (
-        <RunBody
-          trace={trace.data}
-          controlState={
-            controlSync.query.data?.controllable && trace.data.execution.status === "running" && mode !== "ended"
-              ? controlSync.query.data.state
-              : null
-          }
-        />
-      ) : trace.isError && !signedOut ? (
-        <ErrorState error={trace.error} onRetry={() => void trace.refetch()} title="The run could not be loaded" />
-      ) : trace.isPending ? (
-        <RunSkeleton />
-      ) : null}
-
-      {trace.data && !signedOut && controlSync.query.data?.controllable && (
-        <section aria-labelledby="audit-heading" className="flex flex-col gap-2 rounded-md border border-line-subtle bg-surface p-4">
-          <h2 id="audit-heading" className="text-sm font-medium">
-            Who did what
-          </h2>
-          {interventionsSync.query.data ? (
-            <AuditTimeline
-              rows={interventionsSync.query.data.items}
-              total={interventionsSync.query.data.total}
-              changes={changesSync.query.data?.items}
-              changesError={changesSync.query.data ? null : changesSync.query.error}
-              ended={trace.data.execution.status !== "running" || mode === "ended"}
+        {trace.data && !signedOut && (
+          <div className="shrink-0 px-3 pt-2 pb-3 max-md:order-3 max-md:bg-background md:px-6 md:pb-4">
+            <ControlBar
+              session={session}
+              control={control}
+              controlError={controlSync.query.error}
+              onRetryControl={reloadControl}
+              instructions={(interventionsSync.query.data?.items ?? []).filter((row) => row.action === "instruct")}
+              instructionsError={interventionsSync.query.data ? null : interventionsSync.query.error}
+              onRetryInstructions={reloadInterventions}
+              ended={over}
+              onSent={reloadControlAndInterventions}
+              onControl={answered}
+              silence={heard?.runId === session.execution_id ? silenceOf(heard) : null}
+              lease={lease}
+              present={present}
+              onCheckAway={checkAway}
             />
-          ) : interventionsSync.query.error ? (
-            <ErrorState compact error={interventionsSync.query.error} onRetry={reloadInterventions} title="The history could not be loaded" />
-          ) : (
-            <Skeleton className="h-4 w-64" />
-          )}
-          <p className="text-xs text-fg-subtle">Event numbers point into the run&apos;s event log, which the Ghostwatch dashboard shows.</p>
-        </section>
-      )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function TopBar({ children, badges }: { children: ReactNode; badges: ReactNode }) {
+  return (
+    <div className="flex min-h-14 shrink-0 items-center gap-3 border-b border-line-subtle px-4 py-2 md:px-6">
+      <div className="min-w-0 flex-1">{children}</div>
+      <div className="flex shrink-0 items-center gap-3 max-sm:flex-col max-sm:items-end max-sm:gap-1">{badges}</div>
+    </div>
+  );
+}
+
+type View = "steps" | "people";
+
+/** On a phone there is room for the steps or the people, not for both. */
+function ViewSwitch({ view, onView }: { view: View; onView: (view: View) => void }) {
+  return (
+    <div role="group" aria-label="What to show" className="mx-4 mt-3 flex shrink-0 rounded-lg bg-surface p-0.5 md:hidden">
+      {(["steps", "people"] as const).map((name) => (
+        <button
+          key={name}
+          type="button"
+          aria-pressed={view === name}
+          onClick={() => onView(name)}
+          className={cn("h-9 flex-1 rounded-md text-13 text-fg-muted", view === name && "bg-hover font-medium text-fg")}
+        >
+          {name === "steps" ? "Steps" : "People"}
+        </button>
+      ))}
     </div>
   );
 }
@@ -404,9 +464,28 @@ function RunSkeleton() {
   );
 }
 
-function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlState | null }) {
+function RunBody({
+  trace,
+  control,
+  badges,
+  notice,
+  view,
+  onView,
+}: {
+  trace: Trace;
+  /** Its control, while the run goes on and can be controlled. */
+  control: RunControl | null;
+  badges: ReactNode;
+  notice: ReactNode;
+  view: View;
+  onView: (view: View) => void;
+}) {
+  const controlState = control?.state ?? null;
   const { execution, steps } = trace;
   const running = execution.status === "running";
+  /** The step the pause holds back, as the next line of the list. Not if it is in the list already. */
+  const next = controlState === "paused" ? (control?.held_before ?? null) : null;
+  const heldBefore = next && !steps.some((step) => step.status === "running" && step.name === next.name) ? next : null;
   const now = useTicker(running);
   const tree = useMemo(() => buildTree(steps), [steps]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<ID>>(new Set());
@@ -444,40 +523,68 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
   };
 
   return (
-    <section aria-label="The shared run" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold tracking-tight">{execution.agent_name}</h1>
-        <StatusBadge status={execution.status} />
-        {controlState !== null && controlState !== "running" && <ControlStateBadge state={controlState} />}
-        <span className="text-sm text-fg-muted">
-          <Duration ms={elapsed} /> · {pluralize(execution.step_count, "step")}
-        </span>
-      </div>
+    <section
+      aria-label="The shared run"
+      className={cn("flex min-h-0 flex-col max-md:order-1 max-md:bg-background md:flex-1", view === "steps" && "flex-1")}
+    >
+      <TopBar badges={badges}>
+        <h1 className="truncate text-[15px] leading-snug font-semibold" title={execution.agent_name}>
+          {execution.agent_name}
+        </h1>
+        <div className="flex flex-wrap items-center gap-x-3 text-xs">
+          <StatusBadge status={execution.status} />
+          {controlState !== null && controlState !== "running" && <ControlStateBadge state={controlState} />}
+          <span className="text-fg-muted">
+            <Duration ms={elapsed} /> · {pluralize(execution.step_count, "step")}
+          </span>
+        </div>
+      </TopBar>
+      <ViewSwitch view={view} onView={onView} />
+      {notice}
       {steps.length === 0 ? (
-        <EmptyState
-          icon={Ghost}
-          title="No steps yet"
-          description={
-            running
-              ? "The run has started but has not reported a step yet. They appear here as they happen."
-              : `The run ended with status ${execution.status} without recording a single step.`
-          }
-        />
+        <div className={cn("p-4 md:p-6", view === "people" && "max-md:hidden")}>
+          <EmptyState
+            icon={Ghost}
+            title="No steps yet"
+            description={
+              running
+                ? "The run has started but has not reported a step yet. They appear here as they happen."
+                : `The run ended with status ${execution.status} without recording a single step.`
+            }
+          />
+        </div>
       ) : (
-        <div className="relative flex h-[60vh] min-h-80 overflow-hidden rounded-md border border-line">
-          <div className="min-w-0 flex-1">
-            <Waterfall
-              rows={rows}
-              span={span}
-              nowOffset={running ? nowOffset : null}
-              selectedId={selected?.step.id ?? null}
-              cursorId={cursorId}
-              highlighted={EMPTY}
-              onSelect={select}
-              onToggle={toggle}
-              onKeyDown={onKeyDown}
-              focusRequest={null}
-            />
+        <div className={cn("relative mt-3 flex min-h-0 flex-1 overflow-hidden", view === "people" && "max-md:hidden")}>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div
+              className="min-h-0 flex-1"
+              // As tall as its steps, so that the held one follows right after the last of them.
+              style={heldBefore ? { flex: `0 1 ${WATERFALL_HEADER + rows.length * ROW_HEIGHT}px` } : undefined}
+            >
+              <Waterfall
+                rows={rows}
+                span={span}
+                nowOffset={running ? nowOffset : null}
+                selectedId={selected?.step.id ?? null}
+                cursorId={cursorId}
+                highlighted={EMPTY}
+                onSelect={select}
+                onToggle={toggle}
+                onKeyDown={onKeyDown}
+                focusRequest={null}
+                followEnd={running}
+              />
+            </div>
+            {heldBefore && (
+              <p data-testid="held-step" className="mx-3 mt-1 flex shrink-0 items-center gap-3 rounded-[9px] bg-timed-out/15 px-3 py-2 text-xs md:mx-4">
+                <span className="min-w-0 truncate font-mono text-13 font-medium">{heldBefore.name}</span>
+                <span className="text-fg-muted">Not started</span>
+                <span className="ml-auto inline-flex items-center gap-1.5 text-timed-out">
+                  <Pause className="size-3 fill-current" aria-hidden="true" />
+                  Held
+                </span>
+              </p>
+            )}
           </div>
           {selected && (
             <StepInspector

@@ -26,6 +26,10 @@
   --color-sev-medium: var(--sev-medium);
   --color-sev-high: var(--sev-high);
   --color-sev-critical: var(--sev-critical);
+  /* The shared run page only (.live-shell). */
+  --color-desk: var(--desk);
+  --color-avatar: var(--avatar);
+  --color-here: var(--here);
   --color-json-string: var(--json-string);
   --color-json-number: var(--json-number);
   --color-json-keyword: var(--json-keyword);
@@ -132,6 +136,38 @@
   --sidebar-ring: var(--running);
 }
 
+/*
+ * The shared run page (/live): a lighter pane on a dark desk, after the run-page design of 2026-12-28. Same names as
+ * the tokens above, so everything drawn inside takes these shades. The shadcn ones are repeated because :root has
+ * already filled them in with its own.
+ */
+.live-shell {
+  --desk: #141415;
+  --background: #1b1b1c;
+  --surface: #252526;
+  --raised: #303032;
+  --hover: #353538;
+  --line: #3a3a3d;
+  --line-subtle: #2c2c2e;
+  --foreground: #f5f5f6;
+  --fg-muted: #d2d2d6;
+  --fg-subtle: #a9a9b0;
+  --completed: #7be392;
+  --failed: #ffaaa3;
+  --timed-out: #f5cb6b;
+  --running: #a3d0ff;
+  --avatar: #5f5f65;
+  --here: #2f9e4c;
+  --primary: var(--foreground);
+  --primary-foreground: #111113;
+  --muted: var(--raised);
+  --border: var(--line);
+  --input: var(--line);
+  --ring: var(--running);
+  background: var(--desk);
+  color: var(--foreground);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -235,6 +271,9 @@
   /* The bars of the waterfall. Which one failed is said by the icon next to the step's name. */
   [data-bar] {
     background-color: CanvasText;
+  }
+  [data-here-dot] {
+    border: 5px solid Highlight;
   }
   [role="treeitem"][data-cursor] {
     outline: 1px dashed CanvasText;

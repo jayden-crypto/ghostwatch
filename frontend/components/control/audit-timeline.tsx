@@ -73,6 +73,7 @@ export function AuditTimeline({
   changes = [],
   changesError = null,
   ended,
+  newestFirst = false,
   eventHref,
 }: {
   rows: Intervention[];
@@ -83,6 +84,8 @@ export function AuditTimeline({
   /** Loading the control changes failed: the interventions are still shown, with that said. */
   changesError?: unknown;
   ended: boolean;
+  /** For a list that is watched while it grows, where the newest entry would end up out of sight. */
+  newestFirst?: boolean;
   /** Where the raw event with this seq is shown; without it the seq is plain text. */
   eventHref?: (seq: number) => string;
 }) {
@@ -97,10 +100,12 @@ export function AuditTimeline({
       </div>
     );
   }
+  const entries = mergeByTime(rows, changes);
+  if (newestFirst) entries.reverse();
   return (
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col">
-        {mergeByTime(rows, changes).map((entry) => {
+        {entries.map((entry) => {
           if (entry.kind === "change") {
             const { change } = entry;
             return (

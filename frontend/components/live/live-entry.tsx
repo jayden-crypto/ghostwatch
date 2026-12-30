@@ -10,6 +10,8 @@
 import { Loader2, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { BrandMark } from "@/components/live/brand";
+import { LiveModeBadge } from "@/components/live/live-mode-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LiveRun } from "@/components/live/live-run";
@@ -93,7 +95,7 @@ export function LiveEntry() {
   switch (phase.kind) {
     case "checking":
       return (
-        <p role="status" className="flex items-center gap-2 text-sm text-fg-muted">
+        <p role="status" className="flex h-full items-center justify-center gap-2 p-6 text-sm text-fg-muted">
           <Loader2 className="size-4 animate-spin" aria-hidden />
           Opening the shared run…
         </p>
@@ -101,8 +103,8 @@ export function LiveEntry() {
     case "unreachable":
       return (
         <Panel title="The share server isn't answering">
-          <p className="text-sm text-fg-muted">{phase.message}</p>
-          <Button className="mt-4" size="sm" onClick={recheck}>
+          <p className="text-center text-sm text-fg-muted">{phase.message}</p>
+          <Button className="mt-5 h-11.5 w-full rounded-xl text-base" onClick={recheck}>
             Try again
           </Button>
         </Panel>
@@ -110,7 +112,7 @@ export function LiveEntry() {
     case "no-link":
       return (
         <Panel title="Open the link you were sent">
-          <p className="text-sm text-fg-muted">
+          <p className="text-center text-sm text-fg-muted">
             This page shows one shared run. To join it, open the whole link you were given: it ends in{" "}
             <code className="font-mono text-fg">#t=</code> followed by a code.
           </p>
@@ -126,9 +128,13 @@ export function LiveEntry() {
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mx-auto max-w-md rounded-lg border border-line bg-surface p-6">
-      <h1 className="text-base font-semibold">{title}</h1>
-      <div className="mt-2">{children}</div>
+    <section className="mx-auto flex min-h-full max-w-[448px] flex-col px-6 pt-3 pb-6">
+      <div className="flex h-11 shrink-0 items-center">
+        <LiveModeBadge />
+      </div>
+      <BrandMark className="mx-auto mt-8 size-19 shrink-0 sm:mt-11" />
+      <h1 className="mt-6 text-center text-[28px] leading-tight font-semibold tracking-tight">{title}</h1>
+      <div className="mt-3">{children}</div>
     </section>
   );
 }
@@ -173,6 +179,10 @@ function JoinForm({
 
   return (
     <Panel title="Join a shared run">
+      <p className="mb-7 text-center text-sm text-fg-muted">
+        See what the agent does while it does it, together with everybody else on the run. The person who sent the link chose
+        whether you can also control it.
+      </p>
       <form onSubmit={(event) => void submit(event)} noValidate>
         {earlier && <EarlierSeat session={earlier} />}
         <label htmlFor={nameId} className="text-sm font-medium">
@@ -180,7 +190,7 @@ function JoinForm({
         </label>
         <Input
           id={nameId}
-          className="mt-1.5"
+          className="mt-1.5 h-11.5 rounded-xl px-3.5 text-base md:text-base"
           value={name}
           maxLength={MAX_NAME_LENGTH}
           autoComplete="nickname"
@@ -202,7 +212,7 @@ function JoinForm({
             {formError}
           </p>
         )}
-        <Button type="submit" className="mt-4" size="sm" disabled={pending}>
+        <Button type="submit" className="mt-4 h-11.5 w-full rounded-xl text-base" disabled={pending}>
           {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
           Join
         </Button>
