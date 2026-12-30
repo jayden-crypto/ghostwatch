@@ -311,6 +311,15 @@ describe("ControlBar", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("says who had control last once the run has ended, and nothing if the server names nobody", () => {
+    const { rerender } = bar({ ended: true });
+    expect(region()).toHaveTextContent("You had control last.");
+    rerender({ control: { ...CONTROL, controller: SAM } });
+    expect(region()).toHaveTextContent("Sam (name not verified) had control last.");
+    rerender({ control: { ...CONTROL, controller: null } });
+    expect(region()).not.toHaveTextContent(/ha[ds] control/);
+  });
+
   it("shows nothing for a run that isn't controllable", () => {
     const { container } = render(
       <ControlBar
