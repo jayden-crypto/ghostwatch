@@ -453,7 +453,7 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
           }
         />
       ) : (
-        <div className="flex h-[60vh] min-h-80 overflow-hidden rounded-md border border-line">
+        <div className="relative flex h-[60vh] min-h-80 overflow-hidden rounded-md border border-line">
           <div className="min-w-0 flex-1">
             <Waterfall
               rows={rows}
