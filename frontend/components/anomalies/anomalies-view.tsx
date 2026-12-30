@@ -138,7 +138,7 @@ export function AnomaliesView() {
       {error ? (
         <ErrorState error={error} onRetry={() => void refetch()} title="Anomalies could not be loaded" />
       ) : !others ? (
-        <div className="flex flex-col gap-3" aria-busy="true" aria-label="Loading anomalies">
+        <div className="flex flex-col gap-3" role="group" aria-busy="true" aria-label="Loading anomalies">
           {Array.from({ length: 3 }, (_, index) => (
             <Skeleton key={index} className="h-32 w-full rounded-lg" />
           ))}

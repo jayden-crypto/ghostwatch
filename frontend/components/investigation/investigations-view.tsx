@@ -34,7 +34,7 @@ const COLUMNS: Column<Investigation>[] = [
     id: "summary",
     header: "Summary",
     cell: (i) => (
-      <span className="block max-w-[15rem] truncate text-fg-muted xl:max-w-[24rem] min-[1400px]:max-w-[34rem]" title={i.report?.summary ?? i.error?.message}>
+      <span className="text-fg-muted" title={i.report?.summary ?? i.error?.message}>
         {i.report ? (
           i.report.summary
         ) : i.error ? (
@@ -46,6 +46,7 @@ const COLUMNS: Column<Investigation>[] = [
         )}
       </span>
     ),
+    fills: true,
     skeleton: "w-64",
   },
   { id: "execution", header: "Execution", cell: (i) => <IdChip id={i.execution_id} href={`/executions/${i.execution_id}`} />, width: "w-36", skeleton: "w-24" },

@@ -217,7 +217,7 @@ function JoinForm({
  * the seat, its first name and its control. Which of the two this is, the page can't tell before the join.
  */
 function EarlierSeat({ session }: { session: ShareSession }) {
-  const name = <bdi className="text-fg">{session.participant.display_name}</bdi>;
+  const name = <bdi className="text-fg wrap-anywhere">{session.participant.display_name}</bdi>;
   const sameLink = <>
       {"If it's the link you joined with before, you stay "}
       {name}

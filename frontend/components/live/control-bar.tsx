@@ -9,7 +9,7 @@
  * Who is here is shown above it (components/control/people-here). Taking control, asking for it, handing
  * it over and giving it up (A10) are components/control/handover, sent from here.
  */
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { ControlOffer, ControllerTools } from "@/components/control/handover";
 import { PersonName } from "@/components/control/person-name";
@@ -45,6 +45,12 @@ interface HandoverAttempt {
 
 const sendHandover = (op: HandoverOp): Promise<RunControl> =>
   op.op === "request" ? shareApi.requestControl() : op.op === "hand_off" ? shareApi.handOff(op.to.id) : shareApi.releaseControl();
+
+/** Whether `control` shows that a request went through. When it was sent, the opposite was true. */
+function isDone(op: HandoverOp, youId: ID, control: RunControl): boolean {
+  const has = control.controller?.id;
+  return op.op === "request" ? has === youId : op.op === "release" ? has !== youId : has === op.to.id;
+}
 
 /** Why taking, asking for, handing over or giving up control was refused. */
 function handoverRefusal(error: unknown, op: HandoverOp): ReactNode {
@@ -151,6 +157,15 @@ export function ControlBar({
     if (checkingSince !== undefined) onCheckAway(checkingSince);
   }, [checkingSince, onCheckAway]);
 
+  const section = useRef<HTMLElement>(null);
+  const focused = useRef<Element | null>(null);
+  /** What had the keyboard went away (the run ended, control changed hands): stay here, not at the top of the page. */
+  useLayoutEffect(() => {
+    if (focused.current?.isConnected !== false || document.activeElement !== document.body) return;
+    focused.current = null;
+    section.current?.focus({ preventScroll: true });
+  });
+
   if (!control) {
     return controlError ? (
       <ErrorState compact error={controlError} onRetry={onRetryControl} title="Run control could not be loaded" />
@@ -160,6 +175,10 @@ export function ControlBar({
 
   const state = control.state;
   const standing = standingOf(session, control);
+  // Its answer was lost, but the run's control says it went through: nothing left to try again.
+  if (handover && !handover.sending && unanswered(handover.error) && isDone(handover.op, session.participant.id, control)) {
+    setHandover(null);
+  }
   const sending = attempt?.sending ?? false;
   const failed = attempt && !attempt.sending ? attempt : null;
 
@@ -222,12 +241,23 @@ export function ControlBar({
   const note = ended ? null : stateNote(control);
 
   return (
-    <section aria-label="Run control" className="flex flex-col gap-3 rounded-md border border-line p-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+    <section
+      ref={section}
+      aria-label="Run control"
+      tabIndex={-1}
+      onFocus={(event) => (focused.current = event.target)}
+      onBlur={() => (focused.current = null)}
+      className="flex flex-col gap-3 rounded-md border border-line p-3"
+    >
+      {/* A status: others change it too, so a screen reader has to say when the run is paused or control changes hands. */}
+      <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <h2 className="font-medium">Control</h2>
         {!ended && <ControlStateBadge state={state} />}
         <p className="text-fg-muted">
-          {standing === "in_control" ? (
+          {ended ? (
+            // Now it is whoever had it last. Null can also mean that their link has ended since, so that says nothing.
+            control.controller && <>{standing === "in_control" ? "You" : nameOf(control.controller)} had control last.</>
+          ) : standing === "in_control" ? (
             <>You have control.</>
           ) : control.controller ? (
             <>{nameOf(control.controller)} has control.</>
@@ -235,18 +265,27 @@ export function ControlBar({
             <>Nobody has control right now.</>
           )}
         </p>
+        {ended && (
+          <p className="basis-full text-fg-muted">
+            The run has ended, so it can&apos;t be paused or instructed any more.
+            {control.paused_ms > 0 && (
+              <>
+                {" "}
+                It was paused for <Duration ms={control.paused_ms} /> in all.
+              </>
+            )}
+          </p>
+        )}
       </div>
 
       {ended ? (
-        <p className="text-sm text-fg-muted">
-          The run has ended, so it can&apos;t be paused or instructed any more.
-          {control.paused_ms > 0 && (
-            <>
-              {" "}
-              It was paused for <Duration ms={control.paused_ms} /> in all.
-            </>
-          )}
-        </p>
+        text.trim() && (
+          <div className="text-sm">
+            {/* Its request may still be on the way or lost, so this doesn't say that it was not sent. */}
+            <p className="text-fg-muted">Still in the box when the run ended:</p>
+            <p className="whitespace-pre-wrap break-words">{text.trim()}</p>
+          </div>
+        )
       ) : (
         note && (
           <p data-testid="control-note" className="text-sm text-fg">

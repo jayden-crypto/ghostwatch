@@ -142,6 +142,8 @@
   }
   body {
     @apply bg-background text-13 text-foreground;
+    /* Names, errors and URLs from agents can be one long word: it breaks rather than leaving its box. */
+    overflow-wrap: break-word;
   }
   /* One focus treatment everywhere: a 2 px ring in the running blue. */
   :focus-visible {
@@ -206,5 +208,64 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  /* It marks where a link landed, so it stays for a moment, without fading. */
+  .row-flash {
+    animation-duration: 2s !important;
+    animation-timing-function: step-end !important;
+  }
+}
+
+/*
+ * Windows high-contrast mode replaces every background colour and removes every shadow. What the app shows only
+ * with those is drawn with the system's own colours here. Outside any layer, so that it wins over the utilities.
+ */
+@media (forced-colors: active) {
+  :focus-visible:not(main) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  [data-slot="dialog-content"],
+  [data-slot="popover-content"],
+  [data-slot="select-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="tooltip-content"] {
+    outline: 1px solid CanvasText;
+  }
+  /* The bars of the waterfall. Which one failed is said by the icon next to the step's name. */
+  [data-bar] {
+    background-color: CanvasText;
+  }
+  [role="treeitem"][data-cursor] {
+    outline: 1px dashed CanvasText;
+    outline-offset: -1px;
+  }
+  [role="treeitem"][aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  /* Their transparent border would be drawn, under every tab. */
+  [role="tab"]:not([aria-selected="true"]) {
+    border-bottom-width: 0;
+  }
+  [role="tab"][aria-selected="true"] {
+    border-color: Highlight;
+  }
+  label:has(> input[type="radio"]:checked) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+  label:has(> input[type="radio"]:focus-visible) {
+    outline-offset: 2px;
+  }
+  a[aria-current="page"],
+  button[aria-pressed="true"],
+  [cmdk-item][data-selected="true"] {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+  :is(a[aria-current="page"], button[aria-pressed="true"], [cmdk-item][data-selected="true"]),
+  :is(a[aria-current="page"], button[aria-pressed="true"], [cmdk-item][data-selected="true"]) * {
+    color: HighlightText;
   }
 }

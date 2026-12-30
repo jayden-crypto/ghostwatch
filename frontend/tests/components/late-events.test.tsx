@@ -119,9 +119,30 @@ describe("a run that Ghostwatch timed out", () => {
     vi.setSystemTime(endedAt + 61 * 60_000);
     await open();
     expect(note()).toHaveTextContent("This page has stopped looking for more. Reload it to look again.");
+    await pass(6_000); // once more, because the first answer came before the log was read
     const before = calls.trace;
+    expect(before).toBeLessThanOrEqual(2);
     await pass(30_000);
     expect(calls.trace).toBe(before);
+  });
+
+  it("follows an agent whose clock is two hours behind, from the first read of the log on", async () => {
+    const wrong = new Date(endedAt - 2 * 3_600_000).toISOString();
+    const by = (events: StoredEvent[]) => events.map((event) => (event.type === "execution.timed_out" ? { ...event, timestamp: wrong } : event));
+    const receiveBy = (count: number) => {
+      receive(count);
+      world.events = by(world.events);
+      world.trace = { ...world.trace, execution: { ...world.trace.execution, ended_at: wrong } };
+    };
+    receiveBy(4);
+    await open();
+    expect(note()).toHaveTextContent("Nothing from the agent has arrived since. This page looks for more every 5 seconds.");
+    receiveBy(5);
+    await pass(5_100);
+    expect(note()).toHaveTextContent("received 1 more event ");
+    receiveBy(6);
+    await pass(5_100);
+    expect(note()).toHaveTextContent("received 2 more events");
   });
 
   it("says it isn't known what was late when the log can't be read, and can try again", async () => {
@@ -133,6 +154,16 @@ describe("a run that Ghostwatch timed out", () => {
     await act(async () => within(alert.parentElement!).getByRole("button", { name: "Retry" }).click());
     await pass(50);
     expect(note()).toHaveTextContent("received 2 more events");
+  });
+
+  it("doesn't look for more than an hour when the log can't be read either", async () => {
+    world.eventsFail = true;
+    vi.setSystemTime(endedAt + 61 * 60_000);
+    await open();
+    await pass(6_000);
+    const settled = calls.trace;
+    await pass(30_000);
+    expect(calls.trace).toBe(settled);
   });
 
   it("reads the log from its end, only as far back as the timeout", async () => {

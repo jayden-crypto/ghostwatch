@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect as baseExpect, test } from "@playwright/test";
 
 import type { Replay } from "../lib/api/types";
+
+/** On a busy machine a page can take longer than the usual 5 s to load its scripts. */
+const expect = baseExpect.configure({ timeout: 15_000 });
 
 /**
  * The replay part of the demo in mock mode: from the failed run to its replays, to the comparison
@@ -35,7 +38,9 @@ test("failed execution → its replays → the comparison with outcome fixed", a
 
   // A replay step links into the replay's own trace.
   const changed = comparison.step_diffs.find((diff) => diff.change === "status_changed")!;
-  await steps.getByRole("link", { name: `Open step ${changed.name} in the replay` }).click();
+  const link = steps.getByRole("link", { name: `Open step ${changed.name} in the replay` });
+  await expect(link).toHaveAccessibleName(/: Completed$/); // the status is part of what a screen reader says
+  await link.click();
   await expect(page).toHaveURL(new RegExp(`/executions/${comparison.replay.id}\\?step=${changed.replay_step_id}$`));
   await expect(page.getByRole("tree", { name: "Execution steps" }).locator('[aria-selected="true"]')).toHaveAttribute("data-step-id", changed.replay_step_id!);
 });

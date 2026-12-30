@@ -2,16 +2,18 @@
  * What an agent sent after Ghostwatch had timed its run out (docs/API.md, "late events").
  *
  * Decided by the event log alone: the timeout is an `execution.timed_out` event that says
- * `{"ended_by": "ghostwatch"}`, and whatever has a higher `seq` arrived after it. Times are never compared:
- * steps carry the agent's clock and the timeout the server's.
+ * `{"ended_by": "ghostwatch"}`, and whatever has a higher `seq` arrived after it. The events' own times are never
+ * compared: they are told by the agent's clock, the timeout's too, and it may be wrong.
  */
-import type { EventType, ExecutionDetail, ID, StoredEvent } from "@/lib/api/types";
+import type { EventType, ExecutionDetail, ID, StoredEvent, Timestamp } from "@/lib/api/types";
 
 export type LateStep = "started" | "ended";
 
 export interface LateEvents {
   /** The `seq` of the timeout. */
   timeoutSeq: number;
+  /** When Ghostwatch timed the run out, by the server's clock. The run's `ended_at` is told by the agent's. */
+  timeoutReceivedAt: Timestamp;
   /** How many events came after it, log lines included. */
   count: number;
   /** Steps Ghostwatch first heard of after the timeout ("started"), or whose end came after it ("ended"). */
@@ -46,6 +48,7 @@ export function lateEventsOf(events: StoredEvent[]): LateEvents | null {
   }
   return {
     timeoutSeq: events[index].seq,
+    timeoutReceivedAt: events[index].received_at,
     count: late.length,
     steps,
     agentEnd: late.find((event) => AGENT_ENDS.includes(event.type))?.type ?? null,
@@ -58,15 +61,20 @@ export const LATE_WATCH_MS = 60 * 60 * 1000;
 /**
  * Can more still arrive, and is it worth looking? `late` is undefined while the log has not been read.
  * Null means Ghostwatch didn't end the run, so nothing but log lines is accepted.
+ *
+ * The hour is counted from when the server stored the timeout, which only the log says. When it can't be read
+ * (`logFailed`), `ended_at` has to do: it is off by as much as the clock of the agent's computer.
  */
 export function awaitsLateEvents(
   execution: Pick<ExecutionDetail, "status" | "ended_at">,
   late: LateEvents | null | undefined,
   now: number,
+  logFailed = false,
 ): boolean {
   if (execution.status !== "timed_out" || execution.ended_at === null) return false;
   if (late === null || late?.agentEnd) return false;
-  return now - Date.parse(execution.ended_at) < LATE_WATCH_MS;
+  if (late === undefined && !logFailed) return true;
+  return now - Date.parse(late?.timeoutReceivedAt ?? execution.ended_at) < LATE_WATCH_MS;
 }
 
 /** What is known about a late step. When it really happened isn't: the agent may have been slow, or cut off. */

@@ -70,12 +70,13 @@ const COLUMNS: Column<Replay>[] = [
     header: "Note",
     cell: (r) =>
       r.note ? (
-        <span className="block max-w-[9rem] truncate text-fg-muted xl:max-w-[18rem] min-[1400px]:max-w-[26rem]" title={r.note}>
+        <span className="text-fg-muted" title={r.note}>
           {r.note}
         </span>
       ) : (
         <span className="text-fg-subtle">—</span>
       ),
+    fills: true,
     skeleton: "w-48",
   },
   { id: "requested", header: "Requested", cell: (r) => <Timestamp value={r.requested_at} className="text-fg-muted" />, width: "w-24", skeleton: "w-14" },

@@ -81,6 +81,7 @@ export function AgentView({ agentId }: { agentId: ID }) {
       <div className="p-6">
         {isNotFound(agent.error) ? (
           <EmptyState
+            isPage
             icon={SearchX}
             title="This agent does not exist"
             description={agent.error.message}
@@ -91,7 +92,7 @@ export function AgentView({ agentId }: { agentId: ID }) {
             }
           />
         ) : (
-          <ErrorState error={agent.error} onRetry={() => void agent.refetch()} title="This agent could not be loaded" />
+          <ErrorState isPage error={agent.error} onRetry={() => void agent.refetch()} title="This agent could not be loaded" />
         )}
       </div>
     );
@@ -138,7 +139,7 @@ export function AgentView({ agentId }: { agentId: ID }) {
       }
       actions={<WindowSwitch value={window} onChange={(next) => setParams({ window: next === "7d" ? null : next }, "push")} />}
     >
-      <section aria-label="Totals for this agent" className="grid grid-cols-4 gap-3 min-[1400px]:grid-cols-8">
+      <section aria-label="Totals for this agent" className="grid grid-cols-2 gap-3 min-[820px]:grid-cols-4 min-[1400px]:grid-cols-8">
         {data ? <Tiles agent={data} /> : Array.from({ length: 8 }, (_, index) => <StatTileSkeleton key={index} />)}
       </section>
 

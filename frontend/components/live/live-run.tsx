@@ -80,6 +80,7 @@ const MODE_LABEL: Record<SyncMode, string> = {
   connecting: "Connecting",
   live: "Live",
   polling: "Polling",
+  offline: "No answer",
   ended: "Ended",
   revoked: "Disconnected",
 };
@@ -88,12 +89,13 @@ const MODE_HINT: Record<SyncMode, string> = {
   connecting: "Opening the live connection.",
   live: "Updates arrive as they happen.",
   polling: "The live connection isn't working, so this page asks for updates every 3 seconds and keeps trying to reconnect.",
+  offline: "The share server isn't answering. This page asks again every 3 seconds.",
   ended: "The run has finished. Nothing more will change.",
   revoked: "This link was revoked or has expired, so this page gets no more updates.",
 };
 
 export function SyncBadge({ mode }: { mode: SyncMode }) {
-  const Icon = mode === "polling" ? RefreshCw : mode === "revoked" ? Unplug : Radio;
+  const Icon = mode === "polling" ? RefreshCw : mode === "revoked" || mode === "offline" ? Unplug : Radio;
   return (
     <span
       data-testid="sync-badge"
@@ -104,7 +106,7 @@ export function SyncBadge({ mode }: { mode: SyncMode }) {
         mode === "live" && "border-running/50 text-running",
         mode === "polling" && "border-timed-out/50 text-timed-out",
         (mode === "connecting" || mode === "ended") && "border-line text-fg-muted",
-        mode === "revoked" && "border-failed/50 text-failed",
+        (mode === "revoked" || mode === "offline") && "border-failed/50 text-failed",
       )}
     >
       <Icon className="size-3" aria-hidden />
@@ -173,8 +175,12 @@ export function LiveRun({ session }: { session: ShareSession }) {
       sync.resync();
     };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onVisible);
+    window.addEventListener("offline", sync.connectionLost);
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onVisible);
+      window.removeEventListener("offline", sync.connectionLost);
       sync.stop();
     };
   }, [traceHint, reloadTrace, controlHint, interventionsHint, changesHint, reloadControlAndInterventions]);
@@ -235,6 +241,11 @@ export function LiveRun({ session }: { session: ShareSession }) {
         </span>
       </div>
 
+      {!signedOut && mode === "offline" && (
+        <p role="status" className="rounded-md border border-timed-out/40 bg-timed-out/5 px-3 py-2 text-sm text-fg">
+          The share server isn&apos;t answering, so what you see here may be out of date. Trying again every 3 seconds.
+        </p>
+      )}
       {!signedOut && here === null && <p className="text-sm text-fg-subtle">Could not check who is here. Trying again.</p>}
       {!signedOut && here && (
         <PeopleHere
@@ -383,7 +394,7 @@ function useHeartbeat(
 
 function RunSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading the run" className="flex flex-col gap-3">
+    <div role="group" aria-busy="true" aria-label="Loading the run" className="flex flex-col gap-3">
       <Skeleton className="h-6 w-56" />
       <Skeleton className="h-3 w-72" />
       {Array.from({ length: 6 }, (_, index) => (
@@ -453,7 +464,7 @@ function RunBody({ trace, controlState }: { trace: Trace; controlState: ControlS
           }
         />
       ) : (
-        <div className="flex h-[60vh] min-h-80 overflow-hidden rounded-md border border-line">
+        <div className="relative flex h-[60vh] min-h-80 overflow-hidden rounded-md border border-line">
           <div className="min-w-0 flex-1">
             <Waterfall
               rows={rows}

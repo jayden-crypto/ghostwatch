@@ -161,7 +161,7 @@ export function ReplayView({ replayId }: { replayId: ID }) {
       ) : replay ? (
         <ReplayBody replay={replay} />
       ) : (
-        <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading replay">
+        <div className="flex flex-col gap-4" role="group" aria-busy="true" aria-label="Loading replay">
           <Skeleton className="h-24 w-full rounded-lg" />
           <Skeleton className="h-56 w-full rounded-lg" />
           <Skeleton className="h-40 w-full rounded-lg" />

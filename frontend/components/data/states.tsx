@@ -18,6 +18,7 @@ export function ErrorState({
   title = "This could not be loaded",
   className,
   compact = false,
+  isPage = false,
 }: {
   error: unknown;
   onRetry?: () => void;
@@ -25,7 +26,10 @@ export function ErrorState({
   className?: string;
   /** For panels inside a page: less padding, no border. */
   compact?: boolean;
+  /** This is all the page shows, so the title is the page's heading. */
+  isPage?: boolean;
 }) {
+  const Title = isPage ? "h1" : "p";
   const code = isApiError(error) ? error.code : null;
   const status = isApiError(error) ? error.status : null;
   return (
@@ -39,7 +43,7 @@ export function ErrorState({
     >
       <CircleAlert className="size-5 text-failed" strokeWidth={1.5} aria-hidden="true" />
       <div className="max-w-lg">
-        <p className="text-sm font-medium">{title}</p>
+        <Title className="text-sm font-medium">{title}</Title>
         <p className="mt-1 text-fg-muted">{errorMessage(error)}</p>
         {code && (
           <p className="mt-2 font-mono text-xs text-fg-subtle">
@@ -134,7 +138,7 @@ export function StatTileSkeleton() {
  */
 export function PageSkeleton({ label }: { label: string }) {
   return (
-    <div className="flex flex-col gap-4 px-6 pb-6 pt-5" aria-busy="true" aria-label={label}>
+    <div className="flex flex-col gap-4 px-6 pb-6 pt-5" role="group" aria-busy="true" aria-label={label}>
       <Skeleton className="h-6 w-56" />
       <Skeleton className="h-4 w-80" />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

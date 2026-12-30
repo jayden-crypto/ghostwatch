@@ -31,7 +31,7 @@ from scenarios import AGENTS, reset_services
 SOURCES = {
     "recorded": "recorded (served from the original run, not called)",
     "executed": "executed (ran for real in this replay)",
-    "blocked": "blocked (not recorded and not safe to run)",
+    "blocked": "blocked (not recorded in full, or not safe to run)",
 }
 
 

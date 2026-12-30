@@ -139,14 +139,17 @@ describe("LiveRun", () => {
     expect(await screen.findByText(/1 step$/, {}, { timeout: 3_000 })).toBeInTheDocument();
     // A new last_seq every 1.1 s, faster than a refetch takes: cancelling each one for the next would land none.
     await frame({ event: "hello", data: hint({ last_seq: 2 }) });
+    let before = 0; // refetches asked for before the last hint
     for (let seq = 3; seq <= 5; seq++) {
       await wait(REFETCH_GAP_MS + 100);
+      before = share.trace.mock.calls.length;
       await frame({ event: "changed", data: hint({ last_seq: seq }) });
     }
     expect(screen.queryByText(/· 1 step$/)).not.toBeInTheDocument();
-    // Once the hints stop, the view catches up with the last one.
-    await vi.waitFor(() => expect(share.trace.mock.calls.length).toBeGreaterThanOrEqual(4), { timeout: 6_000 });
-    const last = share.trace.mock.calls.length;
+    // Once the hints stop, the view catches up with the last one: exactly one more refetch, however many there were
+    // before. A fixed number failed when the computer was busy and the last hint came late (2026-12-30).
+    const last = before + 1;
+    await vi.waitFor(() => expect(share.trace).toHaveBeenCalledTimes(last), { timeout: 6_000 });
     await vi.waitFor(() => expect(screen.getByText(new RegExp(`${last} steps$`))).toBeInTheDocument(), { timeout: 4_000 });
     await wait(REFETCH_GAP_MS + 1_700);
     expect(share.trace).toHaveBeenCalledTimes(last);

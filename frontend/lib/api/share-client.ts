@@ -4,6 +4,9 @@
  * Kept apart from `api` so the share-only build never loads dashboard code. Like `api`, it picks an
  * adapter from NEXT_PUBLIC_API_MODE on first use: live talks to `/api/v1/share` on the page's own
  * origin (the forwarder), mock to the in-memory world in ./mock.
+ *
+ * Debug override in mock mode: `?__gateway` talks to `/api/v1/share` too, so that several browsers can
+ * share one world (e2e/two-people.spec.ts).
  */
 import { API_MODE } from "./config";
 import type {
@@ -70,11 +73,13 @@ export interface ShareApi {
   openStream(handlers: ShareStreamHandlers): ShareStream;
 }
 
+const gatewayAsked = () => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("__gateway");
+
 let adapter: Promise<ShareApi> | undefined;
 
 function loadAdapter(): Promise<ShareApi> {
   adapter ??= (
-    API_MODE === "live"
+    API_MODE === "live" || gatewayAsked()
       ? import("./share-live").then((module) => module.liveShareApi)
       : import("./mock").then((module) => module.mockShareApi)
   ).catch((error: unknown) => {
