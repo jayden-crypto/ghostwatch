@@ -128,11 +128,27 @@ function ErrorTab({ step }: { step: Step }) {
   );
 }
 
+/** The browser's storage throws when it is blocked. Then the width is kept until the panel closes. */
+function savedWidth(): number {
+  try {
+    return Number(window.localStorage.getItem(WIDTH_KEY));
+  } catch {
+    return 0;
+  }
+}
+function saveWidth(width: number) {
+  try {
+    window.localStorage.setItem(WIDTH_KEY, String(width));
+  } catch {
+    // Nothing to do: only the next panel starts at the default width.
+  }
+}
+
 /** A panel width the user can drag or arrow-key, remembered across pages. */
 function useResizableWidth() {
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   useEffect(() => {
-    const saved = Number(window.localStorage.getItem(WIDTH_KEY));
+    const saved = savedWidth();
     // Reading storage is only possible after mount, so the first paint uses the default width.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (saved >= MIN_WIDTH && saved <= MAX_WIDTH) setWidth(saved);
@@ -140,7 +156,7 @@ function useResizableWidth() {
   const update = useCallback((next: number) => {
     const clamped = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, next)));
     setWidth(clamped);
-    window.localStorage.setItem(WIDTH_KEY, String(clamped));
+    saveWidth(clamped);
   }, []);
   return [width, update] as const;
 }
