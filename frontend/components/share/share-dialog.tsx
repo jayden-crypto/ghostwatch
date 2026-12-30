@@ -228,7 +228,7 @@ function LinkList({ executionId }: { executionId: ID }) {
   const links = useShareLinks(executionId);
   if (links.isPending) {
     return (
-      <div className="flex flex-col gap-2" aria-busy="true" aria-label="Loading the links">
+      <div className="flex flex-col gap-2" role="group" aria-busy="true" aria-label="Loading the links">
         <Skeleton className="h-12 w-full" />
         <Skeleton className="h-12 w-full" />
       </div>

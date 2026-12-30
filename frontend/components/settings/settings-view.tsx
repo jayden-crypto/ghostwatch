@@ -91,7 +91,7 @@ function providerNote(health: Health): ReactNode {
 
 function Loading() {
   return (
-    <div className="flex flex-col gap-3 py-1" aria-busy="true" aria-label="Loading backend status">
+    <div className="flex flex-col gap-3 py-1" role="group" aria-busy="true" aria-label="Loading backend status">
       <Skeleton className="h-4 w-56" />
       <Skeleton className="h-4 w-40" />
       <Skeleton className="h-4 w-48" />

@@ -61,7 +61,7 @@ const isTyping = (target: EventTarget | null): boolean =>
 
 export function TraceSkeleton() {
   return (
-    <div className="flex h-full flex-col" aria-busy="true" aria-label="Loading trace">
+    <div className="flex h-full flex-col" role="group" aria-busy="true" aria-label="Loading trace">
       <div className="flex flex-col gap-4 px-6 pb-4 pt-5">
         <div className="flex items-center gap-3">
           <Skeleton className="h-6 w-48" />

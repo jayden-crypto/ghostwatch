@@ -134,7 +134,7 @@ export function StatTileSkeleton() {
  */
 export function PageSkeleton({ label }: { label: string }) {
   return (
-    <div className="flex flex-col gap-4 px-6 pb-6 pt-5" aria-busy="true" aria-label={label}>
+    <div className="flex flex-col gap-4 px-6 pb-6 pt-5" role="group" aria-busy="true" aria-label={label}>
       <Skeleton className="h-6 w-56" />
       <Skeleton className="h-4 w-80" />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

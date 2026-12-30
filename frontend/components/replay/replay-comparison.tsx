@@ -169,9 +169,12 @@ function StepCell({ status, stepId, executionId, name, side }: { status: StepSta
   return (
     <Link
       href={`/executions/${executionId}?step=${stepId}`}
-      aria-label={`Open step ${name} in the ${side}`}
       className="inline-flex rounded-sm underline-offset-2 hover:underline"
     >
+      {/* Not an aria-label: that would replace the status, and a screen reader would never say it. */}
+      <span className="sr-only">
+        Open step {name} in the {side}:{" "}
+      </span>
       <StepStatusBadge status={status} />
     </Link>
   );

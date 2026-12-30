@@ -31,7 +31,7 @@ export function ControlTab({ executionId, running }: { executionId: ID; running:
       ) : error ? (
         <ErrorState compact error={error} onRetry={() => void refetch()} title="The history could not be loaded" />
       ) : (
-        <div aria-busy="true" aria-label="Loading the history" className="flex flex-col gap-2">
+        <div role="group" aria-busy="true" aria-label="Loading the history" className="flex flex-col gap-2">
           <Skeleton className="h-4 w-72" />
           <Skeleton className="h-4 w-56" />
         </div>
