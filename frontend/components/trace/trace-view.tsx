@@ -18,10 +18,10 @@ import { JsonViewer } from "@/components/data/json-viewer";
 import { ErrorState, Panel } from "@/components/data/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { isNotFound } from "@/lib/api/errors";
+import { isApiError, isNotFound } from "@/lib/api/errors";
 import { useControl, useLateEvents, useTrace } from "@/lib/api/hooks";
 import type { ID, Trace } from "@/lib/api/types";
-import { formatCount } from "@/lib/format";
+import { formatCount, formatUtcTime } from "@/lib/format";
 import { traceSpan } from "@/lib/trace/layout";
 import { buildTree, reveal, visibleRows } from "@/lib/trace/tree";
 import { useUrlState } from "@/lib/use-url-state";
@@ -336,9 +336,14 @@ export function TraceRoute() {
   return <TraceView executionId={id} />;
 }
 
+/** No answer, or a 5xx: the backend may be back in a moment. A 4xx is an answer about this run. */
+const noAnswer = (error: Error) => !isApiError(error) || error.status === null || error.status >= 500;
+
 export function TraceView({ executionId }: { executionId: ID }) {
-  const { data, error, refetch } = useTrace(executionId);
-  if (error) {
+  const { data, error, refetch, dataUpdatedAt } = useTrace(executionId);
+  // A trace somebody is reading stays when one refresh gets no answer: a running one asks again every 3 s.
+  const outdated = data !== undefined && error !== null && noAnswer(error);
+  if (error && !outdated) {
     return (
       <div className="p-6">
         {isNotFound(error) ? (
@@ -360,5 +365,23 @@ export function TraceView({ executionId }: { executionId: ID }) {
     );
   }
   if (!data) return <TraceSkeleton />;
-  return <TraceBody trace={data} executionId={executionId} />;
+  return (
+    <>
+      <div aria-live="polite">
+        {outdated && (
+          <p className="border-b border-timed-out/50 bg-timed-out/10 px-6 py-2 text-timed-out">
+            This trace could not be refreshed: {error.message} You see it as it was at {formatUtcTime(new Date(dataUpdatedAt).toISOString()).slice(0, 8)} UTC.
+            {data.execution.status === "running" ? (
+              " Trying again."
+            ) : (
+              <button type="button" onClick={() => void refetch()} className="ml-2 underline underline-offset-2">
+                Retry
+              </button>
+            )}
+          </p>
+        )}
+      </div>
+      <TraceBody trace={data} executionId={executionId} />
+    </>
+  );
 }
