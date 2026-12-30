@@ -221,11 +221,11 @@ def run(
             order_id, customer_reason = request["order_id"], request["reason"]
             # One step around everything done for this request, so that people see it as one piece of work.
             # `title` and `summary` are what the shared run's page shows of it.
+            title = f"{request['item']} ({order_id})" if "item" in request else order_id
             with run.step(
-                "refund_request", input={"order_id": order_id}, metadata={"title": order_id}
+                "refund_request", input={"order_id": order_id}, metadata={"title": title}
             ) as request_step:
                 order = look_up_order(order_id)
-                request_step.metadata["title"] = f"{order['item']} ({order_id})"
                 if model is not None:
                     try:
                         why = decide_by_model(run, model, customer_reason, order, instructions)
@@ -248,6 +248,8 @@ def run(
                     with run.step(ASK, input={"order_id": order_id}) as step:
                         output["needs_approval"][order_id] = why
                         step.output = {"why": why}
-                    request_step.metadata["summary"] = f"Left for a person: {why}"
+                    # The instruction itself stands next to the cards already, so it isn't quoted on every one.
+                    short = "as instructed" if why.startswith("instructed: ") else why
+                    request_step.metadata["summary"] = f"Left for a person: {short}"
         run.output = output
     return output

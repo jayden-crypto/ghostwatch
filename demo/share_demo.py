@@ -27,14 +27,14 @@ from runner import api_get, api_post
 os.environ.setdefault("GHOSTWATCH_API_URL", "http://127.0.0.1:8001/api/v1")
 
 REQUESTS = [
-    {"order_id": "ORD-3101", "reason": "Arrived broken"},
-    {"order_id": "ORD-3102", "reason": "Too big for the room"},
-    {"order_id": "ORD-3103", "reason": "Armrest is loose"},
-    {"order_id": "ORD-3104", "reason": "Ordered twice"},
-    {"order_id": "ORD-3105", "reason": "Changed my mind"},
-    {"order_id": "ORD-3106", "reason": "Picture is blurry"},
-    {"order_id": "ORD-3107", "reason": "Left side is silent"},
-    {"order_id": "ORD-3108", "reason": "Wrong colour"},
+    {"order_id": "ORD-3101", "item": "Desk lamp", "reason": "Arrived broken"},
+    {"order_id": "ORD-3102", "item": "Standing desk", "reason": "Too big for the room"},
+    {"order_id": "ORD-3103", "item": "Office chair", "reason": "Armrest is loose"},
+    {"order_id": "ORD-3104", "item": "Monitor arm", "reason": "Ordered twice"},
+    {"order_id": "ORD-3105", "item": "Keyboard", "reason": "Changed my mind"},
+    {"order_id": "ORD-3106", "item": "Webcam", "reason": "Picture is blurry"},
+    {"order_id": "ORD-3107", "item": "Headset", "reason": "Left side is silent"},
+    {"order_id": "ORD-3108", "item": "Laptop stand", "reason": "Wrong colour"},
 ]
 
 

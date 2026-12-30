@@ -171,7 +171,7 @@ export function ControlRoomView() {
           ))}
         </div>
       ) : (
-        <div className="flex w-full max-w-5xl flex-col gap-3">
+        <div className="flex flex-col gap-3">
           {open.error !== null && (
             <p role="status" className="text-xs text-timed-out">
               The open anomalies could not be loaded, so a run may need attention without it being said here. Trying again.
