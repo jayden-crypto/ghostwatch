@@ -46,13 +46,13 @@ interface HandoverAttempt {
 const sendHandover = (op: HandoverOp): Promise<RunControl> =>
   op.op === "request" ? shareApi.requestControl() : op.op === "hand_off" ? shareApi.handOff(op.to.id) : shareApi.releaseControl();
 
-/** Why taking, asking for, handing over or giving up control was refused. */
 /** Whether `control` shows that a request went through. When it was sent, the opposite was true. */
 function isDone(op: HandoverOp, youId: ID, control: RunControl): boolean {
   const has = control.controller?.id;
   return op.op === "request" ? has === youId : op.op === "release" ? has !== youId : has === op.to.id;
 }
 
+/** Why taking, asking for, handing over or giving up control was refused. */
 function handoverRefusal(error: unknown, op: HandoverOp): ReactNode {
   if (!isApiError(error)) return refusal(error);
   if (unanswered(error)) return "No answer from the server, so it may or may not have arrived. Trying again is safe.";
