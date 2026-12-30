@@ -5,7 +5,14 @@ import { useEffect } from "react";
 const here = () => `${window.location.pathname}${window.location.search}`;
 /** How long a page that comes back may take to be as long as it was. */
 const SETTLE_MS = 3_000;
+const places = new Map<string, number>();
 const READER_MOVES = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+/** A filter, tab or step changes the address without a scroll: the place goes along to the new one. */
+export function carryPlace() {
+  const main = document.getElementById("main");
+  if (main) places.set(here(), main.scrollTop);
+}
 
 /**
  * Back and Forward return to the place the reader left, in <main>. A browser does that for the page itself
@@ -15,7 +22,6 @@ export function KeepPlace() {
   useEffect(() => {
     const main = document.getElementById("main");
     if (!main) return;
-    const places = new Map<string, number>();
     let stop: (() => void) | null = null;
 
     const onScroll = () => {

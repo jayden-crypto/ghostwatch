@@ -65,3 +65,24 @@ test("Back to a list that was never scrolled shows its top, not the place of the
   await page.waitForTimeout(500);
   expect(await top(page)).toBe(0);
 });
+
+test("Back returns to the same place on a trace after a step was chosen", async ({ page }) => {
+  // Choosing a step changes the address without a scroll. In this window the page itself scrolls to the steps.
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.goto("/executions/exe_0000000000000000000000000000000a");
+  const step = page.getByRole("treeitem").nth(1);
+  await expect(step).toBeAttached({ timeout: 15_000 });
+  await page.mouse.move(400, 80);
+  await page.mouse.wheel(0, 2_000);
+  await expect(step).toBeInViewport({ ratio: 0.9 });
+  await step.click();
+  await expect(page).toHaveURL(/[?&]step=stp_/);
+  const place = await top(page);
+  expect(place).toBeGreaterThan(100);
+
+  await page.getByRole("navigation").first().getByRole("link", { name: "Settings" }).evaluate((link: HTMLElement) => link.click());
+  await expect(page).toHaveURL(/\/settings/);
+  await page.goBack();
+  await expect(step).toBeAttached();
+  await expect.poll(() => top(page)).toBe(place);
+});
