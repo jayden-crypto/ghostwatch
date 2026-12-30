@@ -320,6 +320,43 @@ describe("ControlBar", () => {
     expect(region()).not.toHaveTextContent(/ha[ds] control/);
   });
 
+  it("keeps what was typed when the run ends, and doesn't say whether it was sent", async () => {
+    const { rerender } = bar();
+    await userEvent.type(screen.getByLabelText("Instruction for the agent"), "Escalate refunds");
+    rerender({ ended: true });
+    expect(screen.queryByLabelText("Instruction for the agent")).not.toBeInTheDocument();
+    expect(region()).toHaveTextContent("Still in the box when the run ended:Escalate refunds");
+  });
+
+  it("shows no left-over text when the box was empty", () => {
+    const { rerender } = bar();
+    rerender({ ended: true });
+    expect(region()).not.toHaveTextContent("Still in the box");
+  });
+
+  it("tells a screen reader that the run has ended", () => {
+    const { rerender } = bar();
+    const status = within(region()).getAllByRole("status").find((element) => element.textContent.includes("You have control."))!;
+    rerender({ ended: true });
+    expect(status).toBeInTheDocument();
+    expect(status).toHaveTextContent("The run has ended");
+  });
+
+  it("keeps the keyboard in the box when the control that had focus goes away", async () => {
+    const { rerender } = bar();
+    await userEvent.click(screen.getByLabelText("Instruction for the agent"));
+    rerender({ ended: true });
+    expect(region()).toHaveFocus();
+  });
+
+  it("leaves the focus alone when it was somewhere else", async () => {
+    const { rerender } = bar();
+    await userEvent.click(screen.getByLabelText("Instruction for the agent"));
+    await userEvent.click(document.body);
+    rerender({ ended: true });
+    expect(document.body).toHaveFocus();
+  });
+
   it("shows nothing for a run that isn't controllable", () => {
     const { container } = render(
       <ControlBar
