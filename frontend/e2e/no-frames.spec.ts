@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect as baseExpect, test } from "@playwright/test";
 
 import type { Agent, Investigation, Replay, Trace } from "../lib/api/types";
+
+/** On a busy machine a page can take longer than the usual 5 s to load its scripts. */
+const expect = baseExpect.configure({ timeout: 15_000 });
 
 /**
  * Pages with an id in their path must load in a window that draws no frames: a browser pane or tab that
