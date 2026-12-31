@@ -228,11 +228,13 @@ layout split, a trace view without dashboard links, checking the stream through 
 - **Identity:** names are self-declared. Anyone holding a link has its rights until it expires (24 h by default) or is revoked.
 - **Pausing:**
   - A pause lands at the next checkpoint and doesn't interrupt a call that's already running.
-  - A pause that never reached the SDK has no effect.
-  - A pause can hold the agent right before a tool it has already decided to call. After a resume that call runs before the agent reads any instruction. The demo agent reads instructions right before it acts, which nearly closes the gap.
+  - A pause that never reached the SDK has no effect, unless the run was started with `require_contact=True`: then tools with side effects are blocked while there is no contact.
+  - A pause can hold the agent right before a tool it has already decided to call. After a resume that call runs, unless there is an instruction that the agent hasn't read: then it is cancelled, and the agent decides again. Nobody can refuse a held call without writing an instruction.
 - **One seat per browser:** a controller who opens a second link in the same browser loses control.
 - **Other runs:** a shared trace can mention the ids and statuses of the same agent's earlier runs. Share mode doesn't link to them. It has to go before anyone shares real runs.
 - **Outage evidence:** evidence queued during an outage is lost if the agent process exits.
+- **Rights:** a viewer sees every input and output of the run. The SDK hides values under names such as `password`, nothing else.
+- **Load:** the gateway limits requests, streams and people per link, but counts in memory, so only one gateway process may run.
 - **Hosting:** one computer hosts everything, and the tunnel URL is public while it is on.
 - **Not in this version:**
   - real login;
