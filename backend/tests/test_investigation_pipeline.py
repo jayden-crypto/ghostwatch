@@ -15,7 +15,7 @@ from app.schemas.investigations import InvestigationReport
 from app.services.anomaly.baseline import Baseline
 from app.services.investigation import signatures
 from app.services.investigation.context import InvestigationContext
-from app.services.investigation.engine import NO_ROOT_CAUSE, build_report
+from app.services.investigation.engine import INCOMPLETE, NO_ROOT_CAUSE, build_report
 from app.services.investigation.facts import build_facts, find_failing_step, http_status_of
 from app.services.investigation.prompts import (
     PROPOSAL_SCHEMA,
@@ -28,6 +28,12 @@ from tests.factories import T0
 
 EXECUTION_ID = "exe_" + "e" * 32
 KEY_ERROR = {"type": "KeyError", "message": "'results'", "stacktrace": "Traceback ...\nKeyError: 'results'"}
+NO_REGION = {
+    "type": "KeyError",
+    "message": "'AWS_REGION'",
+    "stacktrace": 'Traceback (most recent call last):\n  File "/app/agent.py", line 9, in upload\n    region = '
+    'os.environ["AWS_REGION"]\n  File "<frozen os>", line 717, in __getitem__\nKeyError: \'AWS_REGION\'',
+}
 HTTP_429 = {"type": "RateLimited", "message": "HTTP 429 Too Many Requests", "stacktrace": None}
 BASELINE = Baseline(
     durations_ms=[1000] * 20,
@@ -74,7 +80,14 @@ def schema_change() -> InvestigationContext:
     steps = [
         step(1, "plan", type="reasoning", output={"query": "q"}),
         tool(2, "web_search", output={"data": [{"title": "t"}], "meta": {"total": 1}}),
-        step(3, "parse_results", "failed", type="reasoning", error=KEY_ERROR),
+        step(
+            3,
+            "parse_results",
+            "failed",
+            type="reasoning",
+            input={"response_keys": ["data", "meta"]},
+            error=KEY_ERROR,
+        ),
     ]
     return context("failed", steps, error=KEY_ERROR)
 
@@ -306,10 +319,7 @@ def test_missing_key_in_upstream_output_matches_the_schema_change() -> None:
     )
     assert match.supporting_fact_ids == ["F3", "F5"]  # the failing step and the tool output
     assert match.step_ids == [ctx.steps[1].id, ctx.steps[2].id]
-    # The recording shows neither that the step read this output nor that the output ever had the key.
-    assert match.reasoning.endswith(
-        "They do not show that the step read this output, or whether the output ever had the key."
-    )
+    assert match.reasoning.endswith("It does not show whether the output ever had the key.")
     assert match.action == (
         "Check where parse_results reads the key 'results'. If it is in the output of web_search (keys: data, meta), "
         "make parse_results handle that shape, or pin the response format of web_search."
@@ -362,6 +372,16 @@ def test_missing_key_in_upstream_output_matches_the_schema_change() -> None:
             tool(1, "web_search", "failed", error=HTTP_429, output={"data": []}),
             step(2, "parse_results", "failed", error=KEY_ERROR),
         ],
+        # nothing in the record says that the step used the tool's output
+        [
+            tool(1, "web_search", output={"data": []}),
+            step(2, "parse_results", "failed", input={"text": "data"}, error=KEY_ERROR),
+        ],
+        # it had the output, but the key it missed is an environment variable
+        [
+            tool(1, "web_search", output={"data": []}),
+            step(2, "upload", "failed", input={"response": {"data": []}}, error=NO_REGION),
+        ],
     ],
     ids=[
         "key-present",
@@ -371,11 +391,23 @@ def test_missing_key_in_upstream_output_matches_the_schema_change() -> None:
         "list-output",
         "unparseable-key",
         "tool-failed",
+        "no-link",
+        "environment",
     ],
 )
 def test_missing_key_in_upstream_output_does_not_match(steps: list[Step]) -> None:
     ctx = context("failed", steps, error=steps[-1].error)
     assert signatures.missing_key_in_upstream_output(ctx, build_facts(ctx)) is None
+
+
+@pytest.mark.parametrize("status", ["failed", "completed"])
+def test_with_events_missing_nothing_is_confirmed(status: str) -> None:
+    ctx = schema_change() if status == "failed" else context("completed", [step(1, "plan")])
+    report = build_report(replace(ctx, missing_events=2), RuleBasedProvider())[0]
+    assert (report.root_cause.status, report.root_cause.signature) == ("insufficient_evidence", None)
+    assert report.root_cause.statement == INCOMPLETE
+    assert any(gap.startswith("2 events of this run never arrived") for gap in report.evidence_gaps)
+    assert [hypothesis.confidence for hypothesis in report.hypotheses] == ["low"] * (status == "failed")
 
 
 def test_missing_key_handles_integer_keys_and_uses_the_nearest_tool() -> None:
@@ -386,7 +418,7 @@ def test_missing_key_handles_integer_keys_and_uses_the_nearest_tool() -> None:
         step(3, "a"),
         step(4, "b"),
         step(5, "c"),
-        step(6, "pick", "failed", error=error),
+        step(6, "pick", "failed", input={"args": [{"1": "x"}]}, error=error),
     ]
     ctx = context("failed", steps, error=error)
     match = signatures.missing_key_in_upstream_output(ctx, build_facts(ctx))
@@ -474,7 +506,7 @@ def test_tool_http_error() -> None:
     type_error = {"type": "TypeError", "message": "NoneType", "stacktrace": None}
     steps = [
         tool(1, "fetch", output={"status": 502, "body": None}),
-        step(2, "parse", "failed", error=type_error),
+        step(2, "parse", "failed", input={"response": {"status": 502, "body": None}}, error=type_error),
     ]
     ctx = context("failed", steps, error=type_error)
     match = signatures.tool_http_error(ctx, build_facts(ctx))
@@ -489,6 +521,15 @@ def test_tool_http_error() -> None:
         signatures.tool_http_error(itself, build_facts(itself)).statement
         == "Step 1 fetch (tool fetch) failed with HTTP status 429."
     )
+
+    # A link checker that found a dead link, and then failed for a reason of its own.
+    by_zero = {"type": "ZeroDivisionError", "message": "division by zero", "stacktrace": None}
+    checked = [tool(1, "check_link", output={"status": 404}), step(2, "average", "failed", error=by_zero)]
+    assert matched(context("failed", checked, error=by_zero)) == []
+    # The error of the later step names the same status.
+    raised = {"type": "RuntimeError", "message": "gave up after HTTP 404", "stacktrace": None}
+    checked = [tool(1, "check_link", output={"status": 404}), step(2, "report", "failed", error=raised)]
+    assert matched(context("failed", checked, error=raised)) == ["tool_http_error"]
 
     # A run that hit 429s but recovered and completed is not a tool_http_error failure.
     recovered = context(
@@ -823,7 +864,7 @@ def test_a_run_with_nothing_wrong_in_its_record_is_reported_as_that() -> None:
     }
     assert (report.hypotheses, report.recommendations, report.failing_step_id) == ([], [], None)
     assert report.summary == (
-        "The execution completed. Anomalies raised on it: none. The recorded evidence shows no problem."
+        "The execution completed. Anomalies raised on it: none. Ghostwatch found no problem in the recorded steps. It does not check the result itself."
     )
 
 

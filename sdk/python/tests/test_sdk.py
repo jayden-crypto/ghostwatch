@@ -24,7 +24,6 @@ from conftest import AGENT, API_KEY, StubApi, closed_port_url, stub_error, wait_
 
 import ghostwatch as gw
 from ghostwatch import client
-from ghostwatch.client import MAX_ATTEMPTS
 from ghostwatch.execution import to_json
 
 STEP_ID = re.compile(r"stp_[0-9a-f]{32}")
@@ -338,7 +337,7 @@ def test_a_run_that_cannot_be_sent_does_not_hold_up_the_others(sdk: StubApi) -> 
         broken._emit("log", {"level": "info", "message": object(), "step_id": None})
     with gw.execution() as run:
         run.output = "fine"
-    assert gw.flush() is True
+    assert gw.flush() is False
     assert sdk.events()[-1]["payload"] == {"output": "fine"}
 
 
@@ -506,8 +505,8 @@ def test_a_wrong_answer_is_one_warning_and_not_a_traceback(
     with caplog.at_level(logging.WARNING, logger="ghostwatch"):
         with gw.execution() as run:
             assert web_search("q", 1) == {"results": ["q-0"]}
-        assert wait_for(lambda: any("stopped recording it" in record.message for record in caplog.records))
-    assert len(caplog.records) == 2  # events will be retried; then the run is given up on
+        assert wait_for(lambda: gw._sdk.transport._states[0].failures > 3)
+    assert len(caplog.records) == 1  # it says once that events will be retried
     assert all(f"wrong answer from {server.url}/agents" in record.message for record in caplog.records)
     assert all(record.exc_info is None for record in caplog.records)
     assert run.id is None
@@ -538,7 +537,8 @@ def test_fail_open_when_ghostwatch_rejects_the_key(api: StubApi, caplog: pytest.
     with caplog.at_level(logging.WARNING, logger="ghostwatch"):
         with gw.execution() as run:
             assert web_search("q", 1) == {"results": ["q-0"]}
-        assert gw.flush() is True  # nothing is left: the run was given up on, not retried forever
+        assert gw.flush() is False  # the run was given up on
+        assert gw.flush() is True  # which is said once, and nothing is retried forever
     assert api.requests == []
     assert any("HTTP 401" in record.message and "dropped" in record.message for record in caplog.records)
     assert run.id is None
@@ -563,7 +563,6 @@ def test_a_refusal_does_not_keep_its_connection_open() -> None:
 def test_a_server_that_fails_now_and_then_does_not_cost_the_run(
     api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tries only count until some events have arrived: what gets through bit by bit is not given up on."""
     monkeypatch.setattr(client, "MAX_EVENTS_PER_REQUEST", 1)
     respond, tries, all_waiting = api._respond, itertools.count(), threading.Event()
 
@@ -576,19 +575,87 @@ def test_a_server_that_fails_now_and_then_does_not_cost_the_run(
     monkeypatch.setattr(api, "_respond", shaky)
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
     with gw.execution() as run:
-        for number in range(2 * MAX_ATTEMPTS):
+        for number in range(10):
             run.log(str(number))
     all_waiting.set()
     assert wait_for(lambda: gw._sdk.transport.pending_count() == 0)
     messages = [event["payload"]["message"] for event in api.events() if event["type"] == "log"]
-    assert messages == [str(number) for number in range(2 * MAX_ATTEMPTS)]
+    assert messages == [str(number) for number in range(10)]
+
+
+def test_what_does_not_fit_is_counted_and_the_run_still_ends(
+    sdk: StubApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, "MAX_PENDING_PER_RUN", 4)
+    with gw.execution() as run:
+        wait_until_open(run)
+        run.log("1")
+        with run.step("whole"):
+            pass
+        with run.step("cut"):  # its start is the last event that fits
+            with run.step("lost"):
+                pass
+            assert gw.flush() is False  # says that something is missing
+            with run.step("after the outage"):
+                pass
+        run.output = "done"
+    assert gw.flush() is True
+    events = sdk.events()
+    assert [(event["seq"], event["type"]) for event in events] == [
+        (1, "log"),
+        (2, "step.started"),
+        (3, "step.completed"),
+        (4, "step.started"),
+        (5, "log"),  # in place of 5 and 6
+        (7, "step.started"),
+        (8, "step.completed"),
+        (9, "step.completed"),
+        (10, "execution.completed"),
+    ]
+    assert events[4]["payload"]["message"].startswith("2 event(s) from here on are missing")
+
+
+def test_the_end_of_a_step_whose_start_is_missing_is_left_out(
+    sdk: StubApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ghostwatch would refuse it, and the rest of the run with it."""
+    monkeypatch.setattr(client, "MAX_PENDING_PER_RUN", 1)
+    with gw.execution() as run:
+        wait_until_open(run)
+        run.log("1")
+        with run.step("lost"):
+            assert gw.flush() is False
+        assert gw.flush() is False
+    assert gw.flush() is True
+    events = sdk.events()
+    assert [(event["seq"], event["type"]) for event in events] == [
+        (1, "log"),
+        (2, "log"),
+        (3, "log"),
+        (4, "execution.completed"),
+    ]
+    assert all("1 event(s) from here on are missing" in e["payload"]["message"] for e in events[1:3])
+
+
+def test_the_oldest_ended_run_makes_room(
+    api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client, "MAX_PENDING", 7)
+    api.outage = 503
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    for number in range(3):
+        with gw.execution(input=number) as run:
+            run.log("a")
+            run.log("b")
+    api.outage = None
+    assert gw.flush() is False
+    assert sorted(created["input"] for created in api.posts("/executions")) == [1, 2]
 
 
 def test_starting_the_sdk_again_for_every_job_costs_nothing(
     api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Some programs do that. It must neither wait for Ghostwatch nor lose what is waiting to be sent."""
-    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
     api.outage = 503
     start = time.monotonic()
     for number in range(3):
@@ -629,7 +696,7 @@ def test_a_run_that_stays_unknown_is_tried_only_once_more(api: StubApi) -> None:
     api.known_agents = Forgetful()
     with gw.execution() as run:
         pass
-    assert gw.flush() is True
+    assert gw.flush() is False
     assert run.id is None
     assert len(api.posts("/executions")) == 3  # one for the first run, two for the second
 
@@ -658,7 +725,6 @@ def test_a_run_keeps_the_sender_it_started_with(
     api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two senders for one run may send its end first, and Ghostwatch then takes nothing more of it."""
-    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
     api.outage = 503  # so that nothing of the run has been sent when the second one comes
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
     with gw.execution() as run:
@@ -678,7 +744,6 @@ def test_a_run_keeps_the_sender_it_started_with(
 def test_flush_waits_for_what_was_recorded_before_the_settings_changed(
     api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
     api.outage = 503
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
     with gw.execution(input="before"):
@@ -695,7 +760,6 @@ def test_flush_waits_for_what_was_recorded_before_the_settings_changed(
 def test_what_waits_when_the_settings_change_is_still_sent(
     api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(client, "MAX_ATTEMPTS", 10**6)
     api.outage = 503
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
     with gw.execution(input="before"):
@@ -715,7 +779,7 @@ def test_an_outage_before_the_first_event_costs_nothing(api: StubApi, quick_retr
     gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
     api.outage = 503
     with gw.execution() as run:
-        assert wait_for(lambda: gw._sdk.transport._states[0].failures > MAX_ATTEMPTS)
+        assert wait_for(lambda: gw._sdk.transport._states[0].failures > 5)
         api.outage = None
         with run.step("after loading"):
             pass
@@ -816,12 +880,12 @@ def test_a_rejected_batch_stops_recording_that_run_only(
         with gw.execution() as rejected:
             with rejected.step("a"):
                 pass
-            assert gw.flush() is True  # the two events were dropped
+            assert gw.flush() is False  # the two events were dropped
             with rejected.step("b"):
                 pass
         with gw.execution() as healthy, healthy.step("c"):
             pass
-        assert gw.flush() is True
+        assert gw.flush() is False
     assert [event["payload"].get("name") for event in sdk.events() if event["type"] == "step.started"] == [
         "c"
     ]
@@ -840,11 +904,12 @@ def test_a_run_that_ghostwatch_timed_out_keeps_its_log_lines(
                 if first == "log":
                     run.log("takes the timeout's seq")
             run.log("one")
-            assert gw.flush() is True
+            assert gw.flush() is False
             with run.step("later"):
                 run.log("two")
-            assert gw.flush() is True
-        assert gw.flush() is True  # nothing is left waiting, the end of the run included
+            assert gw.flush() is False
+        assert gw.flush() is False  # the end of the run was dropped as well
+        assert gw._sdk.transport.pending_count() == 0
     logs = [event["payload"]["message"] for event in sdk.events() if event["type"] == "log"]
     assert logs == ["one", "two"]
     assert types(sdk.events()) == ["step.started", "log", "log"]
@@ -1237,7 +1302,7 @@ def test_the_warning_about_a_refused_run_names_the_field(
     monkeypatch.setattr(sdk, "_respond", lambda path, body, authorization: (422, {"error": error}))
     with gw.execution(config={"timeout_ms": -1}):
         pass
-    assert gw.flush()
+    assert gw.flush() is False
     assert "Request validation failed. config.timeout_ms: Input should be greater than 0" in caplog.text
 
 
@@ -1255,7 +1320,7 @@ def test_a_run_that_cannot_be_described_does_not_hold_up_the_others(
     for name in ("first", "second"):
         with gw.execution(input=name):
             pass
-    assert gw.flush()
+    assert gw.flush() is False
     assert [post["input"] for post in sdk.posts("/executions")] == ["second"]
     (warning,) = caplog.records
     assert "dropped 1 event(s) of a run and stopped recording it" in warning.message

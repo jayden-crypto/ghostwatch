@@ -53,6 +53,8 @@ export const HTTP_STATUS: Record<ErrorCode, number> = {
   run_not_controllable: 409,
   invalid_control_transition: 409,
   not_in_control: 409,
+  rate_limited: 429,
+  database_unavailable: 503,
 };
 
 /** What a 422 says is wrong with one field of the request body, or null if it doesn't name that field. */

@@ -29,6 +29,22 @@ const args = process.argv.slice(2);
 const port = Number(option(args, ["-p", "--port"], process.env.PORT ?? "3001"));
 const hostname = option(args, ["-H", "--hostname"], "127.0.0.1");
 
+// The page may load and call only this server, and no other site may frame it. Next puts inline scripts and styles
+// into its pages, so those have to stay allowed. X-Frame-Options comes from next.config.ts.
+const HEADERS = {
+  "Content-Security-Policy": [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; "),
+  "Referrer-Policy": "no-referrer",
+};
+
 process.env.NODE_ENV = "production";
 globalThis[SHARE_ONLY_MARKER] = true; // read by the forwarder's route handler, in this same process
 
@@ -42,6 +58,7 @@ const server = createServer((request, response) => {
     response.end("Not found");
     return;
   }
+  for (const [name, value] of Object.entries(HEADERS)) response.setHeader(name, value);
   handle(request, response);
 });
 server.listen(port, hostname, () => console.log(`share-only server on http://${hostname}:${port}`));

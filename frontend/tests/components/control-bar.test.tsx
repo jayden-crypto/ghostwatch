@@ -116,9 +116,9 @@ describe("ControlBar", () => {
     expect(button("Resume")).toBeEnabled();
   });
 
-  it("allows nothing but instructions while a resume is on its way", () => {
+  it("allows another pause and instructions while a resume is on its way", () => {
     bar({ control: { ...CONTROL, state: "resume_requested" } });
-    expect(button("Pause")).toBeDisabled();
+    expect(button("Pause")).toBeEnabled();
     expect(button("Resume")).toBeDisabled();
     expect(screen.getByLabelText("Instruction for the agent")).toBeEnabled();
   });

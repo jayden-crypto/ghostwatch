@@ -237,7 +237,7 @@ def _evenly(count: int, seconds: float = 4.0) -> Iterator[int]:
 def report(run: gw.Execution) -> None:
     """Tell the bench which execution this was, and that the agent has stopped just now."""
     stopped_at = datetime.now(timezone.utc)
-    if not gw.flush(timeout=15):
+    if not gw.flush(timeout=15) and run.id is not None:  # without an id, the bench says that itself
         sys.exit("Ghostwatch did not accept everything the agent sent")
     print(json.dumps({"execution_id": run.id, "stopped_at": stopped_at.isoformat()}), flush=True)
 

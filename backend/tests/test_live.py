@@ -323,7 +323,8 @@ def test_the_feed_recovers_when_postgres_drops_its_connection(
 def test_open_streams_do_not_use_up_the_database_connections(shared: Shared) -> None:
     """The pool has 15 at most. A stream that kept one would lock everybody else out."""
     _, cookie = shared.join()
-    streams = [shared.watch(cookie) for _ in range(20)]
+    _, other = shared.join()
+    streams = [shared.watch(who) for who in (cookie, other) for _ in range(10)]
     headers = {"Cookie": f"{COOKIE}={cookie}"}
     response = httpx2.get(f"{shared.gateway}/share/trace", headers=headers, timeout=SOON)
     assert response.status_code == 200
@@ -415,7 +416,9 @@ def test_only_one_of_many_simultaneous_requests_wins(shared: Shared) -> None:
 
     assert at_once(6, pause) == [201, 409, 409, 409, 409, 409]
     post(first, "interventions", {"action": "resume", "client_request_id": "resume"})
-    assert at_once(3, lambda _: pause(99)) == [409] * 3  # the agent has not confirmed the resume yet
+    # The agent has not confirmed the resume yet, but it can be paused again: once, however often that is sent.
+    assert at_once(3, lambda _: pause(99)) == [200, 200, 201]
+    assert at_once(3, lambda index: pause(100 + index)) == [409] * 3
 
     # The controller gives control to everybody at once: only the first of these still had it to give.
     others = [person for person in people if person != first]

@@ -218,6 +218,14 @@ describe("comparison", () => {
     expect(added.getByText("Executed")).toBeInTheDocument();
   });
 
+  it("says when a recorded answer belongs to another input", () => {
+    const diffs = fixed.comparison!.step_diffs.map((diff) => (diff.name === "web_search" ? { ...diff, input_changed: true } : diff));
+    comparison({ ...fixed, comparison: { ...fixed.comparison!, step_diffs: diffs } });
+    expect(within(screen.getByRole("row", { name: /web_search/ })).getByText("Called with another input")).toBeInTheDocument();
+    expect(screen.getByTestId("replay-sources")).toHaveTextContent("1 step got a recorded answer to another input than the one the replay sent.");
+    expect(screen.getByRole("heading", { name: /^Steps/ })).toHaveTextContent("3 of 4 differ");
+  });
+
   it("shows a blocked step as blocked, and a step the replay never reached as not in the replay", () => {
     comparison(inconclusive);
     const table = screen.getByRole("table", { name: /^Step-by-step/ });

@@ -112,7 +112,7 @@ export const HERE_FOR_MS = 30_000;
 const DAY_MS = 24 * 3_600_000;
 
 const ALLOWED_FROM: Partial<Record<InterventionCreateBody["action"], readonly ControlState[]>> = {
-  pause: ["running"],
+  pause: ["running", "resume_requested", "pause_expired"],
   resume: ["pause_requested", "paused", "pause_expired"],
 };
 const REQUESTED_STATE: Partial<Record<InterventionCreateBody["action"], ControlState>> = {
@@ -433,9 +433,10 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
     if (UNCONFIRMED.has(row.status)) row.status = "confirmed";
   }
 
-  /** A pause takes the state an event reports, unless a resume is already waiting (control.py `_follow`). */
-  const follow = (control: ControlRow, state: ControlState) => {
-    if (control.state !== "resume_requested") control.state = state;
+  /** Take the state an event about `row` reports, unless a pause or resume was asked for since (control.py `_follow`). */
+  const follow = (control: ControlRow, row: Intervention, state: ControlState) => {
+    const newer = rowsOf(row.execution_id).some((other) => other.action !== "instruct" && other.ordinal > row.ordinal);
+    if (!newer) control.state = state;
   };
   const endHold = (control: ControlRow, pausedMs: number) => {
     control.heldSince = null;
@@ -471,12 +472,12 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
         control.heldSince = now();
         control.heldBefore = before;
         control.heldPause = row.id;
-        follow(control, "paused");
+        follow(control, row, "paused");
       } else if (row.action === "resume") {
         const pausedMs = control.heldSince === null ? 0 : now() - control.heldSince;
         confirm(row, append(id, "control.resumed", { intervention_id: row.id, paused_ms: pausedMs }));
         endHold(control, pausedMs);
-        control.state = "running";
+        follow(control, row, "running");
         for (const pause of rows) {
           if (pause.action === "pause" && pause.ordinal < row.ordinal && UNCONFIRMED.has(pause.status)) pause.status = "cancelled";
         }
@@ -499,9 +500,10 @@ export function createShareWorld(options: ShareWorldOptions): ShareWorld {
 
     if (control.heldSince !== null && now() - control.heldSince >= MAX_PAUSE_MS) {
       const pausedMs = now() - control.heldSince;
+      const pause = rows.find((row) => row.id === control.heldPause)!;
       append(id, "control.pause_expired", { intervention_id: control.heldPause, reason: "max_pause", paused_ms: pausedMs });
       endHold(control, pausedMs);
-      follow(control, "pause_expired");
+      follow(control, pause, "pause_expired");
     }
 
     // Poll: what is new is delivered now and applied at the next checkpoint.

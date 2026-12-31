@@ -13,6 +13,7 @@ from app.api.responses import errors
 from app.api.v1 import router as v1_router
 from app.config import get_settings
 from app.errors import UnhandledErrorMiddleware, register_error_handlers
+from app.guards import OriginGuardMiddleware
 from app.sweeper import run_sweeper
 
 
@@ -44,7 +45,8 @@ Any payload field over 64 KB is stored as `{"_truncated": true, "original_bytes"
 **Errors.** Every non-2xx response is `{"error": {"code", "message", "details"}}`.
 
 **Authentication (MVP).** Endpoints an SDK writes to need `Authorization: Bearer <GHOSTWATCH_API_KEY>`.
-Read endpoints are unauthenticated and meant for localhost.
+Read endpoints are unauthenticated and meant for localhost. A request under another host name than localhost, an IP
+address or one of `ALLOWED_HOSTS` gets a 403, and so does a write from a web page that `CORS_ORIGINS` doesn't name.
 """
 
 TAGS = [
@@ -73,13 +75,17 @@ def create_app() -> FastAPI:
         openapi_tags=TAGS,
         lifespan=lifespan,
     )
-    # The middleware added last is outermost, so CORS wraps the error middleware and its responses.
+    # The middleware added last is outermost, so CORS wraps the error middleware and its responses, and the
+    # guard comes before everything.
     app.add_middleware(UnhandledErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_methods=["*"],
         allow_headers=["*"],
+    )
+    app.add_middleware(
+        OriginGuardMiddleware, hosts=settings.allowed_host_list, origins=settings.cors_origin_list
     )
     register_error_handlers(app)
     app.include_router(v1_router, prefix="/api/v1", responses=errors(500))

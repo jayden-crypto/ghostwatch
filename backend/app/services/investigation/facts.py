@@ -75,6 +75,13 @@ def _got_over(failed: Step, steps: Sequence[Step]) -> bool:
     )
 
 
+def missing_events_text(count: int) -> str:
+    return (
+        f"{count} event{'s' if count > 1 else ''} of this run never arrived, so steps, or how they ended, may be "
+        "missing from the record."
+    )
+
+
 def find_failing_step(execution: Execution, steps: Sequence[Step]) -> Step | None:
     """The step the failure belongs to.
 
@@ -119,10 +126,14 @@ def http_status_of(step: Step) -> int | None:
             if isinstance(value, int) and not isinstance(value, bool) and 400 <= value <= 599:
                 return value
     if step.error:
-        match = _HTTP_IN_TEXT.search(f"{step.error.get('type', '')} {step.error.get('message', '')}")
-        if match:
-            return int(match.group(1))
+        return http_status_in(step.error)
     return None
+
+
+def http_status_in(error: dict[str, Any]) -> int | None:
+    """The HTTP status >= 400 that an error names, if any."""
+    match = _HTTP_IN_TEXT.search(f"{error.get('type', '')} {error.get('message', '')}")
+    return int(match.group(1)) if match else None
 
 
 def _describe_output(output: Any) -> tuple[str, Any]:
@@ -517,6 +528,9 @@ def build_facts(context: InvestigationContext) -> FactSet:
         facts.gaps.append("No step recorded the failure, so it happened outside any instrumented step.")
     if any(isinstance(step.output, dict) and step.output.get("_truncated") is True for step in steps):
         facts.gaps.append("At least one step output was larger than 64 KB and is stored only as a preview.")
+
+    if context.missing_events:
+        facts.gaps.append(missing_events_text(context.missing_events))
 
     if context.late is not None:
         _add_late_report(facts, context.late)

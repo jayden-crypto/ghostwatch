@@ -36,19 +36,28 @@ import os
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
+from ghostwatch.execution import (
+    HIDDEN_NAMES,
+    Execution,
+    Step,
+    after_fork_in_child,
+    current_execution,
+    to_json,
+)
+from ghostwatch.execution import hide as hide_names
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
 
 __all__ = [
+    "HIDDEN_NAMES",
     "Agent",
     "Execution",
     "RecordedCallError",
@@ -139,11 +148,15 @@ def init(
     batch_size: int = 50,
     timeout: float = 5.0,
     clock: Callable[[], datetime] | None = None,
+    hide: Iterable[str] = HIDDEN_NAMES,
 ) -> None:
     """Configure the SDK. Makes no network call: the agent is registered when its first run is sent.
 
     `api_url` and `api_key` default to the GHOSTWATCH_API_URL and GHOSTWATCH_API_KEY environment
     variables. `clock` replaces the wall clock for event timestamps (used to seed backdated history).
+    `hide` names the arguments and dictionary keys whose values are never sent, such as "password" and "api_key":
+    Ghostwatch gets "[hidden]" instead. Add your own with `hide=[*ghostwatch.HIDDEN_NAMES, "iban"]`. It goes by
+    the name only, so a secret inside a text or an error message is still sent. A replay gets "[hidden]", too.
     """
     api_url = api_url or os.environ.get("GHOSTWATCH_API_URL", "http://localhost:8000/api/v1")
     api_key = api_key or os.environ.get("GHOSTWATCH_API_KEY", "")
@@ -157,6 +170,7 @@ def init(
                 _sdk.replaced.add(replaced)
             replaced.close()
     _sdk.clock = clock
+    hide_names(hide)
     _sdk.initialised = True
     if not api_key:
         _sdk.warn_once("no API key configured (GHOSTWATCH_API_KEY); Ghostwatch will reject the events")
@@ -186,6 +200,7 @@ def execution(
     controllable: bool = False,
     max_pause_s: float = 600.0,
     unreachable_s: float = 30.0,
+    require_contact: bool = False,
 ) -> Execution:
     """Start recording one run: `with ghostwatch.execution(input=...) as run:`.
 
@@ -201,6 +216,9 @@ def execution(
     paused agent waits for a Ghostwatch it cannot reach. After either limit the agent goes on, and
     tools with side effects raise SideEffectBlocked until someone resumes the run. A replay is never
     controllable.
+    An agent that can't reach Ghostwatch can't hear of a pause either, and normally goes on. With
+    `require_contact=True` its tools with side effects raise SideEffectBlocked instead, once it has had no contact
+    for `unreachable_s`, until it is back in contact.
     """
     if not _sdk.initialised:
         _sdk.warn_once("execution() used before init(); the agent runs normally but nothing is recorded")
@@ -214,6 +232,7 @@ def execution(
         controllable=controllable,
         max_pause_s=max_pause_s,
         unreachable_s=unreachable_s,
+        require_contact=require_contact,
     )
 
 
@@ -225,7 +244,8 @@ def last_execution() -> Execution | None:
 def flush(timeout: float = 5.0) -> bool:
     """Send everything recorded so far, waiting at most `timeout` seconds.
 
-    True if nothing is waiting any more. What Ghostwatch refuses is dropped with a warning, not kept.
+    True if all of it arrived. False if something is still waiting, or was dropped since the last call: what
+    Ghostwatch refuses is not kept.
     """
     deadline = time.monotonic() + timeout
     try:
@@ -236,8 +256,7 @@ def flush(timeout: float = 5.0) -> bool:
 
 
 def _flush_at_exit() -> None:
-    if not flush(timeout=5.0):
-        logger.warning(
-            "Ghostwatch: %d event(s) could not be sent before exit",
-            sum(sender.pending_count() for sender in _sdk.senders()),
-        )
+    flush(timeout=5.0)
+    waiting = sum(sender.pending_count() for sender in _sdk.senders())
+    if waiting:
+        logger.warning("Ghostwatch: %d event(s) could not be sent before exit", waiting)

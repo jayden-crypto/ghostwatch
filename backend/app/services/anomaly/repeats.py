@@ -44,6 +44,8 @@ class Repeat:
     last_id: str
     last_ordinal: int
     input_excerpt: str | None = None
+    # The last call of the tool answered something that none of them had before (`_load` only).
+    last_answer_is_new: bool = False
     looping: frozenset[str] = (
         frozenset()
     )  # every step repeated often enough for the rule (`longest_repeat` only)
@@ -174,5 +176,23 @@ def _load(
     repeat = find(StepCall(*row) for row in rows)
     if repeat is None:
         return None
-    repeated_input = session.scalar(select(Step.input).where(Step.id == repeat.first_id))
-    return replace(repeat, input_excerpt=json_excerpt(repeated_input))
+    first = session.get_one(Step, repeat.first_id)
+    if first.tool_name is not None and repeat.count >= thresholds.REPEATED_STEP_LIMIT:
+        # Not for model calls: they word the same answer differently every time.
+        outputs = session.scalars(
+            select(func.md5(cast(Step.output, Text)))
+            .where(
+                Step.execution_id == execution_id,
+                Step.ordinal.between(repeat.first_ordinal, repeat.last_ordinal),
+                Step.status == "completed",
+                Step.type == first.type,
+                Step.name == first.name,
+                Step.tool_name == first.tool_name,
+                Step.input == first.input,
+            )
+            .order_by(Step.ordinal)
+        ).all()
+        last_completed = session.get_one(Step, repeat.last_id).status == "completed"
+        is_new = last_completed and None not in outputs and outputs[-1] not in outputs[:-1]
+        repeat = replace(repeat, last_answer_is_new=is_new)
+    return replace(repeat, input_excerpt=json_excerpt(first.input))

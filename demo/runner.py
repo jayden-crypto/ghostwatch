@@ -76,12 +76,14 @@ def api_post(path: str, body: dict) -> dict:
 def require_api() -> None:
     """Stop with a clear message unless the API and its database are up."""
     try:
-        health = api_get("/health")
+        api_get("/health")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 503:
+            raise
+        raise SystemExit("Ghostwatch is running but its database is not reachable (see /health).") from None
     except OSError as exc:
         raise SystemExit(
             f"Cannot reach Ghostwatch at {settings.api_url()} ({exc}).\n"
             "Start it first: docker compose up -d && cd backend && uv run alembic upgrade head "
             "&& uv run uvicorn app.main:app"
         ) from None
-    if health is None or health.get("database") != "ok":
-        raise SystemExit("Ghostwatch is running but its database is not reachable (see /health).")

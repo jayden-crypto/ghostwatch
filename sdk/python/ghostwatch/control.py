@@ -12,8 +12,12 @@ Pause rule:
   tool that does not declare `side_effects`.
 - Only a resume lifts that block. Losing contact, a rejected poll or a recording that was given up
   on never does.
+- An instruction that the agent hasn't read cancels the call that a pause holds, if it is one of a tool with side
+  effects: the agent decided on it without knowing the instruction. It doesn't matter whether the instruction came
+  before or during the pause. After the resume the call raises SideEffectBlocked. Only that call is cancelled. One that
+  the agent makes after the resume, or after reading the instruction, runs.
 - When Ghostwatch is back and nobody has resumed the run, it is held again at the next checkpoint.
-  A pause that used up `max_pause_s` does not hold the run again.
+  A pause that used up `max_pause_s` does not hold the run again, but a new pause does.
 
 Whether a run is still paused is decided here, from the commands received, and never from the state
 the server reports: that state follows this SDK's own events, which can arrive late after an outage.
@@ -21,6 +25,7 @@ the server reports: that state follows this SDK's own events, which can arrive l
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -30,17 +35,22 @@ logger = logging.getLogger("ghostwatch")
 
 POLL_INTERVAL = 1.0
 MAX_POLL_INTERVAL = 5.0  # between polls that keep failing
+ASYNC_INTERVAL = 0.05  # how often a held async call looks whether it may go on
 
 MAX_PAUSE = "max_pause"
 UNREACHABLE = "ghostwatch_unreachable"
 EXECUTION_ENDED = "execution_ended"  # another thread ended the run while this one was held
+NO_CONTACT = "no_contact"  # nobody paused the run as far as it knows, but it couldn't have heard of it
+INSTRUCTION = "instruction"  # the run was resumed, but there is an instruction that the agent hadn't read
 
 
 class SideEffectBlocked(Exception):
-    """A tool with side effects was not run, because the run is paused and nobody has resumed it.
+    """A tool with side effects was not run, because of a pause. So nothing happened in the outside world.
 
-    `reason` says why the run is no longer being held: "max_pause", "ghostwatch_unreachable" or
-    "execution_ended". The tool was not called, so nothing happened in the outside world.
+    `reason` is "instruction" if there was an instruction that the agent had not read when it made the call: read it
+    with `run.instructions()` and decide again. It is "no_contact" if the run was started with `require_contact=True` and
+    Ghostwatch can't be reached. Otherwise nobody has resumed the run, and `reason` says why it is no longer
+    being held: "max_pause", "ghostwatch_unreachable" or "execution_ended".
     """
 
     def __init__(
@@ -60,20 +70,26 @@ class SideEffectBlocked(Exception):
 class ControlSession:
     """The control state of one run, shared by the polling thread and the agent's threads."""
 
-    def __init__(self, run: Any, *, max_pause_s: float, unreachable_s: float) -> None:
+    def __init__(
+        self, run: Any, *, max_pause_s: float, unreachable_s: float, require_contact: bool = False
+    ) -> None:
         self.max_pause_s = max_pause_s
         self.unreachable_s = unreachable_s
+        self.require_contact = require_contact
         self._run = run
         self._changed = threading.Condition()  # guards everything below
         self._stop = threading.Event()
         self._closed = False
         self._last_ordinal = 0
-        self._last_contact = 0.0  # when a poll last succeeded
+        self._last_contact = time.monotonic()  # when a poll last succeeded, or the start
         self._pause_id: str | None = None  # the pause nobody has resumed yet
         self._held_since: float | None = None  # set while the run is being held
+        self._held_before: dict[str, str] = {}  # the step that opened the hold
         self._held_s = 0.0  # length of this pause's earlier holds
         self._expired: str | None = None  # why the unresolved pause no longer holds the run
         self._unread: list[tuple[str, str]] = []  # instructions the agent has not asked for yet
+        self._instructed = 0  # how many instructions have arrived
+        self._instructed_by_resume = 0  # how many of them before the last resume
 
     # -- called from the agent's threads -------------------------------------------------------
 
@@ -85,40 +101,80 @@ class ControlSession:
         its end closes it, so each hold has exactly one start event and one end event.
         """
         with self._changed:
-            while self._pause_id is not None and self._expired is None and not self._closed:
-                now = time.monotonic()
-                if self._held_since is None:
-                    self._held_since = now
-                    self._emit(
-                        "control.paused",
-                        {"intervention_id": self._pause_id, "before": {"step_type": step_type, "name": name}},
-                    )
-                pause_limit = self._held_since + self.max_pause_s - self._held_s
-                contact_limit = self._last_contact + self.unreachable_s
-                if now >= pause_limit:
-                    self._expire(MAX_PAUSE)
-                elif now >= contact_limit:
-                    self._expire(UNREACHABLE)
-                else:
-                    remaining = min(pause_limit, contact_limit) - now
-                    self._changed.wait(min(remaining, threading.TIMEOUT_MAX))
-            if self._pause_id is None:
-                return None
-            return self._expired or EXECUTION_ENDED
+            held, known = False, self._known()
+            while (remaining := self._hold(step_type, name)) is not None:
+                held = True
+                self._changed.wait(min(remaining, threading.TIMEOUT_MAX))
+            return self._verdict(held, known)
+
+    async def checkpoint_async(self, step_type: str, name: str) -> str | None:
+        """The same for an async agent: only the caller waits, and the rest of its event loop goes on."""
+        with self._changed:
+            held, known = False, self._known()
+        while True:
+            with self._changed:
+                remaining = self._hold(step_type, name)
+                if remaining is None:
+                    return self._verdict(held, known)
+            held = True
+            await asyncio.sleep(min(remaining, ASYNC_INTERVAL))
+
+    def _known(self) -> int:
+        """What the agent can have known when it decided on this call. What is unread, it doesn't know."""
+        return self._instructed - len(self._unread)
+
+    def _hold(self, step_type: str, name: str) -> float | None:
+        """Caller holds the lock. How long the run may still be held, or None if it isn't paused (any more)."""
+        while self._pause_id is not None and self._expired is None and not self._closed:
+            now = time.monotonic()
+            if self._held_since is None:
+                self._held_since = now
+                self._held_before = {"step_type": step_type, "name": name}
+                self._confirm_pause()
+            pause_limit = self._held_since + self.max_pause_s - self._held_s
+            contact_limit = self._last_contact + self.unreachable_s
+            if now >= pause_limit:
+                self._expire(MAX_PAUSE)
+            elif now >= contact_limit:
+                self._expire(UNREACHABLE)
+            else:
+                return min(pause_limit, contact_limit) - now
+        return None
+
+    def _verdict(self, held: bool, known: int) -> str | None:
+        """Caller holds the lock."""
+        if self._pause_id is None:
+            if self.require_contact and time.monotonic() >= self._last_contact + self.unreachable_s:
+                return NO_CONTACT
+            # One that came after the resume is too late: whoever resumed was told that the call goes ahead.
+            return INSTRUCTION if held and self._instructed_by_resume > known else None
+        return self._expired or EXECUTION_ENDED
 
     def blocked(self, tool_name: str, reason: str) -> SideEffectBlocked:
+        message = f"{tool_name} was not run: "
+        if reason == INSTRUCTION:
+            message += (
+                "a pause held this call, and there is an instruction that the agent had not read. Read it with "
+                "run.instructions(), then decide again."
+            )
+        elif reason == NO_CONTACT:
+            message += (
+                f"Ghostwatch has been unreachable for {self.unreachable_s:g} s, so nobody could have paused this run, and "
+                "it was started with require_contact=True."
+            )
+        else:
+            message += self._unresolved(reason)
+        return SideEffectBlocked(message, tool_name=tool_name, reason=reason, execution_id=self._run.id)
+
+    def _unresolved(self, reason: str) -> str:
         because = {
             MAX_PAUSE: f"the pause reached its limit of {self.max_pause_s:g} s",
             UNREACHABLE: f"Ghostwatch has been unreachable for {self.unreachable_s:g} s",
             EXECUTION_ENDED: "the run ended while it was paused",
         }[reason]
-        return SideEffectBlocked(
-            f"{tool_name} was not run: this run was paused, {because}, and nobody has resumed it. "
-            "Tools with side effects stay blocked until someone does; tools declared "
-            "side_effects=False still run.",
-            tool_name=tool_name,
-            reason=reason,
-            execution_id=self._run.id,
+        return (
+            f"this run was paused, {because}, and nobody has resumed it. Tools with side effects stay blocked until "
+            "someone does; tools declared side_effects=False still run."
         )
 
     def take_instructions(self) -> list[str]:
@@ -185,15 +241,23 @@ class ControlSession:
 
     def _apply(self, action: str, intervention_id: str, text: str | None) -> None:
         if action == "pause":
-            # Confirmed by control.paused, once the agent is really held at a checkpoint.
-            self._pause_id = intervention_id
+            # Confirmed by control.paused, once the agent is really held at a checkpoint. After a pause that ran out,
+            # this one holds the run again.
+            self._pause_id, self._expired, self._held_s = intervention_id, None, 0.0
+            if self._held_since is not None:
+                self._confirm_pause()  # it is held already: Ghostwatch hadn't heard of that yet
         elif action == "resume":
             paused_ms = self._end_hold()
             self._pause_id, self._expired, self._held_s = None, None, 0.0
+            self._instructed_by_resume = self._instructed
             self._emit("control.resumed", {"intervention_id": intervention_id, "paused_ms": paused_ms})
         elif action == "instruct":
             self._unread.append((intervention_id, text or ""))
+            self._instructed += 1
             self._emit("control.instruction_received", {"intervention_id": intervention_id})
+
+    def _confirm_pause(self) -> None:
+        self._emit("control.paused", {"intervention_id": self._pause_id, "before": self._held_before})
 
     def _expire(self, reason: str) -> None:
         self._expired = reason

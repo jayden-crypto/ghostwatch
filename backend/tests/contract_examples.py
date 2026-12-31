@@ -218,6 +218,7 @@ REPLAY = {
                 "original_status": "failed",
                 "replay_status": "completed",
                 "replay_source": "executed",
+                "input_changed": False,
             }
         ],
     },

@@ -35,7 +35,9 @@ from app.timeutil import milliseconds_between, utcnow
 
 # The states each action is allowed from. An instruction is allowed from every state and changes none.
 ALLOWED_FROM = {
-    "pause": ("running",),
+    # Also while a resume is on its way, and after a pause that ran out: somebody who wants the agent to stop must
+    # always be able to say so.
+    "pause": ("running", "resume_requested", "pause_expired"),
     "resume": ("pause_requested", "paused", "pause_expired"),
 }
 REQUESTED_STATE = {"pause": "pause_requested", "resume": "resume_requested"}
@@ -365,13 +367,13 @@ def apply_event(
     if isinstance(event, event_schemas.ControlPaused):
         control.held_since = event.timestamp
         control.held_before = event.payload.before.model_dump(mode="json")
-        _follow(control, "paused")
+        _follow(session, control, row, "paused")
     elif isinstance(event, event_schemas.ControlPauseExpired):
         _end_hold(control, event.payload.paused_ms)
-        _follow(control, "pause_expired")
+        _follow(session, control, row, "pause_expired")
     elif isinstance(event, event_schemas.ControlResumed):
         _end_hold(control, event.payload.paused_ms)
-        control.state = "running"
+        _follow(session, control, row, "running")
         # A pause this resume overtook before it took effect was never confirmed, and never will be.
         session.execute(
             update(models.Intervention)
@@ -403,12 +405,17 @@ def end_run(session: Session, control: models.RunControl, ended_at: datetime) ->
     )
 
 
-def _follow(control: models.RunControl, state: str) -> None:
-    """Take the state an event about a pause reports, unless a resume is already waiting to be confirmed.
+def _follow(session: Session, control: models.RunControl, row: models.Intervention, state: str) -> None:
+    """Take the state that an event about `row` reports, unless somebody has asked for a pause or a resume since.
 
-    The event was on its way when someone pressed resume; going back to `paused` would hide that.
+    The event was on its way then, and taking its state would hide the newer request.
     """
-    if control.state != "resume_requested":
+    newer = select(models.Intervention.id).where(
+        models.Intervention.execution_id == row.execution_id,
+        models.Intervention.action.in_(REQUESTED_STATE),
+        models.Intervention.ordinal > row.ordinal,
+    )
+    if session.scalar(newer.limit(1)) is None:
         control.state = state
 
 

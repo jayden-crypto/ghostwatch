@@ -1,9 +1,9 @@
 """Background transport: batches events and sends them without ever blocking or failing the agent.
 
-Every network call happens on a daemon thread (or inside an explicit, time-bounded `flush`). When
-Ghostwatch is unreachable the events of a run are retried a few times and then dropped with a
-warning. A run that has no events yet loses nothing by waiting, so it is retried until it has some. The events of a controllable run are retried for as long as the process lives, because they
-are the evidence of what a paused run did during an outage. When Ghostwatch has timed a run out that is
+Every network call happens on a daemon thread (or inside an explicit, time-bounded `flush`). While
+Ghostwatch is unreachable, events wait and are retried for as long as the process lives. Only what doesn't fit
+is dropped: at most 10,000 events of a run wait, and its end. A log line says how many are missing, and where. If all runs together wait with more than 50,000, the oldest run that has ended is dropped, with a
+warning. When Ghostwatch has timed a run out that is
 still going, it stores what the run sends later. If it refuses that, as older versions do, only log lines
 are sent from then on, and the rest is dropped with a warning. Nothing here raises into the host program.
 """
@@ -26,9 +26,10 @@ logger = logging.getLogger("ghostwatch")
 
 MAX_EVENTS_PER_REQUEST = 500  # API limit per batch
 MAX_PENDING_PER_RUN = 10_000
-MAX_ATTEMPTS = 5  # to send a run's events in the background; then the run is given up on, unless controllable
+MAX_PENDING = 50_000  # of all runs together
 FIRST_RETRY_DELAY = 0.5  # seconds; it doubles from one try to the next
 MAX_RETRY_DELAY = 5.0
+STEP_ENDS = ("step.completed", "step.failed")
 MAX_ANSWER_BYTES = 16 * 1024 * 1024  # far more than Ghostwatch ever answers the SDK
 
 
@@ -52,6 +53,10 @@ class _Unavailable(Exception):
     """Network failure, timeout or 5xx: worth retrying."""
 
 
+class _Unreachable(_Unavailable):
+    """There was no answer at all, so there is none for the other runs either."""
+
+
 class _RunState:
     def __init__(self, run: Any) -> None:
         self.run = run
@@ -60,7 +65,11 @@ class _RunState:
         self.dead = False  # given up on: further events are dropped
         self.logs_only = False  # Ghostwatch ended the run before the agent did
         self.failures = 0  # in a row
-        self.failed_sends = 0  # those of them with events waiting, without the ones during a flush
+        self.missing: dict[str, Any] | None = (
+            None  # the last one waiting, a log line in place of missing events
+        )
+        self.missing_count = 0
+        self.unstarted: set[str] = set()  # steps whose start is missing: Ghostwatch would refuse their end
         self.next_attempt = 0.0
         self.create_now = False  # create the execution even if no event is waiting
 
@@ -104,6 +113,7 @@ class Transport:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._flushes: list[_Flush] = []
+        self._lost = False  # events were dropped since the last flush ended
         self._thread: threading.Thread | None = None
         self._urlopen = urllib.request.urlopen
         # A process's first lookup of an address loads a codec and sets up the system's resolver. An agent that
@@ -157,16 +167,49 @@ class Transport:
             if state.dead or (state.logs_only and event["type"] != "log"):
                 # Keep the state until the run ends, so its later events are still recognised and dropped.
                 state.closed = state.closed or terminal
+                self._lost = True
                 return
-            if len(state.pending) >= MAX_PENDING_PER_RUN:
-                self._give_up(state, f"more than {MAX_PENDING_PER_RUN} events are waiting to be sent")
+            is_full = len(state.pending) >= MAX_PENDING_PER_RUN
+            is_orphan = event["type"] in STEP_ENDS and event["payload"]["step_id"] in state.unstarted
+            if (
+                is_full or is_orphan
+            ) and not terminal:  # without its end, the run would look like one that hangs
+                self._leave_out(state, event)
                 return
             state.pending.append(event)
+            state.missing = None
             state.closed = state.closed or terminal
+            if terminal or len(state.pending) % 100 == 0:
+                self._make_room()
             should_wake = terminal or len(state.pending) >= self.batch_size
         self._ensure_thread()
         if should_wake:
             self._wake.set()
+
+    def _leave_out(self, state: _RunState, event: dict[str, Any]) -> None:
+        """Caller holds the buffer lock. A log line with the number of the first missing event says how many follow."""
+        self._lost = True
+        step_id = event["payload"].get("step_id")
+        if event["type"] == "step.started":
+            state.unstarted.add(step_id)
+        elif event["type"] in STEP_ENDS:
+            state.unstarted.discard(step_id)
+        if state.missing is None:
+            state.missing = {**event, "type": "log", "payload": {"level": "warning", "step_id": None}}
+            state.missing_count = 0
+            state.pending.append(state.missing)
+        state.missing_count += 1
+        state.missing["payload"]["message"] = (
+            f"{state.missing_count} event(s) from here on are missing: too many were waiting for Ghostwatch"
+        )
+
+    def _make_room(self) -> None:
+        """Caller holds the buffer lock."""
+        if sum(len(state.pending) for state in self._states) <= MAX_PENDING:
+            return
+        oldest = next((state for state in self._states if state.closed and state.pending), None)
+        if oldest is not None:
+            self._give_up(oldest, f"more than {MAX_PENDING} events are waiting to be sent")
 
     def _state_of(self, run: Any) -> _RunState:
         """Caller holds the buffer lock."""
@@ -180,15 +223,15 @@ class Transport:
     def flush(self, timeout: float = 5.0) -> bool:
         """Send everything that is waiting, trying again while Ghostwatch is unreachable and `timeout` allows.
 
-        Returns True if nothing is waiting any more: it was sent, or dropped with a warning. An agent often ends
-        right after this, so there may be no later try.
+        Returns True if everything was sent, and False if something still waits or was dropped since the last call.
+        An agent often ends right after this, so there may be no later try.
 
         The background thread does the sending. Not every step of a request can be given a time limit (looking up
         the server's name can't, nor can an answer that comes in small pieces), but waiting for the thread can.
         """
         with self._buffer_lock:
             if not self._states:
-                return True
+                return self._nothing_lost()
             request = _Flush(time.monotonic() + timeout)
             self._flushes.append(request)
         self._ensure_thread()
@@ -203,9 +246,15 @@ class Transport:
                 with self._buffer_lock:
                     unreachable = any(state.pending and state.failures for state in self._states)
                 if not unreachable or time.monotonic() + delay >= deadline:
-                    return self.pending_count() == 0
+                    with self._buffer_lock:
+                        return self._nothing_lost() and not any(state.pending for state in self._states)
                 time.sleep(delay)
                 delay = min(delay * 2, MAX_RETRY_DELAY)
+
+    def _nothing_lost(self) -> bool:
+        """Caller holds the buffer lock. Each loss is reported once."""
+        lost, self._lost = self._lost, False
+        return not lost
 
     def pending_count(self) -> int:
         with self._buffer_lock:
@@ -256,21 +305,25 @@ class Transport:
             if deadline is not None and time.monotonic() >= deadline:
                 break
             waiting = state.pending or (state.create_now and state.run.id is None)
-            if waiting and not state.dead and (force or time.monotonic() >= state.next_attempt):
-                self._send_run(state, deadline)
+            is_due = waiting and not state.dead and (force or time.monotonic() >= state.next_attempt)
+            if is_due and not self._send_run(state, deadline):
+                break
         with self._buffer_lock:
             finished = [state for state in self._states if state.closed and not state.pending]
             for state in finished:
                 self._states.remove(state)
                 del self._by_run[id(state.run)]
 
-    def _send_run(self, state: _RunState, deadline: float | None) -> None:
+    def _send_run(self, state: _RunState, deadline: float | None) -> bool:
+        """Returns False if Ghostwatch can't be reached, so that the other runs don't each wait for that in turn."""
         try:
             if state.run.id is None:
                 state.run.id = self._create_execution(state.run, deadline)
             while True:
                 with self._buffer_lock:
                     batch = list(state.pending)[:MAX_EVENTS_PER_REQUEST]
+                    if batch and batch[-1] is state.missing:
+                        state.missing = None  # it is on its way, so it can't count any further
                 if not batch:
                     break
                 try:
@@ -281,26 +334,22 @@ class Transport:
                 with self._buffer_lock:
                     for _ in batch:
                         state.pending.popleft()
-                state.failed_sends = 0  # some got through, so it is worth trying the rest
-            state.failures = state.failed_sends = 0
+                state.failures = 0
+            state.failures = 0
         except _Rejected as exc:
             with self._buffer_lock:
                 self._give_up(state, str(exc))
         except _Unavailable as exc:
             state.failures += 1
-            if state.pending and deadline is None:  # a flush ends by itself, so its tries don't count
-                state.failed_sends += 1
-            if state.failed_sends >= MAX_ATTEMPTS and not state.run.controllable:
-                with self._buffer_lock:
-                    self._give_up(state, f"{exc} ({MAX_ATTEMPTS} attempts)")
-            else:
-                delay = FIRST_RETRY_DELAY * 2 ** min(state.failures - 1, MAX_ATTEMPTS)
-                state.next_attempt = time.monotonic() + min(delay, MAX_RETRY_DELAY)
-                if state.failures == 1:
-                    logger.warning(
-                        "Ghostwatch does not take events right now (%s); the agent continues, events will be retried",
-                        exc,
-                    )
+            delay = FIRST_RETRY_DELAY * 2 ** min(state.failures - 1, 10)
+            state.next_attempt = time.monotonic() + min(delay, MAX_RETRY_DELAY)
+            if state.failures == 1:
+                logger.warning(
+                    "Ghostwatch does not take events right now (%s); the agent continues, events will be retried",
+                    exc,
+                )
+            return not isinstance(exc, _Unreachable)
+        return True
 
     def _keep_only_logs(self, state: _RunState, refusal: _AlreadyEnded) -> None:
         """Drop what Ghostwatch no longer takes. Raises the refusal again if that leaves nothing to drop."""
@@ -310,7 +359,7 @@ class Transport:
             if not dropped:
                 raise refusal
             state.pending = deque(logs)
-            state.logs_only = True
+            state.logs_only = self._lost = True
         logger.warning(
             "Ghostwatch: dropped %d event(s) of a run and records only its log lines from now on: %s",
             dropped,
@@ -322,6 +371,7 @@ class Transport:
         dropped = len(state.pending)
         state.pending.clear()
         state.dead = True
+        self._lost = self._lost or dropped > 0
         logger.warning(
             "Ghostwatch: dropped %d event(s) of a run and stopped recording it: %s", dropped, reason
         )
@@ -402,7 +452,7 @@ class Transport:
                 raise _AlreadyEnded(message, (error.get("details") or {}).get("rejected_seq")) from None
             raise (_NotFound if error.get("code") == "not_found" else _Rejected)(message) from None
         except OSError as exc:  # connection refused, DNS, timeout
-            raise _Unavailable(f"unreachable at {self.api_url}{path}: {type(exc).__name__}: {exc}") from None
+            raise _Unreachable(f"unreachable at {self.api_url}{path}: {type(exc).__name__}: {exc}") from None
         except (
             ValueError,
             http.client.HTTPException,

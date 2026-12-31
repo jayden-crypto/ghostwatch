@@ -36,7 +36,7 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
     yields = inspect.isgeneratorfunction(function) or inspect.isasyncgenfunction(function)
 
     @contextlib.contextmanager
-    def recording_of(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Iterator[_Call]:
+    def recording_of(args: tuple[Any, ...], kwargs: dict[str, Any], gate: Any = None) -> Iterator[_Call]:
         """Records the call that the `with` block makes, or raises instead if it must not be made."""
         run = run_of_this_call()
         source, recording, blocked_because = EXECUTED, None, None
@@ -76,6 +76,7 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
             attempt=run._next_attempt(name),
             metadata=metadata,
         )
+        step._gate = gate
         call = _Call(source)
         try:
             with step:  # raises SideEffectBlocked itself when a paused run may not make this call
@@ -108,7 +109,9 @@ def _recorded(function: F, *, step_type: str, name: str, model: str | None, info
 
         @functools.wraps(function)
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
-            with recording_of(args, kwargs) as call:
+            run = run_of_this_call()
+            gate = None if run is None else await run._gate(step_type, name)
+            with recording_of(args, kwargs, gate) as call:
                 if call.source != RECORDED:
                     call.result = await function(*args, **kwargs)
             return call.result

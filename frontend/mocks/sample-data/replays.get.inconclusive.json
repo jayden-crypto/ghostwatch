@@ -64,7 +64,8 @@
         "change": "output_changed",
         "original_status": "completed",
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": false
       },
       {
         "ordinal": 2,
@@ -74,7 +75,8 @@
         "change": "status_changed",
         "original_status": "running",
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": false
       },
       {
         "ordinal": 3,
@@ -84,7 +86,8 @@
         "change": "added",
         "original_status": null,
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": null
       },
       {
         "ordinal": 4,
@@ -94,7 +97,8 @@
         "change": "added",
         "original_status": null,
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": null
       },
       {
         "ordinal": 5,
@@ -104,7 +108,8 @@
         "change": "added",
         "original_status": null,
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": null
       },
       {
         "ordinal": 6,
@@ -114,7 +119,8 @@
         "change": "added",
         "original_status": null,
         "replay_status": "failed",
-        "replay_source": "blocked"
+        "replay_source": "blocked",
+        "input_changed": null
       }
     ]
   }

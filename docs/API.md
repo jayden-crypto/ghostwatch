@@ -80,16 +80,18 @@ curl -s "http://localhost:8000/api/v1/executions/exe_000000000000000000000000000
 |---|---|---|
 | 400 | `bad_request` | `sort` names a field the endpoint cannot sort by; on the share gateway, a body that is not `application/json` or is over 64 KB |
 | 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
-| 403 | `forbidden` | A viewer called an endpoint that is for the controller |
+| 403 | `forbidden` | A viewer called an endpoint that is for the controller; on the main API, a request under a foreign host name (`ALLOWED_HOSTS`), or a write from a web page that `CORS_ORIGINS` doesn't name |
 | 404 | `not_found` | Unknown id, or unknown route; handing control to somebody who never joined this run |
 | 409 | `execution_already_terminal` | A new non-log event for an execution that its agent has ended (for one that Ghostwatch timed out, see Event ingestion); a controller link, an intervention or a change of control for one |
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
 | 409 | `not_in_control` | Steering a run, handing control over or giving it up without having it. `details.controller` says who has control, or is `null` if nobody has |
 | 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
-| 409 | `conflict` | Investigating or replaying an execution that is still running; marking its anomaly as `expected`; claiming a replay that is no longer pending; handing control to somebody who can't have it |
+| 409 | `conflict` | Investigating or replaying an execution that is still running; marking its anomaly as `expected`; claiming a replay that is no longer pending; handing control to somebody who can't have it; joining through a link that 200 people have used |
 | 422 | `validation_error` | `details` is a list of `{loc, msg}`; `loc` is a path such as `["body", "slug"]` |
 | 422 | `side_effect_authorization_required` | A `live` replay requested without `authorize_side_effects: true` |
+| 429 | `rate_limited` | On the share gateway: too many requests or open streams. `Retry-After` says in how many seconds to try again |
 | 500 | `internal_error` | Unexpected failure; the body never contains a stack trace |
+| 503 | `database_unavailable` | `GET /health` when the API is up but cannot reach its database |
 
 ```bash
 curl -s -X POST "http://localhost:8000/api/v1/agents" \
@@ -156,7 +158,8 @@ curl -s "http://localhost:8000/api/v1/executions?sort=step_count"
 
 ### `GET /health`
 
-Always `200` while the process is up. `database` comes from a real query. `llm_configured` says whether the
+`200` if Ghostwatch can do its work. `503 database_unavailable` if it is up but cannot reach its database: `details` then
+has the same fields, with `database` set to `error`. `database` comes from a real query. `llm_configured` says whether the
 configured investigation provider can run: `rule_based` always can, `fable` only with `ANTHROPIC_API_KEY` set.
 `llm_model` is `null` for `rule_based`.
 
@@ -468,7 +471,7 @@ the evidence everything else is derived from.
 
 ### `POST /executions/{execution_id}/events` 🔑
 
-Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 1, increases per execution),
+Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (1, 2, 3 and so on in each execution),
 `type`, `timestamp` and a `payload` whose shape depends on the type.
 
 - Events are applied in `seq` order, whatever their order in the batch.
@@ -890,7 +893,8 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
   call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
   meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with
-  `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out.
+  `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out. The severity is `high`, or
+  `low` if the last call of a tool answered something new: then the agent was probably waiting, not stuck.
 - A call that a pause blocked (error type `SideEffectBlocked`) is a failed step in the trace, but its tool never ran. So
   `repeated_tool_failure`, `excessive_retries` and `repeated_step` leave it out.
 - The baseline is the agent's last 20 completed executions that are not replays, that nobody has intervened in, and that
@@ -1029,7 +1033,8 @@ A report separates three things:
 
 - **Facts** are produced by code from stored data. Each has evidence pointing at the step, execution, anomaly
   or intervention it came from, with excerpts copied verbatim.
-- **Hypotheses** must cite facts. Hypotheses from a deterministic signature have confidence `high`. With
+- **Hypotheses** must cite facts. Hypotheses from a deterministic signature have confidence `high`, or `low` if events of
+  the run are missing. With
   `LLM_PROVIDER=fable`, the model may add more; any that cites a fact or step that does not exist is dropped
   and noted under `evidence_gaps`.
 - **`root_cause.status`** is `confirmed` only when a deterministic signature matched
@@ -1039,6 +1044,12 @@ A report separates three things:
   is `no_problem_found` if the run completed, all of its steps completed and no anomaly was raised on it, and
   `insufficient_evidence` otherwise. `no_problem_found` is about the record. Ghostwatch doesn't check whether the
   agent's result is right.
+- Two signatures blame an earlier tool call: `missing_key_in_upstream_output`, and `tool_http_error` if a later step
+  failed. They only match if the record links the two: the failing step's `input` holds the tool's output or the list of its
+  keys, or (for `tool_http_error`) its error names the same HTTP status.
+- **Missing events.** `seq` counts up by one, so a number that never arrived is an event that got lost. Then nothing is
+  `confirmed` and nothing is `no_problem_found`: the root cause is `insufficient_evidence`, and `evidence_gaps` says how
+  many events are missing.
 - **`failing_step_id`** of a failed run is the step whose error ended it. It is null if no step can be blamed: the last
   step that failed did so with another error, and the agent went on after it. No signature about that step matches then.
 - **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least
@@ -1348,7 +1359,9 @@ nothing to compare. If the run starts after all, the replay is `claimed` again.
 
 `step_diffs` aligns the two runs by step `ordinal` and name. `change` is `unchanged`, `status_changed`,
 `output_changed`, `added` (only in the replay) or `removed` (only in the original). `replay_source` repeats the
-replay step's `metadata.replay_source`, and is `null` for a `removed` step.
+replay step's `metadata.replay_source`, and is `null` for a `removed` step. `input_changed` says whether the replay
+called the step with another input. That matters most if it is `recorded`: then the answer belongs to the **old** input.
+It is `null` if only one of the runs has the step, or an input was too large to be stored in full.
 
 This is the schema-change failure replayed in the sandbox after the parser was fixed: `web_search` was served
 from the recording, and `summarize`, which the original run never reached, ran for real.
@@ -1422,7 +1435,8 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_68eb622d927e44df83bd9eb2a7e001
     "change": "unchanged",
     "original_status": "completed",
     "replay_status": "completed",
-    "replay_source": "executed"
+    "replay_source": "executed",
+    "input_changed": false
    },
    {
     "ordinal": 2,
@@ -1432,7 +1446,8 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_68eb622d927e44df83bd9eb2a7e001
     "change": "unchanged",
     "original_status": "completed",
     "replay_status": "completed",
-    "replay_source": "recorded"
+    "replay_source": "recorded",
+    "input_changed": false
    },
    {
     "ordinal": 3,
@@ -1442,7 +1457,8 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_68eb622d927e44df83bd9eb2a7e001
     "change": "status_changed",
     "original_status": "failed",
     "replay_status": "completed",
-    "replay_source": "executed"
+    "replay_source": "executed",
+    "input_changed": false
    },
    {
     "ordinal": 4,
@@ -1452,7 +1468,8 @@ curl -s "http://localhost:8000/api/v1/replays/rpl_68eb622d927e44df83bd9eb2a7e001
     "change": "added",
     "original_status": null,
     "replay_status": "completed",
-    "replay_source": "executed"
+    "replay_source": "executed",
+    "input_changed": null
    }
   ]
  }
@@ -1865,21 +1882,29 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 ```
 
 - **When it takes effect:** a paused run is held before its next step, tool call or LLM call. A call that is already
-  running is never interrupted. The call the run was held before is the first thing that happens after a resume, and
-  only then does the agent get to read an instruction that was sent during the pause.
+  running is never interrupted. The call the run was held before is the first thing that happens after a resume.
+- **An unread instruction cancels the held call:** if there is an instruction that the agent hasn't read when somebody
+  resumes the run, the agent decided on that call without knowing it. It doesn't matter whether the instruction was
+  sent before or during the pause. So if the call's tool may have side effects, it doesn't run and
+  raises `SideEffectBlocked` with the `reason` `instruction`. Read the instruction and decide again. Only the held call
+  is cancelled: a call that the agent makes after that runs, whether it has read the instruction or not.
 - **When a pause cannot be resolved:** the hold ends after `max_pause_s` in total (default 600), or once Ghostwatch
   has been unreachable for `unreachable_s` (default 30). From then on, steps without side effects go on. Tools with
   side effects raise `SideEffectBlocked` until somebody resumes the run, and so do tools that do not declare
-  `side_effects`. `reason` is `max_pause`, `ghostwatch_unreachable`, or `execution_ended` if another thread ended the
+  `side_effects`. `reason` is then `max_pause`, `ghostwatch_unreachable`, or `execution_ended` if another thread ended the
   run in the meantime.
 - **When Ghostwatch comes back** and nobody has resumed the run, it is held again before its next call. A pause that
-  used up `max_pause_s` does not hold it again.
+  used up `max_pause_s` does not hold it again, but somebody can pause it anew.
+- **No contact, no side effects:** an agent that can't reach Ghostwatch doesn't hear of a pause, and normally goes on.
+  With `gw.execution(controllable=True, require_contact=True)`, its tools with side effects raise `SideEffectBlocked` with
+  the `reason` `no_contact` once it has had no contact for `unreachable_s`. They run again when the contact is back.
 - A blocked tool is recorded as a failed step with error type `SideEffectBlocked`.
 - **Threads:** a tool that is called in another thread belongs to the run that is open. If several runs are open in the
   process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
   context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
 - **Async agents:** decorated `async def` functions work like the others: they are recorded, held and blocked when they
-  are awaited. A held run holds its event loop, so nothing else on that loop goes on either. A function that returns a
+  are awaited. Only the held call waits: the rest of the event loop goes on. A step that you open yourself does the
+  same with `async with run.step(...)`; with a plain `with` it holds the event loop. A function that returns a
   generator is recorded as soon as it has returned it, not while the agent reads from it. The same goes for an
   `async def` with another decorator between it and `@gw.tool`, so put `@gw.tool` directly on it. The SDK warns once.
 - **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
@@ -2134,7 +2159,7 @@ For whoever has control. `201` with the intervention, always in status `sent`.
 
 | Body field | Type | Notes |
 |---|---|---|
-| `action` | `pause`, `resume` or `instruct` | Required. `pause` needs a run that is `running`; `resume` one that is `pause_requested`, `paused` or `pause_expired`; `instruct` works in any state |
+| `action` | `pause`, `resume` or `instruct` | Required. `pause` needs a run that is `running`, `resume_requested` or `pause_expired`; `resume` one that is `pause_requested`, `paused` or `pause_expired`; `instruct` works in any state |
 | `text` | string | Required for `instruct` (1 to 2000 characters), not allowed otherwise |
 | `client_request_id` | string | Required, up to 100 characters. Sending the same one again returns the first intervention with `200` and does nothing else, so a retry is safe, also when somebody else has control by then |
 

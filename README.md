@@ -79,7 +79,7 @@ cd demo && uv run python replay.py request <execution_id>
 
 With `--fixed` the worker runs the agent with its parser fix and the outcome is `fixed`. Without it the agent runs as it shipped and the outcome is `same_failure`.
 
-A sandbox replay never runs a tool with side effects. Calls the original run made return their recorded outputs, or are blocked if the output was not recorded in full. A call it never made runs only if it is a model call or a tool declared free of side effects; any other tool is blocked. That includes calls from threads and processes that the agent starts during the replay. Give the replay worker a program of its own: while it runs a sandbox replay, such tools are refused for every agent in its program.
+A sandbox replay never runs a tool with side effects. Calls the original run made return their recorded outputs, or are blocked if the output was not recorded in full. A call it never made runs only if it is a model call or a tool declared free of side effects; any other tool is blocked. That includes calls from threads and processes that the agent starts during the replay. It is a safety net and not a security boundary: the agent's code runs on your machine with your rights. Only calls of decorated tools are stopped, so a tool without `@gw.tool`, a program started with an environment of its own, and a process that was already running before the replay are not covered. Give the replay worker a program of its own: while it runs a sandbox replay, such tools are refused for every agent in its program.
 
 ## Connect your own agent
 
@@ -134,7 +134,7 @@ What is left to send goes out when the program ends, and when a child process of
 
 `gw.init` counts for the whole program: a run belongs to the agent that was named last when it starts, in all threads. Agents that work at the same time need a process each.
 
-Inputs and outputs are recorded as they are. Nothing is blanked out, so a key or password that a tool takes as an argument is stored, and shown to everybody who can open the run.
+Inputs and outputs are recorded, and everybody who can open the run sees them, also people who joined with a viewer link. The SDK sends `[hidden]` for arguments and dictionary keys with a name such as `password`, `api_key` or `access_token` (`gw.HIDDEN_NAMES`). Add your own with `gw.init(..., hide=[*gw.HIDDEN_NAMES, "iban"])`. It goes by the name only: a secret in the middle of a text, a prompt or an error message is still recorded.
 
 Ghostwatch never stops your agent when something is wrong with the recording. It says so in a warning on stderr instead:
 
@@ -214,10 +214,10 @@ with gw.execution(input={"items": items}, controllable=True) as run:
         try:
             save_price(item, price)
         except gw.SideEffectBlocked as blocked:
-            ...  # the run was paused and nobody resumed it, so this call did not happen; blocked.reason says more
+            ...  # this call did not happen: a pause held it and there was an unread instruction, or nobody resumed; see blocked.reason
 ```
 
-A pause takes effect before the next step; a call that is already running is not interrupted. After a resume, the step that was held runs first, and only then can the agent read what people wrote during the pause. That is why the example reads the instructions in a step of its own, right before the tool that matters. If the pause lands on `save_price` itself, the instruction comes too late for that one call.
+A pause takes effect before the next step; a call that is already running is not interrupted. After a resume, the step that was held runs first, and only then can the agent read what people wrote during the pause. There is one exception: if a pause holds `save_price` itself and there is an instruction that the agent hasn't read, that call is cancelled and raises `SideEffectBlocked`, because the agent decided on it without knowing the instruction. Catch it, read the instructions and decide again. The example also reads them in a step of its own, right before the tool that matters.
 
 A pause holds the agent for ten minutes at most (`max_pause_s`). Then it goes on, but tools with side effects stay blocked until somebody resumes the run. The same happens when Ghostwatch can't be reached for 30 seconds during a pause (`unreachable_s`). The details are in [docs/API.md](docs/API.md#run-control-in-the-sdk).
 
@@ -322,7 +322,7 @@ The backend tests need the compose Postgres running; they use a separate `ghostw
 | Path | What |
 |---|---|
 | `backend/` | FastAPI service: ingestion, traces, stats, anomalies, investigations, replays |
-| `sdk/python/` | The `ghostwatch` SDK: zero dependencies, never slows down or breaks the agent |
+| `sdk/python/` | The `ghostwatch` SDK: zero dependencies, and trouble with the recording never stops the agent. Only a pause holds it |
 | `demo/` | Three demo agents, fake services, seeding, scenarios, the replay worker |
 | `frontend/` | The dashboard (Next.js) |
 | `docs/API.md` | API reference. The code decides: `/docs` on a running backend is generated from it |
@@ -331,5 +331,8 @@ The backend tests need the compose Postgres running; they use a separate `ghostw
 ## Limits to know about
 
 - Authentication is a single ingestion key for the endpoints the SDK writes to. Read endpoints are unauthenticated and meant for localhost.
-- Nothing is labelled "Not implemented": every endpoint the dashboard uses is built, and no dashboard page needs the label.
+- There are no users, roles or teams. Whoever can open the dashboard can read every run, make share links and start replays, so keep it on your own machine. The names of people who join by link are what they typed.
+- The API answers only under `localhost`, an IP address or a name in `ALLOWED_HOSTS`, and takes writes from web pages only if `CORS_ORIGINS` names them. The share gateway limits requests, open streams and people per link. It counts in memory, so run one gateway process.
+- Nothing is ever deleted: runs, events and the audit trail stay until you remove them from the database.
+- The control room, the share page and the anomaly rules see what the agent reports. An action that is wrong but well-formed raises nothing by itself.
 - `cost_usd` uses Anthropic's published list prices for models in the price table and is unknown (`null`) for anything else, including the demo's fake model.

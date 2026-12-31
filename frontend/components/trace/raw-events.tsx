@@ -7,7 +7,7 @@
  * shown plainly: what was received, when, with its payload exactly as stored.
  */
 import { ChevronRight, ScrollText } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
 import { EventTypeLabel } from "@/components/data/badges";
 import { Pagination } from "@/components/data/data-table";
@@ -185,11 +185,22 @@ export function RawEvents({
             <span>Payload</span>
           </div>
           <ol className={cn("transition-opacity duration-150", isPlaceholderData && "opacity-60")}>
-            {data.items.map((event) => {
+            {data.items.map((event, index) => {
+              // An agent numbers its events 1, 2, 3 and so on. What comes before the first one on a later page is on the page before.
+              const before = index > 0 ? data.items[index - 1].seq : data.offset === 0 ? 0 : event.seq - 1;
               const focused = event.id === focusedEventId || event.seq === focusedSeq;
               // A focused event starts open; toggling flips whichever state a row started in.
               const open = focused !== toggled.has(event.id);
-              return <EventRow key={event.id} event={event} open={open} focused={focused} onToggle={() => toggle(event.id)} onOpenStep={onOpenStep} />;
+              return (
+                <Fragment key={event.id}>
+                  {event.seq > before + 1 && (
+                    <li className="border-b border-line-subtle px-4 py-2 text-xs text-timed-out">
+                      {event.seq === before + 2 ? `Event ${before + 1} never arrived.` : `Events ${before + 1} to ${event.seq - 1} never arrived.`}
+                    </li>
+                  )}
+                  <EventRow event={event} open={open} focused={focused} onToggle={() => toggle(event.id)} onOpenStep={onOpenStep} />
+                </Fragment>
+              );
             })}
           </ol>
         </div>

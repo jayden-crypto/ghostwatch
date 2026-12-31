@@ -2,6 +2,7 @@
 import type { GhostwatchApi } from "./client";
 import { API_BASE_URL } from "./config";
 import { ApiError, parseErrorEnvelope } from "./errors";
+import type { Health } from "./types";
 
 type QueryValue = string | number | boolean | readonly string[] | undefined;
 
@@ -56,7 +57,12 @@ export function createLiveApi(baseUrl: string, fetcher: typeof fetch = fetch): G
 
   const id = encodeURIComponent;
   return {
-    health: () => request("GET", "/health"),
+    health: () =>
+      request<Health>("GET", "/health").catch((error: unknown) => {
+        // The backend is up and says so, but without its database: that is an answer for the Settings page.
+        if (error instanceof ApiError && error.code === "database_unavailable") return error.details as unknown as Health;
+        throw error;
+      }),
     listAgents: (params) => request("GET", `/agents${toQuery(params)}`),
     getAgent: (agentId) => request("GET", `/agents/${id(agentId)}`),
     listExecutions: (params) => request("GET", `/executions${toQuery(params)}`),

@@ -112,7 +112,14 @@ def test_somebody_who_hangs_up_in_the_middle_of_a_request_is_not_an_error(
     async def send(message: dict) -> None:
         sent.append(message)
 
-    scope = {"type": "http", "method": "POST", "path": "/api/v1/_read", "query_string": b"", "headers": []}
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/api/v1/_read",
+        "query_string": b"",
+        "headers": [(b"host", b"localhost")],
+    }
     asyncio.run(app(scope, receive, send))
     assert (sent, caplog.records) == ([], [])
 

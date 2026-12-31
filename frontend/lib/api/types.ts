@@ -125,6 +125,10 @@ export const ERROR_CODES = [
   "invalid_control_transition",
   /** A controller link, but somebody else has control; details.controller is who has it, or null. */
   "not_in_control",
+  /** The share gateway: too many requests or open streams. */
+  "rate_limited",
+  /** GET /health only; `details` is the Health value, with database "error". */
+  "database_unavailable",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -444,6 +448,8 @@ export interface StepDiff {
   replay_status: StepStatus | null;
   /** `metadata.replay_source` of the replay step; null when there is no replay step. */
   replay_source: ReplaySource | null;
+  /** Null when a step is missing on one side, an input was stored in part, or the comparison predates this field. */
+  input_changed: boolean | null;
 }
 
 export interface ReplayComparison {

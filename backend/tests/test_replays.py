@@ -32,7 +32,7 @@ COMPARISON_KEYS = {
 }  # fmt: skip
 DIFF_KEYS = {
     "ordinal", "name", "original_step_id", "replay_step_id", "change", "original_status", "replay_status",
-    "replay_source",
+    "replay_source", "input_changed",
 }  # fmt: skip
 KEY_ERROR = {"type": "KeyError", "message": "'results'", "stacktrace": None}
 
@@ -494,6 +494,29 @@ def test_step_diff_alignment() -> None:
         (6, "odd", "added", None, "completed", None),  # an unknown value is not passed on
     ]
     assert service.diff_steps([], []) == []
+
+
+def test_a_comparison_from_before_input_changed_can_still_be_read() -> None:
+    old = {"outcome": "fixed", "step_diffs": [{"ordinal": 1, "name": "plan"}]}
+    assert service._comparison(old)["step_diffs"] == [{"input_changed": None, "ordinal": 1, "name": "plan"}]
+    assert "input_changed" not in old["step_diffs"][0]
+    assert service._comparison(None) is None
+
+
+def test_step_diff_says_when_a_recording_was_served_to_another_input() -> None:
+    def changed(before: Any, after: Any) -> bool | None:
+        steps = [
+            Step(id=f"stp_{n:032x}", ordinal=1, name="refund", status="completed", input=value, metadata_={})
+            for n, value in enumerate((before, after))
+        ]
+        (diff,) = service.diff_steps(steps[:1], steps[1:])
+        assert diff["change"] == "unchanged"
+        return diff["input_changed"]
+
+    assert changed({"amount": 50, "to": "A"}, {"to": "A", "amount": 50}) is False
+    assert changed({"amount": 50}, {"amount": 50_000}) is True
+    assert changed({"shop": "<Shop at 0x10ab>"}, {"shop": "<Shop at 0x20cd>"}) is False
+    assert changed({"_truncated": True, "preview": "x"}, {"amount": 50}) is None
 
 
 def test_other_outcomes_through_the_api(
