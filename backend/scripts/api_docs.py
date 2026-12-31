@@ -403,16 +403,18 @@ Every non-2xx response has the same shape.
 |---|---|---|
 | 400 | `bad_request` | `sort` names a field the endpoint cannot sort by; on the share gateway, a body that is not `application/json` or is over 64 KB |
 | 401 | `unauthorized` | 🔑 endpoint called without the key, or with the wrong one; 🎟️ endpoint called without a valid cookie, or after the link expired or was revoked |
-| 403 | `forbidden` | A viewer called an endpoint that is for the controller |
+| 403 | `forbidden` | A viewer called an endpoint that is for the controller; on the main API, a request under a foreign host name (`ALLOWED_HOSTS`), or a write from a web page that `CORS_ORIGINS` doesn't name |
 | 404 | `not_found` | Unknown id, or unknown route; handing control to somebody who never joined this run |
 | 409 | `execution_already_terminal` | A new non-log event for an execution that its agent has ended (for one that Ghostwatch timed out, see Event ingestion); a controller link, an intervention or a change of control for one |
 | 409 | `run_not_controllable` | Run control on an execution that was not started with `controllable: true` |
 | 409 | `not_in_control` | Steering a run, handing control over or giving it up without having it. `details.controller` says who has control, or is `null` if nobody has |
 | 409 | `invalid_control_transition` | For example, resuming a run that is not paused |
-| 409 | `conflict` | Investigating or replaying an execution that is still running; marking its anomaly as `expected`; claiming a replay that is no longer pending; handing control to somebody who can't have it |
+| 409 | `conflict` | Investigating or replaying an execution that is still running; marking its anomaly as `expected`; claiming a replay that is no longer pending; handing control to somebody who can't have it; joining through a link that 200 people have used |
 | 422 | `validation_error` | `details` is a list of `{loc, msg}`; `loc` is a path such as `["body", "slug"]` |
 | 422 | `side_effect_authorization_required` | A `live` replay requested without `authorize_side_effects: true` |
+| 429 | `rate_limited` | On the share gateway: too many requests or open streams. `Retry-After` says in how many seconds to try again |
 | 500 | `internal_error` | Unexpected failure; the body never contains a stack trace |
+| 503 | `database_unavailable` | `GET /health` when the API is up but cannot reach its database |
 
 {{unauthorized}}
 
@@ -424,7 +426,8 @@ Every non-2xx response has the same shape.
 
 ### `GET /health`
 
-Always `200` while the process is up. `database` comes from a real query. `llm_configured` says whether the
+`200` if Ghostwatch can do its work. `503 database_unavailable` if it is up but cannot reach its database: `details` then
+has the same fields, with `database` set to `error`. `database` comes from a real query. `llm_configured` says whether the
 configured investigation provider can run: `rule_based` always can, `fable` only with `ANTHROPIC_API_KEY` set.
 `llm_model` is `null` for `rule_based`.
 
@@ -992,6 +995,9 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
   run in the meantime.
 - **When Ghostwatch comes back** and nobody has resumed the run, it is held again before its next call. A pause that
   used up `max_pause_s` does not hold it again, but somebody can pause it anew.
+- **No contact, no side effects:** an agent that can't reach Ghostwatch doesn't hear of a pause, and normally goes on.
+  With `gw.execution(controllable=True, require_contact=True)`, its tools with side effects raise `SideEffectBlocked` with
+  the `reason` `no_contact` once it has had no contact for `unreachable_s`. They run again when the contact is back.
 - A blocked tool is recorded as a failed step with error type `SideEffectBlocked`.
 - **Threads:** a tool that is called in another thread belongs to the run that is open. If several runs are open in the
   process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
