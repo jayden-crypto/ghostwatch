@@ -25,6 +25,7 @@ the server reports: that state follows this SDK's own events, which can arrive l
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -34,6 +35,7 @@ logger = logging.getLogger("ghostwatch")
 
 POLL_INTERVAL = 1.0
 MAX_POLL_INTERVAL = 5.0  # between polls that keep failing
+ASYNC_INTERVAL = 0.05  # how often a held async call looks whether it may go on
 
 MAX_PAUSE = "max_pause"
 UNREACHABLE = "ghostwatch_unreachable"
@@ -94,29 +96,52 @@ class ControlSession:
         its end closes it, so each hold has exactly one start event and one end event.
         """
         with self._changed:
-            held = False
-            # What the agent can have known when it decided on this call. What is unread, it doesn't know.
-            known = self._instructed - len(self._unread)
-            while self._pause_id is not None and self._expired is None and not self._closed:
+            held, known = False, self._known()
+            while (remaining := self._hold(step_type, name)) is not None:
                 held = True
-                now = time.monotonic()
-                if self._held_since is None:
-                    self._held_since = now
-                    self._held_before = {"step_type": step_type, "name": name}
-                    self._confirm_pause()
-                pause_limit = self._held_since + self.max_pause_s - self._held_s
-                contact_limit = self._last_contact + self.unreachable_s
-                if now >= pause_limit:
-                    self._expire(MAX_PAUSE)
-                elif now >= contact_limit:
-                    self._expire(UNREACHABLE)
-                else:
-                    remaining = min(pause_limit, contact_limit) - now
-                    self._changed.wait(min(remaining, threading.TIMEOUT_MAX))
-            if self._pause_id is None:
-                # One that came after the resume is too late: whoever resumed was told that the call goes ahead.
-                return INSTRUCTION if held and self._instructed_by_resume > known else None
-            return self._expired or EXECUTION_ENDED
+                self._changed.wait(min(remaining, threading.TIMEOUT_MAX))
+            return self._verdict(held, known)
+
+    async def checkpoint_async(self, step_type: str, name: str) -> str | None:
+        """The same for an async agent: only the caller waits, and the rest of its event loop goes on."""
+        with self._changed:
+            held, known = False, self._known()
+        while True:
+            with self._changed:
+                remaining = self._hold(step_type, name)
+                if remaining is None:
+                    return self._verdict(held, known)
+            held = True
+            await asyncio.sleep(min(remaining, ASYNC_INTERVAL))
+
+    def _known(self) -> int:
+        """What the agent can have known when it decided on this call. What is unread, it doesn't know."""
+        return self._instructed - len(self._unread)
+
+    def _hold(self, step_type: str, name: str) -> float | None:
+        """Caller holds the lock. How long the run may still be held, or None if it isn't paused (any more)."""
+        while self._pause_id is not None and self._expired is None and not self._closed:
+            now = time.monotonic()
+            if self._held_since is None:
+                self._held_since = now
+                self._held_before = {"step_type": step_type, "name": name}
+                self._confirm_pause()
+            pause_limit = self._held_since + self.max_pause_s - self._held_s
+            contact_limit = self._last_contact + self.unreachable_s
+            if now >= pause_limit:
+                self._expire(MAX_PAUSE)
+            elif now >= contact_limit:
+                self._expire(UNREACHABLE)
+            else:
+                return min(pause_limit, contact_limit) - now
+        return None
+
+    def _verdict(self, held: bool, known: int) -> str | None:
+        """Caller holds the lock."""
+        if self._pause_id is None:
+            # One that came after the resume is too late: whoever resumed was told that the call goes ahead.
+            return INSTRUCTION if held and self._instructed_by_resume > known else None
+        return self._expired or EXECUTION_ENDED
 
     def blocked(self, tool_name: str, reason: str) -> SideEffectBlocked:
         message = f"{tool_name} was not run: "

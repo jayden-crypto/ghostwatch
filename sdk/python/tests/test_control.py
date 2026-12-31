@@ -282,6 +282,33 @@ def test_a_pause_that_is_lost_blocks_tools_called_from_a_pool(live: StubApi, too
     assert control_events(live.events()) == ["paused", "pause_expired"]
 
 
+def test_a_paused_async_tool_leaves_the_event_loop_free(live: StubApi) -> None:
+    ran = []
+
+    @gw.tool
+    async def refund() -> str:
+        ran.append("refund")
+        return "refunded"
+
+    async def agent() -> int:
+        beats = 0
+        with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER):
+            live.command("pause")
+            await asyncio.to_thread(polled, live)
+            call = asyncio.create_task(refund())
+            for _ in range(10):  # another task of the same loop, such as a heartbeat
+                await asyncio.sleep(0.01)
+                beats += 1
+            assert ran == []
+            live.command("resume")
+            assert await asyncio.wait_for(call, 5) == "refunded"
+        return beats
+
+    assert asyncio.run(agent()) == 10
+    assert gw.flush() is True
+    assert control_events(live.events()) == ["paused", "resumed"]
+
+
 def test_a_pause_that_is_lost_blocks_async_tools(live: StubApi) -> None:
     ran = []
 

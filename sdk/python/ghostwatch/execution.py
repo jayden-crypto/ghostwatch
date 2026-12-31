@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import operator
@@ -77,8 +78,45 @@ MAX_NESTING = 100  # for values that need more than a plain copy
 
 
 def to_json(value: Any) -> Any:
-    """A JSON-safe copy of `value`. Never raises: anything unserialisable becomes its repr."""
-    return _Copier().copy(value)
+    """A JSON-safe copy of `value`, without secrets. Never raises: anything unserialisable becomes its repr."""
+    return _without_secrets(_Copier().copy(value))
+
+
+HIDDEN = "[hidden]"
+HIDDEN_NAMES = (
+    "password", "passwd", "secret", "client_secret", "api_key", "access_token", "refresh_token", "private_key",
+    "authorization", "cookie", "set_cookie", "card_number", "cvv", "cvc", "ssn",
+)  # fmt: skip
+
+
+def _plain(name: str) -> str:
+    """apiKey, API_KEY and api-key are the same name."""
+    return name.lower().replace("_", "").replace("-", "")
+
+
+_hidden_names = frozenset(map(_plain, HIDDEN_NAMES))
+
+
+def hide(names: Iterable[str]) -> None:
+    global _hidden_names
+    _hidden_names = frozenset(map(_plain, names))
+
+
+def _without_secrets(copy: Any) -> Any:
+    """Changes the copy itself. Only looks at names: a key in the middle of a text stays."""
+    waiting = [copy]
+    seen: set[int] = set()
+    while waiting:
+        value = waiting.pop()
+        if not isinstance(value, (dict, list)) or id(value) in seen:
+            continue
+        seen.add(id(value))
+        if isinstance(value, dict):
+            for name, item in value.items():
+                if item is not None and not isinstance(item, bool) and _plain(name) in _hidden_names:
+                    value[name] = HIDDEN
+        waiting.extend(value.values() if isinstance(value, dict) else value)
+    return copy
 
 
 def to_send(value: Any) -> Any:
@@ -188,6 +226,18 @@ def error_info(exc: BaseException) -> dict[str, Any]:
     }
 
 
+class _Gate:
+    """What a checkpoint said: nothing may stop the step, or why its side effects are blocked."""
+
+    def __init__(self, control: ControlSession, reason: str | None) -> None:
+        self._control, self._reason = control, reason
+
+    def error_for(self, step: Step) -> Exception | None:
+        if self._reason is None or not step._has_side_effects():
+            return None
+        return self._control.blocked(step.tool_name or step.name, self._reason)
+
+
 class Step:
     """One recorded step. Set `output`, `tokens_input`, `tokens_output` or `metadata` inside the block."""
 
@@ -221,10 +271,19 @@ class Step:
         self._start_metadata = _named(metadata)
         self._execution = execution
         self._token: contextvars.Token[Step | None] | None = None
+        self._gate: _Gate | None = None  # set if it has waited at its checkpoint already
+
+    async def __aenter__(self) -> Step:
+        """`async with run.step(...)`: while a pause holds the step, the rest of the event loop goes on."""
+        self._gate = await self._execution._gate(self.type, self.name)
+        return self.__enter__()
+
+    async def __aexit__(self, *exc_info: Any) -> Any:
+        return self.__exit__(*exc_info)
 
     def __enter__(self) -> Step:
         # Before anything is recorded, so time spent on hold is not part of the step.
-        blocked = self._execution._checkpoint(self)
+        blocked = self._execution._checkpoint(self) if self._gate is None else self._gate.error_for(self)
         parent = _current_step.get()
         self._token = _current_step.set(self)
         self._execution._emit(
@@ -448,10 +507,17 @@ class Execution:
         """Wait here while the run is paused. Returns the error to raise if `step` may not run."""
         if self._control is None:
             return None
-        reason = self._control.checkpoint(step.type, step.name)
-        if reason is None or not step._has_side_effects():
+        return _Gate(self._control, self._control.checkpoint(step.type, step.name)).error_for(step)
+
+    async def _gate(self, step_type: str, name: str) -> _Gate | None:
+        """Wait while the run is paused, without holding up the event loop. None: the step has to wait by itself."""
+        if self._control is None:
             return None
-        return self._control.blocked(step.tool_name or step.name, reason)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:  # another async library
+            return None
+        return _Gate(self._control, await self._control.checkpoint_async(step_type, name))
 
     def continue_in_child(self) -> None:
         """Pauses and a sandbox replay go on covering this process, but both would number their events alike."""

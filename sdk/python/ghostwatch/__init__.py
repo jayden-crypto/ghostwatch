@@ -36,19 +36,28 @@ import os
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
 from ghostwatch.client import NullTransport, Transport
 from ghostwatch.control import SideEffectBlocked
-from ghostwatch.execution import Execution, Step, after_fork_in_child, current_execution, to_json
+from ghostwatch.execution import (
+    HIDDEN_NAMES,
+    Execution,
+    Step,
+    after_fork_in_child,
+    current_execution,
+    to_json,
+)
+from ghostwatch.execution import hide as hide_names
 from ghostwatch.replay import RecordedCallError, ReplayNotPossible, SandboxRecordingMissing
 from ghostwatch.tools import llm_call, tool
 from ghostwatch.worker import ReplayWorker
 
 __all__ = [
+    "HIDDEN_NAMES",
     "Agent",
     "Execution",
     "RecordedCallError",
@@ -139,11 +148,15 @@ def init(
     batch_size: int = 50,
     timeout: float = 5.0,
     clock: Callable[[], datetime] | None = None,
+    hide: Iterable[str] = HIDDEN_NAMES,
 ) -> None:
     """Configure the SDK. Makes no network call: the agent is registered when its first run is sent.
 
     `api_url` and `api_key` default to the GHOSTWATCH_API_URL and GHOSTWATCH_API_KEY environment
     variables. `clock` replaces the wall clock for event timestamps (used to seed backdated history).
+    `hide` names the arguments and dictionary keys whose values are never sent, such as "password" and "api_key":
+    Ghostwatch gets "[hidden]" instead. Add your own with `hide=[*ghostwatch.HIDDEN_NAMES, "iban"]`. It goes by
+    the name only, so a secret inside a text or an error message is still sent. A replay gets "[hidden]", too.
     """
     api_url = api_url or os.environ.get("GHOSTWATCH_API_URL", "http://localhost:8000/api/v1")
     api_key = api_key or os.environ.get("GHOSTWATCH_API_KEY", "")
@@ -157,6 +170,7 @@ def init(
                 _sdk.replaced.add(replaced)
             replaced.close()
     _sdk.clock = clock
+    hide_names(hide)
     _sdk.initialised = True
     if not api_key:
         _sdk.warn_once("no API key configured (GHOSTWATCH_API_KEY); Ghostwatch will reject the events")

@@ -134,7 +134,7 @@ What is left to send goes out when the program ends, and when a child process of
 
 `gw.init` counts for the whole program: a run belongs to the agent that was named last when it starts, in all threads. Agents that work at the same time need a process each.
 
-Inputs and outputs are recorded as they are. Nothing is blanked out, so a key or password that a tool takes as an argument is stored, and shown to everybody who can open the run.
+Inputs and outputs are recorded, and everybody who can open the run sees them, also people who joined with a viewer link. The SDK sends `[hidden]` for arguments and dictionary keys with a name such as `password`, `api_key` or `access_token` (`gw.HIDDEN_NAMES`). Add your own with `gw.init(..., hide=[*gw.HIDDEN_NAMES, "iban"])`. It goes by the name only: a secret in the middle of a text, a prompt or an error message is still recorded.
 
 Ghostwatch never stops your agent when something is wrong with the recording. It says so in a warning on stderr instead:
 

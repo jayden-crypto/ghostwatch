@@ -1893,7 +1893,8 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
   process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
   context then: `pool.submit(contextvars.copy_context().run, tool, argument)`. `asyncio.to_thread` does so by itself.
 - **Async agents:** decorated `async def` functions work like the others: they are recorded, held and blocked when they
-  are awaited. A held run holds its event loop, so nothing else on that loop goes on either. A function that returns a
+  are awaited. Only the held call waits: the rest of the event loop goes on. A step that you open yourself does the
+  same with `async with run.step(...)`; with a plain `with` it holds the event loop. A function that returns a
   generator is recorded as soon as it has returned it, not while the agent reads from it. The same goes for an
   `async def` with another decorator between it and `@gw.tool`, so put `@gw.tool` directly on it. The SDK warns once.
 - **Processes:** a forked child is held by its parent's pauses, but it can't record in its parent's run. The SDK warns once.
