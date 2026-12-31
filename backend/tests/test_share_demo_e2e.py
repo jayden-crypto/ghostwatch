@@ -8,6 +8,7 @@ server: these tests are about what the agent does with its answers, not about ho
 import importlib
 import json
 import threading
+import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 
@@ -126,6 +127,19 @@ def test_left_alone_the_agent_follows_its_policy(demo: SimpleNamespace) -> None:
     assert (trace.execution.status, trace.anomalies) == ("completed", [])
 
 
+def test_a_waiting_agent_gives_signs_of_life(demo: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without them Ghostwatch would time the run out while people are still joining."""
+    monkeypatch.setattr(demo.script, "SIGN_EVERY_S", 0.02)
+    with gw.execution() as run:
+        with demo.script.signs_of_life(run):
+            before = run._seq
+            assert wait_for(lambda: run._seq >= before + 3)
+        after = run._seq
+        time.sleep(0.1)
+        assert run._seq == after
+    assert demo.trace().steps == []
+
+
 def test_every_request_is_one_named_piece_of_work(demo: SimpleNamespace) -> None:
     demo.desk.run({"requests": demo.script.REQUESTS[:2]})
     steps = demo.trace().steps
@@ -169,7 +183,7 @@ def test_people_pause_instruct_and_resume_the_run(
 
     # The pause fell in the middle of the fourth request, whose refund was next.
     assert output["refunded"] == demo.desk.orders.refunded == ["ORD-3101", "ORD-3103"]
-    assert output["needs_approval"]["ORD-3104"] == 'instructed: "Leave the rest to me, please."'
+    assert output["needs_approval"]["ORD-3104"] == 'an instruction was sent: "Leave the rest to me, please."'
     assert set(output["refunded"]) | set(output["needs_approval"]) == {
         r["order_id"] for r in demo.script.REQUESTS
     }
@@ -356,7 +370,7 @@ def test_the_script_takes_over_when_the_model_fails(
     [switch] = [step for step in trace.steps if step.name == "switch_to_script"]
     assert switch.output == {"why": output["switched_to_script"]["why"]}
     calls = [step for step in trace.steps if step.type == "llm_call"]
-    assert [step.model for step in calls] == ["small:4b"] * 3 + ["demo-llm-1"] * 6
+    assert [step.model for step in calls] == ["small:4b"] * 3 + ["scripted (no model)"] * 6
     if isinstance(answer, tuple):
         assert (calls[2].status, calls[2].error.type) == ("failed", "ModelUnavailable")
     else:  # it did answer, so that is what the trace shows
@@ -387,12 +401,15 @@ def test_after_the_model_fails_an_instruction_holds_every_refund(
     )
     assert output["refunded"] == demo.desk.orders.refunded == ["ORD-3101", "ORD-3103"]
     for order_id in ("ORD-3106", "ORD-3107", "ORD-3108"):
-        assert output["needs_approval"][order_id] == 'instructed: "Hold the monitor arm."'
+        assert output["needs_approval"][order_id] == 'an instruction was sent: "Hold the monitor arm."'
 
 
 @pytest.mark.parametrize(
     ("arguments", "agent", "decided_by"),
-    [([], "Refund Desk", "demo-llm-1"), (["--model", "small:4b"], "Refund Desk (local model)", "small:4b")],
+    [
+        ([], "Refund Desk", "scripted (no model)"),
+        (["--model", "small:4b"], "Refund Desk (local model)", "small:4b"),
+    ],
 )
 def test_the_start_script_runs_each_mode_as_its_own_agent(
     demo: SimpleNamespace,

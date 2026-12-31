@@ -461,7 +461,7 @@ there). It is `null`, never `0` and never a partial sum, when:
   input or only output.
 
 The figure covers reported input and output tokens at standard prices. Prompt-cache, batch and fast-mode
-pricing are not in it, because events do not carry that information. The demo's fake model, `demo-llm-1`, has
+pricing are not in it, because events do not carry that information. The demo's fake model, `demo-llm-1 (simulated)`, has
 no price, so every demo run shows `null`.
 
 ## Event ingestion

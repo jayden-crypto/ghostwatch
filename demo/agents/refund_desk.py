@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 import ghostwatch as gw
 
-from fake_services.llm import MODEL, FakeLLM
+from fake_services.llm import FakeLLM
 from fake_services.orders_api import OrdersApi
 from local_model import LocalModel, ModelUnavailable
 
@@ -40,15 +40,19 @@ MODEL_AGENT = gw.Agent(
     description="The Refund Desk with a model on this computer deciding, within the same policy.",
     framework="custom",
 )
+SCRIPT = "scripted (no model)"  # shown where a model's name stands, so that nobody takes the script for one
 POLICY = {"max_amount": 200, "max_days": 30}
 CONFIG = {
-    "model": MODEL,
+    "model": SCRIPT,
     "params": {**POLICY, "mode": "scripted"},
     "expected_steps": ["look_up_order", "assess_request", "read_instructions"],
-    "timeout_ms": 3_600_000,  # it may wait a while for people to join
+    "timeout_ms": 300_000,  # share_demo.py gives a sign of life more often than this while people join
 }
 
 WITHIN_POLICY = "within policy"
+HELD_BY_INSTRUCTION = (
+    "an instruction was sent"  # the script can't tell what it asks for, so it doesn't say so
+)
 REFUND, ASK = "refund", "ask_for_approval"
 MAX_DECISIONS = 3  # per request, when instructions keep arriving while the model decides
 SYSTEM_PROMPT = """You work at the refund desk of a shop. For each refund request you choose one action:
@@ -106,13 +110,14 @@ def check_policy(order: dict) -> str:
     return WITHIN_POLICY
 
 
-@gw.llm_call(model=MODEL)
+@gw.llm_call(model=SCRIPT)
 def assess_request(reason: str, order: dict) -> dict:
-    """The scripted stand-in for a model."""
-    return llm.complete(
+    """The scripted stand-in for a model. Without token counts: nothing used any."""
+    answer = llm.complete(
         f"Is this refund within policy?\nPolicy: {POLICY}\nOrder: {order}\nReason: {reason}",
         reply=check_policy(order),
     )
+    return {"text": answer["text"]}
 
 
 def write_prompt(customer_reason: str, order: dict, instructions: list[str]) -> str:
@@ -174,7 +179,7 @@ def decide_by_script(
     verdict = assess_request(customer_reason, order)["text"]
     read_instructions(run, instructions)
     if instructions:
-        return "instructed: " + " / ".join(f'"{text}"' for text in instructions)
+        return HELD_BY_INSTRUCTION + ": " + " / ".join(f'"{text}"' for text in instructions)
     return None if verdict == WITHIN_POLICY else verdict
 
 
@@ -249,7 +254,7 @@ def run(
                         output["needs_approval"][order_id] = why
                         step.output = {"why": why}
                     # The instruction itself stands next to the cards already, so it isn't quoted on every one.
-                    short = "as instructed" if why.startswith("instructed: ") else why
+                    short = HELD_BY_INSTRUCTION if why.startswith(HELD_BY_INSTRUCTION) else why
                     request_step.metadata["summary"] = f"Left for a person: {short}"
         run.output = output
     return output

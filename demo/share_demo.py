@@ -14,7 +14,10 @@ The run waits until you press Enter, so that everybody can join first.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
+import threading
+from collections.abc import Iterator
 
 import ghostwatch as gw
 
@@ -25,6 +28,8 @@ from runner import api_get, api_post
 
 # An address in the environment wins; the one in .env belongs to the dev database and is not used here.
 os.environ.setdefault("GHOSTWATCH_API_URL", "http://127.0.0.1:8001/api/v1")
+
+SIGN_EVERY_S = 60.0
 
 REQUESTS = [
     {"order_id": "ORD-3101", "item": "Desk lamp", "reason": "Arrived broken"},
@@ -49,13 +54,33 @@ def share(run: gw.Execution) -> dict[str, str]:
     return links
 
 
+@contextlib.contextmanager
+def signs_of_life(run: gw.Execution) -> Iterator[None]:
+    """Ghostwatch gives up on a run that sends nothing for a while, and an agent that waits sends nothing.
+
+    So a run whose program was killed is over a few minutes later, however long people took to join.
+    """
+    done = threading.Event()
+
+    def speak() -> None:
+        while not done.wait(SIGN_EVERY_S):
+            run.log("Still waiting for people to join")
+
+    thread = threading.Thread(target=speak, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join()
+
+
 def share_and_wait(run: gw.Execution) -> None:
     for role, link in share(run).items():
         print(f"{role:<11}: {link}")
     print("Any number of people can open either link. The first one on the controller link gets control.")
-    # Ghostwatch gives up on a run that sends nothing for this long, and a waiting agent sends nothing.
-    minutes = refund_desk.CONFIG["timeout_ms"] // 60_000
-    input(f"\nPress Enter within {minutes} minutes to let the agent start. ")
+    with signs_of_life(run):
+        input("\nPress Enter to let the agent start. ")
 
 
 def report(execution_id: str) -> None:

@@ -6,7 +6,7 @@ import math
 
 from fake_services.timing import timing
 
-MODEL = "demo-llm-1"
+MODEL = "demo-llm-1 (simulated)"  # no model runs, and the token counts are made from the length of the text
 
 
 def _tokens(text: str) -> int:
