@@ -60,7 +60,8 @@
         "change": "unchanged",
         "original_status": "completed",
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": false
       },
       {
         "ordinal": 2,
@@ -70,7 +71,8 @@
         "change": "unchanged",
         "original_status": "completed",
         "replay_status": "completed",
-        "replay_source": "recorded"
+        "replay_source": "recorded",
+        "input_changed": false
       },
       {
         "ordinal": 3,
@@ -80,7 +82,8 @@
         "change": "status_changed",
         "original_status": "failed",
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": false
       },
       {
         "ordinal": 4,
@@ -90,7 +93,8 @@
         "change": "added",
         "original_status": null,
         "replay_status": "completed",
-        "replay_source": "executed"
+        "replay_source": "executed",
+        "input_changed": null
       }
     ]
   }

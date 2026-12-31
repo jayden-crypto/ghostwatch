@@ -50,6 +50,8 @@ class StepDiff(ContractModel):
     original_status: StepStatus | None
     replay_status: StepStatus | None
     replay_source: ReplaySource | None
+    # Null if a step is missing on one side, an input was stored in part, or the comparison is older than this field.
+    input_changed: bool | None
 
 
 class ReplayComparison(ContractModel):

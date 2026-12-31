@@ -5,6 +5,8 @@ and streams the run as an ordinary execution linked through `replay_of` and `rep
 execution ends, the comparison with the original is computed here from stored rows.
 """
 
+import json
+import re
 from collections import Counter
 from collections.abc import Sequence
 from typing import Any, get_args
@@ -26,6 +28,13 @@ SORTABLE = {"requested_at": models.Replay.requested_at}
 RECORDED_STEP_TYPES = ("tool_call", "llm_call")  # the calls a sandbox replay serves from the recording
 
 
+def _comparison(stored: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Comparisons that were made before `input_changed` existed don't have it."""
+    if stored is None:
+        return None
+    return {**stored, "step_diffs": [{"input_changed": None, **diff} for diff in stored["step_diffs"]]}
+
+
 def to_schema(replay: models.Replay) -> Replay:
     return Replay(
         id=replay.id,
@@ -39,7 +48,7 @@ def to_schema(replay: models.Replay) -> Replay:
         claimed_at=replay.claimed_at,
         completed_at=replay.completed_at,
         error=replay.error,
-        comparison=replay.comparison,
+        comparison=_comparison(replay.comparison),
     )
 
 
@@ -185,6 +194,15 @@ def _replay_source(step: models.Step) -> str | None:
     return source if source in get_args(ReplaySource) else None
 
 
+def _input_changed(original: models.Step, replay: models.Step) -> bool | None:
+    """Without the addresses in texts such as "<Shop object at 0x10>", which differ in each run."""
+    inputs = [original.input, replay.input]
+    if any(isinstance(value, dict) and value.get("_truncated") is True for value in inputs):
+        return None
+    before, after = (re.sub(r" at 0x[0-9a-fA-F]+", "", json.dumps(value, sort_keys=True)) for value in inputs)
+    return before != after
+
+
 def diff_steps(
     original_steps: Sequence[models.Step], replay_steps: Sequence[models.Step]
 ) -> list[dict[str, Any]]:
@@ -206,6 +224,7 @@ def diff_steps(
                 "original_status": original.status if original else None,
                 "replay_status": replay.status if replay else None,
                 "replay_source": _replay_source(replay) if replay else None,
+                "input_changed": _input_changed(original, replay) if original and replay else None,
             }
         )
 

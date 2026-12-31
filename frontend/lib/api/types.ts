@@ -444,6 +444,8 @@ export interface StepDiff {
   replay_status: StepStatus | null;
   /** `metadata.replay_source` of the replay step; null when there is no replay step. */
   replay_source: ReplaySource | null;
+  /** Null when a step is missing on one side, an input was stored in part, or the comparison predates this field. */
+  input_changed: boolean | null;
 }
 
 export interface ReplayComparison {

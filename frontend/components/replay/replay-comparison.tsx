@@ -54,6 +54,7 @@ function OutcomeBanner({ replay, comparison }: { replay: Replay; comparison: Rep
   const meta = REPLAY_OUTCOME[comparison.outcome];
   const Icon = meta.icon;
   const counts = sourceCounts(comparison.step_diffs);
+  const otherInput = comparison.step_diffs.filter((diff) => diff.input_changed && diff.replay_source === "recorded").length;
   const replaySteps = comparison.step_diffs.filter((diff) => diff.replay_step_id !== null).length;
   return (
     <section aria-label="Outcome" data-outcome={comparison.outcome} className={cn("flex gap-4 rounded-lg border px-5 py-4", OUTCOME_FRAME[comparison.outcome])}>
@@ -69,6 +70,12 @@ function OutcomeBanner({ replay, comparison }: { replay: Replay; comparison: Rep
                 ? "The replay recorded no steps."
                 : `Of the replay's ${pluralize(replaySteps, "step")}: ${REPLAY_SOURCES.map((source) => SOURCE_PHRASE[source](counts[source])).join(", ")}.`}{" "}
               {SANDBOX_RULE}
+              {otherInput > 0 && (
+                <span className="mt-1 block text-timed-out">
+                  {pluralize(otherInput, "step")} got a recorded answer to another input than the one the replay sent. So this outcome does not show what that input would
+                  really have led to.
+                </span>
+              )}
             </>
           ) : (
             <>
@@ -180,9 +187,11 @@ function StepCell({ status, stepId, executionId, name, side }: { status: StepSta
   );
 }
 
+const stepDiffers = (diff: StepDiff) => diff.change !== "unchanged" || diff.input_changed === true;
+
 function StepDiffTable({ comparison }: { comparison: ReplayComparison }) {
   const diffs = comparison.step_diffs;
-  const changed = diffs.filter((diff) => diff.change !== "unchanged").length;
+  const changed = diffs.filter(stepDiffers).length;
   return (
     <section aria-labelledby="replay-steps" className="flex flex-col gap-2.5">
       <h2 id="replay-steps" className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
@@ -221,7 +230,7 @@ function StepDiffTable({ comparison }: { comparison: ReplayComparison }) {
             </thead>
             <tbody>
               {diffs.map((diff) => {
-                const differs = diff.change !== "unchanged";
+                const differs = stepDiffers(diff);
                 return (
                   <tr
                     key={`${diff.ordinal}-${diff.name}`}
@@ -240,6 +249,7 @@ function StepDiffTable({ comparison }: { comparison: ReplayComparison }) {
                     </td>
                     <td className="px-4 py-2">
                       <StepChangeBadge change={diff.change} />
+                      {diff.input_changed && <p className="mt-0.5 text-xs text-timed-out">Called with another input</p>}
                     </td>
                     <td className="px-4 py-2">{diff.replay_source ? <ReplaySourceBadge source={diff.replay_source} /> : <span className="text-fg-subtle">—</span>}</td>
                   </tr>
