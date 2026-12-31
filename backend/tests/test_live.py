@@ -415,7 +415,9 @@ def test_only_one_of_many_simultaneous_requests_wins(shared: Shared) -> None:
 
     assert at_once(6, pause) == [201, 409, 409, 409, 409, 409]
     post(first, "interventions", {"action": "resume", "client_request_id": "resume"})
-    assert at_once(3, lambda _: pause(99)) == [409] * 3  # the agent has not confirmed the resume yet
+    # The agent has not confirmed the resume yet, but it can be paused again: once, however often that is sent.
+    assert at_once(3, lambda _: pause(99)) == [200, 200, 201]
+    assert at_once(3, lambda index: pause(100 + index)) == [409] * 3
 
     # The controller gives control to everybody at once: only the first of these still had it to give.
     others = [person for person in people if person != first]
