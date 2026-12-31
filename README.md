@@ -214,10 +214,10 @@ with gw.execution(input={"items": items}, controllable=True) as run:
         try:
             save_price(item, price)
         except gw.SideEffectBlocked as blocked:
-            ...  # this call did not happen: an instruction came during a pause, or nobody resumed; see blocked.reason
+            ...  # this call did not happen: a pause held it and there was an unread instruction, or nobody resumed; see blocked.reason
 ```
 
-A pause takes effect before the next step; a call that is already running is not interrupted. After a resume, the step that was held runs first, and only then can the agent read what people wrote during the pause. There is one exception: if somebody sent an instruction while `save_price` itself was held, that call is cancelled and raises `SideEffectBlocked`, because the agent decided on it without knowing the instruction. Catch it, read the instructions and decide again. The example also reads them in a step of its own, right before the tool that matters.
+A pause takes effect before the next step; a call that is already running is not interrupted. After a resume, the step that was held runs first, and only then can the agent read what people wrote during the pause. There is one exception: if a pause holds `save_price` itself and there is an instruction that the agent hasn't read, that call is cancelled and raises `SideEffectBlocked`, because the agent decided on it without knowing the instruction. Catch it, read the instructions and decide again. The example also reads them in a step of its own, right before the tool that matters.
 
 A pause holds the agent for ten minutes at most (`max_pause_s`). Then it goes on, but tools with side effects stay blocked until somebody resumes the run. The same happens when Ghostwatch can't be reached for 30 seconds during a pause (`unreachable_s`). The details are in [docs/API.md](docs/API.md#run-control-in-the-sdk).
 

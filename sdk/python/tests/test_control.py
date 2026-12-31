@@ -775,7 +775,8 @@ def test_an_instruction_only_cancels_a_call_that_was_decided_without_it(live: St
     with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER) as run:
         live.command("instruct", "Sent before the pause.")
         pause()
-        assert held(tools.refund, resume) == "refunded"
+        with pytest.raises(gw.SideEffectBlocked):  # nobody can tell from outside that the agent hasn't read it
+            held(tools.refund, resume)
         pause()
         assert held(tools.lookup, ("instruct", "Be quick."), resume) == "found"  # it changes nothing
         assert run.instructions() == ["Sent before the pause.", "Be quick."]
@@ -807,6 +808,73 @@ def test_an_instruction_after_the_resume_leaves_the_held_call_alone(live: StubAp
             finally:
                 helper.join()
             assert wait_for(lambda: run.instructions() == ["Be friendlier."])
+
+
+def test_a_new_pause_holds_a_run_whose_last_pause_ran_out(live: StubApi, tools: Tools) -> None:
+    def body() -> None:
+        with gw.execution(controllable=True, max_pause_s=0.2, unreachable_s=FOREVER) as run:
+            live.command("pause")
+            polled(live)
+            with pytest.raises(gw.SideEffectBlocked):
+                tools.refund()
+            run._control.max_pause_s = FOREVER
+            live.command("pause")
+            polled(live)
+            tools.lookup()
+
+    agent = Agent(body)
+    assert seen(live, "control.paused", 2)
+    time.sleep(0.1)
+    assert tools.calls == []
+    live.command("resume")
+    agent.finish()
+    assert gw.flush() is True
+    assert control_events(live.events()) == ["paused", "pause_expired", "paused", "resumed"]
+
+
+def test_a_pause_right_after_a_resume_goes_on_holding(live: StubApi, tools: Tools) -> None:
+    def body() -> str:
+        with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER):
+            live.command("pause")
+            polled(live)
+            return tools.refund()
+
+    agent = Agent(body)
+    assert seen(live, "control.paused")
+    live.command("resume")
+    second = live.command("pause")
+    assert seen(live, "control.resumed")
+    time.sleep(0.1)
+    # The held thread may have woken up between the two commands. Otherwise it is held for the new pause.
+    if not tools.calls:
+        assert seen(live, "control.paused", 2)
+        assert of_type(live.events(), "control.paused")[1]["payload"]["intervention_id"] == second
+        time.sleep(0.05)
+        assert tools.calls == []
+    live.command("resume")
+    assert agent.finish() == "refunded"
+
+
+def test_a_pause_of_a_run_that_is_held_already_is_confirmed(live: StubApi, tools: Tools) -> None:
+    """Ghostwatch still showed the last pause as run out, so it let somebody pause again."""
+
+    def body() -> None:
+        with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER):
+            live.command("pause")
+            polled(live)
+            tools.refund()
+
+    agent = Agent(body)
+    assert seen(live, "control.paused")
+    second = live.command("pause")
+    assert seen(live, "control.paused", 2)
+    assert of_type(live.events(), "control.paused")[1]["payload"] == {
+        "intervention_id": second,
+        "before": {"step_type": "tool_call", "name": "refund"},
+    }
+    assert tools.calls == []
+    live.command("resume")
+    agent.finish()
 
 
 def test_an_unknown_command_is_skipped(live: StubApi, tools: Tools) -> None:

@@ -9,7 +9,7 @@ import type { ControlState, Intervention, InterventionAction, ParticipantRef, Ru
 export function allows(action: InterventionAction, state: ControlState): boolean {
   switch (action) {
     case "pause":
-      return state === "running";
+      return state === "running" || state === "resume_requested" || state === "pause_expired";
     case "resume":
       return state === "pause_requested" || state === "paused" || state === "pause_expired";
     case "instruct":
@@ -37,7 +37,7 @@ export function stateNote(control: RunControl): string | null {
       return control.held_before
         ? `Paused right before ${control.held_before.name}. Resuming runs it.${
             control.held_before.step_type === "tool_call"
-              ? " But if an instruction was sent during the pause, a tool with side effects is cancelled instead."
+              ? " But if there is an instruction the agent hasn't read, a tool with side effects is cancelled instead."
               : ""
           }`
         : "Paused. The agent is held at a checkpoint.";

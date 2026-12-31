@@ -1862,8 +1862,9 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
 
 - **When it takes effect:** a paused run is held before its next step, tool call or LLM call. A call that is already
   running is never interrupted. The call the run was held before is the first thing that happens after a resume.
-- **An instruction cancels the held call:** if somebody sends an instruction during the pause and then resumes, the
-  agent decided on that call without knowing the instruction. So if its tool may have side effects, it doesn't run and
+- **An unread instruction cancels the held call:** if there is an instruction that the agent hasn't read when somebody
+  resumes the run, the agent decided on that call without knowing it. It doesn't matter whether the instruction was
+  sent before or during the pause. So if the call's tool may have side effects, it doesn't run and
   raises `SideEffectBlocked` with the `reason` `instruction`. Read the instruction and decide again. Only the held call
   is cancelled: a call that the agent makes after that runs, whether it has read the instruction or not.
 - **When a pause cannot be resolved:** the hold ends after `max_pause_s` in total (default 600), or once Ghostwatch
@@ -1872,7 +1873,7 @@ with gw.execution(input={"task": "refunds"}, controllable=True) as run:
   `side_effects`. `reason` is then `max_pause`, `ghostwatch_unreachable`, or `execution_ended` if another thread ended the
   run in the meantime.
 - **When Ghostwatch comes back** and nobody has resumed the run, it is held again before its next call. A pause that
-  used up `max_pause_s` does not hold it again.
+  used up `max_pause_s` does not hold it again, but somebody can pause it anew.
 - A blocked tool is recorded as a failed step with error type `SideEffectBlocked`.
 - **Threads:** a tool that is called in another thread belongs to the run that is open. If several runs are open in the
   process, the SDK can't tell which one: it warns once, and the call is neither recorded nor held. Give the thread the
@@ -2133,7 +2134,7 @@ For whoever has control. `201` with the intervention, always in status `sent`.
 
 | Body field | Type | Notes |
 |---|---|---|
-| `action` | `pause`, `resume` or `instruct` | Required. `pause` needs a run that is `running`; `resume` one that is `pause_requested`, `paused` or `pause_expired`; `instruct` works in any state |
+| `action` | `pause`, `resume` or `instruct` | Required. `pause` needs a run that is `running`, `resume_requested` or `pause_expired`; `resume` one that is `pause_requested`, `paused` or `pause_expired`; `instruct` works in any state |
 | `text` | string | Required for `instruct` (1 to 2000 characters), not allowed otherwise |
 | `client_request_id` | string | Required, up to 100 characters. Sending the same one again returns the first intervention with `200` and does nothing else, so a retry is safe, also when somebody else has control by then |
 

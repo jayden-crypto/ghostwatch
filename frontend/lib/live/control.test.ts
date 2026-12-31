@@ -15,8 +15,8 @@ describe("allows", () => {
     running: { pause: true, resume: false },
     pause_requested: { pause: false, resume: true },
     paused: { pause: false, resume: true },
-    resume_requested: { pause: false, resume: false },
-    pause_expired: { pause: false, resume: true },
+    resume_requested: { pause: true, resume: false },
+    pause_expired: { pause: true, resume: true },
   };
   it.each(CONTROL_STATES)("follows the contract from %s", (state) => {
     expect(allows("pause", state)).toBe(table[state].pause);
@@ -50,7 +50,7 @@ describe("stateNote", () => {
   it("warns what resuming runs while paused before a step", () => {
     const paused = fixtures["control.get.paused"];
     expect(stateNote(paused)).toBe(
-      "Paused right before send_digest. Resuming runs it. But if an instruction was sent during the pause, a tool with side effects is cancelled instead.",
+      "Paused right before send_digest. Resuming runs it. But if there is an instruction the agent hasn't read, a tool with side effects is cancelled instead.",
     );
     expect(stateNote({ ...paused, held_before: { step_type: "llm_call", name: "decide" } })).toBe("Paused right before decide. Resuming runs it.");
     expect(stateNote({ ...paused, held_before: null })).toBe("Paused. The agent is held at a checkpoint.");

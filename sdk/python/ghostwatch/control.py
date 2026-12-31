@@ -12,11 +12,12 @@ Pause rule:
   tool that does not declare `side_effects`.
 - Only a resume lifts that block. Losing contact, a rejected poll or a recording that was given up
   on never does.
-- An instruction that arrives during a pause cancels the call that the pause holds, if it is one of a tool with side
-  effects: the agent decided on it without knowing the instruction. After the resume it raises SideEffectBlocked. Only
-  that call is cancelled. One that the agent makes after the resume, or after reading the instruction, runs.
+- An instruction that the agent hasn't read cancels the call that a pause holds, if it is one of a tool with side
+  effects: the agent decided on it without knowing the instruction. It doesn't matter whether the instruction came
+  before or during the pause. After the resume the call raises SideEffectBlocked. Only that call is cancelled. One that
+  the agent makes after the resume, or after reading the instruction, runs.
 - When Ghostwatch is back and nobody has resumed the run, it is held again at the next checkpoint.
-  A pause that used up `max_pause_s` does not hold the run again.
+  A pause that used up `max_pause_s` does not hold the run again, but a new pause does.
 
 Whether a run is still paused is decided here, from the commands received, and never from the state
 the server reports: that state follows this SDK's own events, which can arrive late after an outage.
@@ -37,14 +38,14 @@ MAX_POLL_INTERVAL = 5.0  # between polls that keep failing
 MAX_PAUSE = "max_pause"
 UNREACHABLE = "ghostwatch_unreachable"
 EXECUTION_ENDED = "execution_ended"  # another thread ended the run while this one was held
-INSTRUCTION = "instruction"  # the run was resumed, but an instruction arrived during the pause
+INSTRUCTION = "instruction"  # the run was resumed, but there is an instruction that the agent hadn't read
 
 
 class SideEffectBlocked(Exception):
     """A tool with side effects was not run, because of a pause. So nothing happened in the outside world.
 
-    `reason` is "instruction" if somebody sent an instruction while the call was held: read it with
-    `run.instructions()` and decide again. Otherwise nobody has resumed the run, and `reason` says why it is no longer
+    `reason` is "instruction" if there was an instruction that the agent had not read when it made the call: read it
+    with `run.instructions()` and decide again. Otherwise nobody has resumed the run, and `reason` says why it is no longer
     being held: "max_pause", "ghostwatch_unreachable" or "execution_ended".
     """
 
@@ -76,11 +77,11 @@ class ControlSession:
         self._last_contact = 0.0  # when a poll last succeeded
         self._pause_id: str | None = None  # the pause nobody has resumed yet
         self._held_since: float | None = None  # set while the run is being held
+        self._held_before: dict[str, str] = {}  # the step that opened the hold
         self._held_s = 0.0  # length of this pause's earlier holds
         self._expired: str | None = None  # why the unresolved pause no longer holds the run
         self._unread: list[tuple[str, str]] = []  # instructions the agent has not asked for yet
         self._instructed = 0  # how many instructions have arrived
-        self._instructed_before = 0  # how many of them before this pause
         self._instructed_by_resume = 0  # how many of them before the last resume
 
     # -- called from the agent's threads -------------------------------------------------------
@@ -95,16 +96,14 @@ class ControlSession:
         with self._changed:
             held = False
             # What the agent can have known when it decided on this call. What is unread, it doesn't know.
-            known = max(self._instructed_before, self._instructed - len(self._unread))
+            known = self._instructed - len(self._unread)
             while self._pause_id is not None and self._expired is None and not self._closed:
                 held = True
                 now = time.monotonic()
                 if self._held_since is None:
                     self._held_since = now
-                    self._emit(
-                        "control.paused",
-                        {"intervention_id": self._pause_id, "before": {"step_type": step_type, "name": name}},
-                    )
+                    self._held_before = {"step_type": step_type, "name": name}
+                    self._confirm_pause()
                 pause_limit = self._held_since + self.max_pause_s - self._held_s
                 contact_limit = self._last_contact + self.unreachable_s
                 if now >= pause_limit:
@@ -123,8 +122,8 @@ class ControlSession:
         message = f"{tool_name} was not run: "
         if reason == INSTRUCTION:
             message += (
-                "somebody sent an instruction while a pause held this call. Read it with run.instructions(), then "
-                "decide again."
+                "a pause held this call, and there is an instruction that the agent had not read. Read it with "
+                "run.instructions(), then decide again."
             )
         else:
             message += self._unresolved(reason)
@@ -205,10 +204,11 @@ class ControlSession:
 
     def _apply(self, action: str, intervention_id: str, text: str | None) -> None:
         if action == "pause":
-            # Confirmed by control.paused, once the agent is really held at a checkpoint.
-            if self._pause_id is None:
-                self._instructed_before = self._instructed
-            self._pause_id = intervention_id
+            # Confirmed by control.paused, once the agent is really held at a checkpoint. After a pause that ran out,
+            # this one holds the run again.
+            self._pause_id, self._expired, self._held_s = intervention_id, None, 0.0
+            if self._held_since is not None:
+                self._confirm_pause()  # it is held already: Ghostwatch hadn't heard of that yet
         elif action == "resume":
             paused_ms = self._end_hold()
             self._pause_id, self._expired, self._held_s = None, None, 0.0
@@ -218,6 +218,9 @@ class ControlSession:
             self._unread.append((intervention_id, text or ""))
             self._instructed += 1
             self._emit("control.instruction_received", {"intervention_id": intervention_id})
+
+    def _confirm_pause(self) -> None:
+        self._emit("control.paused", {"intervention_id": self._pause_id, "before": self._held_before})
 
     def _expire(self, reason: str) -> None:
         self._expired = reason

@@ -202,7 +202,7 @@ def test_the_whole_cycle_is_recorded(run: Run) -> None:
 @pytest.mark.parametrize(
     ("action", "allowed_from", "after"),
     [
-        ("pause", {"running"}, "pause_requested"),
+        ("pause", {"running", "resume_requested", "pause_expired"}, "pause_requested"),
         ("resume", {"pause_requested", "paused", "pause_expired"}, "resume_requested"),
         ("instruct", set(STATES), None),
     ],
@@ -341,6 +341,33 @@ def test_a_late_event_does_not_hide_a_requested_resume(run: Run, name: str) -> N
     assert refused(run.ask, "resume") == (409, "invalid_control_transition")
     run.send(ev.control(3, "resumed", 300, intervention_id=resume.id, paused_ms=0))
     assert run.control.state == "running"
+
+
+def test_a_pause_after_an_unconfirmed_resume_is_not_hidden_by_it(run: Run) -> None:
+    """Somebody resumed, saw something wrong, and paused again before the agent had answered."""
+    first = run.ask("pause")
+    run.send(ev.control_paused(1, first.id, 100))
+    resume = run.ask("resume")
+    second = run.ask("pause")
+    assert run.control.state == "pause_requested"
+    run.send(ev.control(2, "resumed", 200, intervention_id=resume.id, paused_ms=100))
+    assert (run.control.state, run.control.paused_ms) == ("pause_requested", 100)
+    run.send(ev.control_paused(3, second.id, 210))
+    assert run.control.state == "paused"
+    assert [row.status for row in run.trail] == ["confirmed"] * 3
+
+
+def test_an_expired_pause_can_be_paused_anew(run: Run) -> None:
+    first = run.ask("pause")
+    expired = {"intervention_id": first.id, "reason": "max_pause", "paused_ms": 900}
+    run.send(ev.control_paused(1, first.id, 100), ev.control(2, "pause_expired", 1000, **expired))
+    second = run.ask("pause")
+    assert (second.control_state_before, second.control_state_after) == ("pause_expired", "pause_requested")
+    run.send(ev.control_paused(3, second.id, 1200))
+    assert run.control.state == "paused"
+    resume = run.ask("resume")
+    run.send(ev.control(4, "resumed", 1500, intervention_id=resume.id, paused_ms=300))
+    assert (run.control.state, run.control.paused_ms) == ("running", 1200)
 
 
 def test_an_expired_pause_can_hold_again_and_is_not_cancelled_by_its_resume(run: Run) -> None:
