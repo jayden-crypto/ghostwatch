@@ -113,6 +113,7 @@ class Transport:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._flushes: list[_Flush] = []
+        self._sending: _RunState | None = None
         self._lost = False  # events were dropped since the last flush ended
         self._thread: threading.Thread | None = None
         self._urlopen = urllib.request.urlopen
@@ -125,6 +126,7 @@ class Transport:
     def start_over_in_child(self) -> None:
         """This process is a fork. The parent sends what was waiting, and its sender may have held the locks."""
         self._states, self._by_run, self._flushes = [], {}, []
+        self._sending = None
         self._buffer_lock, self._drain_lock = threading.Lock(), threading.Lock()
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread = None
@@ -207,7 +209,9 @@ class Transport:
         """Caller holds the buffer lock."""
         if sum(len(state.pending) for state in self._states) <= MAX_PENDING:
             return
-        oldest = next((state for state in self._states if state.closed and state.pending), None)
+        # Not the one being sent: it may just have been created, and without its events it would seem to hang.
+        candidates = (s for s in self._states if s.closed and s.pending and s is not self._sending)
+        oldest = next(candidates, None)
         if oldest is not None:
             self._give_up(oldest, f"more than {MAX_PENDING} events are waiting to be sent")
 
@@ -305,8 +309,18 @@ class Transport:
             if deadline is not None and time.monotonic() >= deadline:
                 break
             waiting = state.pending or (state.create_now and state.run.id is None)
-            is_due = waiting and not state.dead and (force or time.monotonic() >= state.next_attempt)
-            if is_due and not self._send_run(state, deadline):
+            if not waiting or not (force or time.monotonic() >= state.next_attempt):
+                continue
+            with self._buffer_lock:
+                if state.dead:
+                    continue
+                self._sending = state
+            try:
+                reachable = self._send_run(state, deadline)
+            finally:
+                with self._buffer_lock:
+                    self._sending = None
+            if not reachable:
                 break
         with self._buffer_lock:
             finished = [state for state in self._states if state.closed and not state.pending]
