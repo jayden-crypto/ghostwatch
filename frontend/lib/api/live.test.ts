@@ -92,6 +92,12 @@ describe("live adapter", () => {
     expect(await failure(notJson.health())).toMatchObject({ code: "invalid_response", status: 502 });
   });
 
+  it("takes a health check without a database as an answer, not as a failure", async () => {
+    const health = { status: "ok", version: "0.1.0", database: "error", llm_provider: "rule_based", llm_configured: true, llm_model: null };
+    const error = { code: "database_unavailable", message: "No database.", details: health };
+    expect(await createLiveApi(BASE, async () => json(503, { error })).health()).toEqual(health);
+  });
+
   it("reports an unreachable backend as network_error and names the address", async () => {
     const api = createLiveApi(BASE, async () => {
       throw new TypeError("Failed to fetch");

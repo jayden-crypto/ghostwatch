@@ -153,7 +153,7 @@ export function SettingsView({ mode, baseUrl }: { mode: ApiMode; baseUrl: string
             <Loading />
           ) : (
             <dl>
-              <Field label="API" note="GET /health answered. It answers whenever the backend process is up.">
+              <Field label="API" note="GET /health answered.">
                 <State tone="ok">Reachable</State>
               </Field>
               <Field label="Version">
