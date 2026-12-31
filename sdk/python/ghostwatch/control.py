@@ -40,6 +40,7 @@ ASYNC_INTERVAL = 0.05  # how often a held async call looks whether it may go on
 MAX_PAUSE = "max_pause"
 UNREACHABLE = "ghostwatch_unreachable"
 EXECUTION_ENDED = "execution_ended"  # another thread ended the run while this one was held
+NO_CONTACT = "no_contact"  # nobody paused the run as far as it knows, but it couldn't have heard of it
 INSTRUCTION = "instruction"  # the run was resumed, but there is an instruction that the agent hadn't read
 
 
@@ -47,7 +48,8 @@ class SideEffectBlocked(Exception):
     """A tool with side effects was not run, because of a pause. So nothing happened in the outside world.
 
     `reason` is "instruction" if there was an instruction that the agent had not read when it made the call: read it
-    with `run.instructions()` and decide again. Otherwise nobody has resumed the run, and `reason` says why it is no longer
+    with `run.instructions()` and decide again. It is "no_contact" if the run was started with `require_contact=True` and
+    Ghostwatch can't be reached. Otherwise nobody has resumed the run, and `reason` says why it is no longer
     being held: "max_pause", "ghostwatch_unreachable" or "execution_ended".
     """
 
@@ -68,15 +70,18 @@ class SideEffectBlocked(Exception):
 class ControlSession:
     """The control state of one run, shared by the polling thread and the agent's threads."""
 
-    def __init__(self, run: Any, *, max_pause_s: float, unreachable_s: float) -> None:
+    def __init__(
+        self, run: Any, *, max_pause_s: float, unreachable_s: float, require_contact: bool = False
+    ) -> None:
         self.max_pause_s = max_pause_s
         self.unreachable_s = unreachable_s
+        self.require_contact = require_contact
         self._run = run
         self._changed = threading.Condition()  # guards everything below
         self._stop = threading.Event()
         self._closed = False
         self._last_ordinal = 0
-        self._last_contact = 0.0  # when a poll last succeeded
+        self._last_contact = time.monotonic()  # when a poll last succeeded, or the start
         self._pause_id: str | None = None  # the pause nobody has resumed yet
         self._held_since: float | None = None  # set while the run is being held
         self._held_before: dict[str, str] = {}  # the step that opened the hold
@@ -139,6 +144,8 @@ class ControlSession:
     def _verdict(self, held: bool, known: int) -> str | None:
         """Caller holds the lock."""
         if self._pause_id is None:
+            if self.require_contact and time.monotonic() >= self._last_contact + self.unreachable_s:
+                return NO_CONTACT
             # One that came after the resume is too late: whoever resumed was told that the call goes ahead.
             return INSTRUCTION if held and self._instructed_by_resume > known else None
         return self._expired or EXECUTION_ENDED
@@ -149,6 +156,11 @@ class ControlSession:
             message += (
                 "a pause held this call, and there is an instruction that the agent had not read. Read it with "
                 "run.instructions(), then decide again."
+            )
+        elif reason == NO_CONTACT:
+            message += (
+                f"Ghostwatch has been unreachable for {self.unreachable_s:g} s, so nobody could have paused this run, and "
+                "it was started with require_contact=True."
             )
         else:
             message += self._unresolved(reason)

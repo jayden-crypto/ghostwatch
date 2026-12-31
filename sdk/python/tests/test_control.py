@@ -282,6 +282,23 @@ def test_a_pause_that_is_lost_blocks_tools_called_from_a_pool(live: StubApi, too
     assert control_events(live.events()) == ["paused", "pause_expired"]
 
 
+def test_a_run_that_requires_contact_does_nothing_outside_without_it(live: StubApi, tools: Tools) -> None:
+    with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=0.3, require_contact=True) as run:
+        polled(live)
+        assert tools.refund() == "refunded"
+        live.outage = 503
+        time.sleep(0.5)
+        assert tools.lookup() == "found"
+        with pytest.raises(gw.SideEffectBlocked, match="unreachable") as blocked:
+            tools.refund()
+        assert blocked.value.reason == "no_contact"
+        live.outage = None
+        polled(live)
+        assert tools.refund() == "refunded"
+        assert run.id is not None
+    assert tools.calls == ["refund", "lookup", "refund"]
+
+
 def test_a_paused_async_tool_leaves_the_event_loop_free(live: StubApi) -> None:
     ran = []
 

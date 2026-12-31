@@ -369,6 +369,7 @@ class Execution:
         controllable: bool = False,
         max_pause_s: float = 600.0,
         unreachable_s: float = 30.0,
+        require_contact: bool = False,
     ) -> None:
         if not (max_pause_s > 0 and unreachable_s > 0):
             raise ValueError("max_pause_s and unreachable_s must be positive")
@@ -381,7 +382,11 @@ class Execution:
         self.replay_id = replay_id
         self.replay: ReplaySession | None = None  # set when this execution is the run of a replay
         self.controllable = controllable
-        self._limits = {"max_pause_s": max_pause_s, "unreachable_s": unreachable_s}
+        self._limits = {
+            "max_pause_s": max_pause_s,
+            "unreachable_s": unreachable_s,
+            "require_contact": require_contact,
+        }
         self._control: ControlSession | None = None
         self.output: Any = None
         self._sdk = sdk

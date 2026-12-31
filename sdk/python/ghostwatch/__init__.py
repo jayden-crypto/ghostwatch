@@ -200,6 +200,7 @@ def execution(
     controllable: bool = False,
     max_pause_s: float = 600.0,
     unreachable_s: float = 30.0,
+    require_contact: bool = False,
 ) -> Execution:
     """Start recording one run: `with ghostwatch.execution(input=...) as run:`.
 
@@ -215,6 +216,9 @@ def execution(
     paused agent waits for a Ghostwatch it cannot reach. After either limit the agent goes on, and
     tools with side effects raise SideEffectBlocked until someone resumes the run. A replay is never
     controllable.
+    An agent that can't reach Ghostwatch can't hear of a pause either, and normally goes on. With
+    `require_contact=True` its tools with side effects raise SideEffectBlocked instead, once it has had no contact
+    for `unreachable_s`, until it is back in contact.
     """
     if not _sdk.initialised:
         _sdk.warn_once("execution() used before init(); the agent runs normally but nothing is recorded")
@@ -228,6 +232,7 @@ def execution(
         controllable=controllable,
         max_pause_s=max_pause_s,
         unreachable_s=unreachable_s,
+        require_contact=require_contact,
     )
 
 
