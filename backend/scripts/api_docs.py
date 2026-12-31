@@ -542,7 +542,7 @@ the evidence everything else is derived from.
 
 ### `POST /executions/{execution_id}/events` 🔑
 
-Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (starts at 1, increases per execution),
+Body: `{"events": [...]}` with 1 to 500 events. Each event has `seq` (1, 2, 3 and so on in each execution),
 `type`, `timestamp` and a `payload` whose shape depends on the type.
 
 - Events are applied in `seq` order, whatever their order in the batch.
@@ -648,7 +648,8 @@ Ten deterministic rules run when an execution ends: `duration_spike`, `token_spi
 - `repeated_step` counts steps with the same `type`, `name`, `tool_name` and `input`. The count starts again at every tool
   call the execution has not made before. An input that was not recorded or was truncated never counts. A tool that is
   meant to be called again with the same arguments, such as one that asks whether a job is done, can be declared with
-  `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out.
+  `@gw.tool(may_repeat=True)`: its steps carry `metadata.may_repeat: true` and are left out. The severity is `high`, or
+  `low` if the last call of a tool answered something new: then the agent was probably waiting, not stuck.
 - A call that a pause blocked (error type `SideEffectBlocked`) is a failed step in the trace, but its tool never ran. So
   `repeated_tool_failure`, `excessive_retries` and `repeated_step` leave it out.
 - The baseline is the agent's last 20 completed executions that are not replays, that nobody has intervened in, and that
@@ -708,7 +709,8 @@ A report separates three things:
 
 - **Facts** are produced by code from stored data. Each has evidence pointing at the step, execution, anomaly
   or intervention it came from, with excerpts copied verbatim.
-- **Hypotheses** must cite facts. Hypotheses from a deterministic signature have confidence `high`. With
+- **Hypotheses** must cite facts. Hypotheses from a deterministic signature have confidence `high`, or `low` if events of
+  the run are missing. With
   `LLM_PROVIDER=fable`, the model may add more; any that cites a fact or step that does not exist is dropped
   and noted under `evidence_gaps`.
 - **`root_cause.status`** is `confirmed` only when a deterministic signature matched
@@ -718,6 +720,12 @@ A report separates three things:
   is `no_problem_found` if the run completed, all of its steps completed and no anomaly was raised on it, and
   `insufficient_evidence` otherwise. `no_problem_found` is about the record. Ghostwatch doesn't check whether the
   agent's result is right.
+- Two signatures blame an earlier tool call: `missing_key_in_upstream_output`, and `tool_http_error` if a later step
+  failed. They only match if the record links the two: the failing step's `input` holds the tool's output or the list of its
+  keys, or (for `tool_http_error`) its error names the same HTTP status.
+- **Missing events.** `seq` counts up by one, so a number that never arrived is an event that got lost. Then nothing is
+  `confirmed` and nothing is `no_problem_found`: the root cause is `insufficient_evidence`, and `evidence_gaps` says how
+  many events are missing.
 - **`failing_step_id`** of a failed run is the step whose error ended it. It is null if no step can be blamed: the last
   step that failed did so with another error, and the agent went on after it. No signature about that step matches then.
 - **`stuck_in_loop`** means that a run failed or timed out while it was still repeating a step: the same input at least
@@ -832,7 +840,9 @@ nothing to compare. If the run starts after all, the replay is `claimed` again.
 
 `step_diffs` aligns the two runs by step `ordinal` and name. `change` is `unchanged`, `status_changed`,
 `output_changed`, `added` (only in the replay) or `removed` (only in the original). `replay_source` repeats the
-replay step's `metadata.replay_source`, and is `null` for a `removed` step.
+replay step's `metadata.replay_source`, and is `null` for a `removed` step. `input_changed` says whether the replay
+called the step with another input. That matters most if it is `recorded`: then the answer belongs to the **old** input.
+It is `null` if only one of the runs has the step, or an input was too large to be stored in full.
 
 This is the schema-change failure replayed in the sandbox after the parser was fixed: `web_search` was served
 from the recording, and `summarize`, which the original run never reached, ran for real.

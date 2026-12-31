@@ -52,7 +52,7 @@ def schema_change_events() -> tuple[list[dict], str, str]:
             input={"query": "q"},
         ),
         ev.step_completed(2, search, 400, output={"data": [{"title": "t"}], "meta": {"total": 1}}),
-        ev.step_started(3, parse, 410, name="parse_results"),
+        ev.step_started(3, parse, 410, name="parse_results", input={"response_keys": ["data", "meta"]}),
         ev.step_failed(4, parse, 420),
         ev.execution_failed(5, 430),
     ]

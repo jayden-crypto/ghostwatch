@@ -5,14 +5,22 @@ checkable failure pattern or returns None. A match names the facts that satisfy 
 """
 
 import ast
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from app.models import Step
 from app.services.anomaly.blocked import is_blocked
 from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
 from app.services.investigation.context import InvestigationContext
-from app.services.investigation.facts import MAX_EVIDENCE_PER_FACT, FactSet, error_text, step_label
+from app.services.investigation.facts import (
+    MAX_EVIDENCE_PER_FACT,
+    FactSet,
+    error_text,
+    http_status_in,
+    step_label,
+)
 
 
 @dataclass(frozen=True)
@@ -42,8 +50,36 @@ def _nearest_tool_output_before(context: InvestigationContext, step: Step) -> St
     return earlier[-1] if earlier else None
 
 
+def _was_given(step: Step, output: Any) -> bool:
+    """Whether the step's recorded input holds that output, or the list of its keys.
+
+    Without that, two steps that follow each other may have nothing to do with each other.
+    """
+    if not output:
+        return False
+    keys = sorted(output) if isinstance(output, dict) else None
+    waiting = [step.input]
+    while waiting:
+        value = waiting.pop()
+        if value == output:
+            return True
+        if isinstance(value, dict):
+            waiting.extend(value.values())
+        elif isinstance(value, list):
+            if keys and all(isinstance(item, str) for item in value) and sorted(value) == keys:
+                return True
+            waiting.extend(value)
+    return False
+
+
+def _is_from_the_environment(error: dict[str, Any]) -> bool:
+    """os.environ["X"] raises a KeyError, too, but inside Python's own os module."""
+    frames = re.findall(r'^ *File "([^"]+)", line', error.get("stacktrace") or "", re.MULTILINE)
+    return bool(frames) and (frames[-1] == "<frozen os>" or frames[-1].replace("\\", "/").endswith("/os.py"))
+
+
 def missing_key_in_upstream_output(context: InvestigationContext, facts: FactSet) -> SignatureMatch | None:
-    """The failing step raised KeyError(k), and the nearest preceding tool output has no key k."""
+    """The failing step was given the nearest preceding tool output, which has no key k, and raised KeyError(k)."""
     step = facts.failing_step
     if step is None or step.status != "failed" or step.error.get("type") != "KeyError":
         return None
@@ -53,6 +89,8 @@ def missing_key_in_upstream_output(context: InvestigationContext, facts: FactSet
         return None
     if upstream.output.get("_truncated") is True or key in upstream.output:
         return None  # a truncated output cannot prove the key is absent
+    if not _was_given(step, upstream.output) or _is_from_the_environment(step.error):
+        return None
     keys = ", ".join(sorted(upstream.output)) or "(none)"
     return SignatureMatch(
         signature="missing_key_in_upstream_output",
@@ -62,9 +100,9 @@ def missing_key_in_upstream_output(context: InvestigationContext, facts: FactSet
         ),
         reasoning=(
             f"Signature missing_key_in_upstream_output: the failing step raised KeyError for {key!r} and the "
-            f"output of the last completed tool call before it has no key {key!r}. Both conditions are read directly from the "
-            "recorded step error and the recorded tool output. They do not show that the step read this output, "
-            "or whether the output ever had the key."
+            f"output of the last completed tool call before it has no key {key!r}. The failing step's recorded "
+            "input shows that it was given this output. All of it is read directly from the recorded steps. It "
+            "does not show whether the output ever had the key."
         ),
         supporting_fact_ids=facts.cite("failing_step", f"output:{upstream.id}"),
         step_ids=[upstream.id, step.id],
@@ -120,7 +158,8 @@ def tool_http_error(context: InvestigationContext, facts: FactSet) -> SignatureM
     """The last tool call up to the failing step reported an HTTP status >= 400, and the execution failed.
 
     Only the most recent tool call counts: an HTTP error that a later attempt recovered from is not
-    what a subsequent, unrelated failure should be blamed on.
+    what a subsequent, unrelated failure should be blamed on. If a later step failed, the record has to link the
+    two: its error names the same status, or it was given the tool's output.
     """
     failing = facts.failing_step
     if failing is None or failing.status != "failed" or context.execution.status != "failed":
@@ -130,6 +169,12 @@ def tool_http_error(context: InvestigationContext, facts: FactSet) -> SignatureM
         return None
     tool_step = tool_steps[-1]
     status = facts.http_statuses[tool_step.id]
+    if (
+        tool_step is not failing
+        and http_status_in(failing.error or {}) != status
+        and not _was_given(failing, tool_step.output)
+    ):
+        return None
     if tool_step is failing:
         statement = f"{step_label(tool_step)} (tool {tool_step.tool_name}) failed with HTTP status {status}."
     else:
@@ -142,7 +187,8 @@ def tool_http_error(context: InvestigationContext, facts: FactSet) -> SignatureM
         statement=statement,
         reasoning=(
             "Signature tool_http_error: the last tool call up to the failing step recorded an HTTP status of "
-            "400 or above in its output or error, and that step or a step after it failed the execution."
+            "400 or above in its output or error, and that step failed the execution, or a later one did that "
+            "names the same status in its error or was given the tool's output."
         ),
         supporting_fact_ids=facts.cite(f"http:{tool_step.id}", "failing_step"),
         step_ids=list(dict.fromkeys([tool_step.id, failing.id])),

@@ -16,7 +16,7 @@ from app.services.anomaly.baseline import (
 )
 from app.services.anomaly.repeats import Repeat, load_repeat_at_end
 from app.services.anomaly.thresholds import REPEATED_STEP_LIMIT
-from app.services.late_events import LateReport, load_late_report
+from app.services.late_events import LateReport, count_missing_events, load_late_report
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class InvestigationContext:
     interventions: Sequence[tuple[Intervention, str]] = ()
     loop: Repeat | None = None  # what the run was still repeating when it failed or timed out
     late: LateReport | None = None  # what the agent sent after the sweeper had timed the run out
+    missing_events: int = 0  # that never arrived, although later ones did
 
 
 def _load_loop(session: Session, execution: Execution, late: LateReport | None) -> Repeat | None:
@@ -42,7 +43,9 @@ def _load_loop(session: Session, execution: Execution, late: LateReport | None) 
         started_late=late.started if late else (),
         ended_late=late.ended if late else (),
     )
-    return repeat if repeat is not None and repeat.count >= REPEATED_STEP_LIMIT else None
+    if repeat is None or repeat.count < REPEATED_STEP_LIMIT or repeat.last_answer_is_new:
+        return None  # it may well have been asking how far something is
+    return repeat
 
 
 def load_context(session: Session, execution: Execution) -> InvestigationContext:
@@ -69,4 +72,5 @@ def load_context(session: Session, execution: Execution) -> InvestigationContext
         ).all(),
         loop=_load_loop(session, execution, late),
         late=late,
+        missing_events=count_missing_events(session, execution.id),
     )

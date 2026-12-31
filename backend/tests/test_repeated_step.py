@@ -185,6 +185,39 @@ def test_steps_that_never_count(db_session: Session, input_: object, values: dic
     assert load_repeat(db_session, run.id) is None
 
 
+@pytest.mark.parametrize(
+    ("outputs", "severity"),
+    [
+        (["pending"] * 12, "high"),  # nobody can tell this from a loop
+        (["pending"] * 11 + ["done"], "low"),
+        (list(range(12)), "low"),
+        (["sent"] + ["sent already"] * 11, "high"),
+        (["a", "b"] * 6, "high"),
+        ([None] * 12, "high"),
+    ],
+)
+def test_a_tool_whose_last_answer_is_new_was_probably_polled(
+    db_session: Session, outputs: list, severity: str
+) -> None:
+    run = make_execution(db_session, make_agent(db_session), started_at=T0)
+    for output in outputs:
+        tool_steps(db_session, run, {"job": 1}, output=output)
+    (created,) = evaluate_running(db_session, run.id)
+    assert (created.type, created.severity) == ("repeated_step", severity)
+    assert ("waiting for something" in created.explanation) == (severity == "low")
+
+
+def test_a_poll_that_ends_well_takes_the_alarm_back(db_session: Session) -> None:
+    run = make_execution(db_session, make_agent(db_session), started_at=T0)
+    tool_steps(db_session, run, *[{"job": 1}] * 11, output="pending")
+    (created,) = evaluate_running(db_session, run.id)
+    assert created.severity == "high"
+    tool_steps(db_session, run, {"job": 1}, output="done")
+    run.status, run.ended_at, run.duration_ms = "completed", T0, 900
+    evaluate(db_session, run)
+    assert created.severity == "low"
+
+
 # while the execution is running
 
 

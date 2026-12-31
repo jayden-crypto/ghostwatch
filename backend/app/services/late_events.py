@@ -11,7 +11,7 @@ one higher. That way the log stays in order, and whoever has read up to the time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import Row, inspect, select
+from sqlalchemy import Row, func, inspect, select
 from sqlalchemy.orm import Session
 
 from app.models import Event, Execution, Step
@@ -47,6 +47,14 @@ def agent_has_ended(session: Session, execution_id: str, timeout_seq: int) -> bo
         Event.execution_id == execution_id, Event.seq > timeout_seq, Event.type.in_(AGENTS_OWN_END)
     )
     return session.scalar(end.limit(1)) is not None
+
+
+def count_missing_events(session: Session, execution_id: str) -> int:
+    """How many events before the run's last one never arrived. An agent numbers them 1, 2, 3 and so on."""
+    last, stored = session.execute(
+        select(func.max(Event.seq), func.count()).where(Event.execution_id == execution_id)
+    ).one()
+    return (last or 0) - stored
 
 
 @dataclass(frozen=True)

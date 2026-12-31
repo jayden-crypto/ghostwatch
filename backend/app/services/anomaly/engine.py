@@ -86,6 +86,7 @@ def _load_rule_input(session: Session, execution: Execution, stale: StaleInfo | 
             ended_late=late.ended if late else (),
         ),
         older_tools=_load_older_tools(session, execution, steps, baseline),
+        missing_events=late_events.count_missing_events(session, execution.id),
     )
 
 
@@ -253,8 +254,9 @@ def _store(session: Session, execution: Execution, drafts: Iterable[AnomalyDraft
     """One anomaly per execution and type. Returns the new ones.
 
     A finding that already has an anomaly updates it, and leaves its id and `detected_at` as they are. But it
-    never makes it weaker: if the baseline has changed since, the anomaly keeps what it was raised with. If it
-    gets more severe, it is open again: whoever has seen it, has not seen this.
+    never makes it weaker: if the baseline has changed since, the anomaly keeps what it was raised with. The
+    exception is a repeated step, because only its last answer tells a wait from a loop. If a finding gets more
+    severe, it is open again: whoever has seen it, has not seen this.
     """
     rank = thresholds.SEVERITY_RANK
     existing = {
@@ -275,7 +277,7 @@ def _store(session: Session, execution: Execution, drafts: Iterable[AnomalyDraft
         if (earlier := existing.get(draft.type)) is not None:
             if rank[draft.severity] > rank[earlier.severity]:
                 earlier.status = "open"
-            if rank[draft.severity] >= rank[earlier.severity]:
+            if rank[draft.severity] >= rank[earlier.severity] or draft.type == "repeated_step":
                 for name, value in found.items():
                     setattr(earlier, name, value)
             continue

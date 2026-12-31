@@ -70,6 +70,7 @@ class RuleInput:
     uncounted: UncountedTime = NOTHING_UNCOUNTED
     repeat: Repeat | None = None
     older_tools: frozenset[str] = frozenset()  # not in the baseline, but used by an earlier normal run
+    missing_events: int = 0  # that never arrived, although later ones did
     so_far: SoFar | None = None  # only for a run that is still going
 
     @property
@@ -484,6 +485,12 @@ def ghost_completion(rule_input: RuleInput) -> AnomalyDraft | None:
             f"The execution reported status completed, but {'; '.join(reasons)}. Rule fires when a completed "
             "execution has a step still running, an expected step (config.expected_steps) with no completed "
             "step, or no steps at all."
+            + (
+                f" {_plural(rule_input.missing_events, 'event')} of this run never arrived, so what is missing here "
+                "may have happened all the same."
+                if rule_input.missing_events
+                else ""
+            )
         ),
         evidence=evidence[: t.MAX_EVIDENCE_ITEMS],
         about=frozenset(
@@ -658,14 +665,23 @@ def repeated_step(rule_input: RuleInput) -> AnomalyDraft | None:
     if repeat is None or repeat.count < t.REPEATED_STEP_LIMIT:
         return None
     title = f"{repeat.name} repeated {repeat.count} times with the same input"
+    # Then the agent was more likely asking how far a job is than stuck.
+    got_on = repeat.last_answer_is_new and len(repeat.looping) <= 1
     return AnomalyDraft(
         type="repeated_step",
-        severity="high",
+        severity="low" if got_on else "high",
         title=title if len(title) <= 80 else f"One step repeated {repeat.count} times with the same input",
         explanation=(
             f"Step {repeat.name} ran {repeat.count} times with the same input, from step "
             f"{repeat.first_ordinal} to step {repeat.last_ordinal}, and the run made no new tool call in "
-            f"between. Rule fires at {t.REPEATED_STEP_LIMIT} or more. Tools declared with may_repeat and "
+            f"between. "
+            + (
+                "The last output differs from all before it, so the agent may well have been waiting for "
+                "something. That makes the severity low. "
+                if got_on
+                else ""
+            )
+            + f"Rule fires at {t.REPEATED_STEP_LIMIT} or more. Tools declared with may_repeat and "
             "calls blocked by a pause are not counted."
             + _others("Other steps repeated that often", sorted(repeat.looping - {repeat.name}))
         ),

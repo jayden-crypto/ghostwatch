@@ -33,6 +33,7 @@ NO_ROOT_CAUSE = (
     "No deterministic signature matched this execution and no supported hypothesis is available, so the "
     "recorded evidence is not sufficient to name a root cause."
 )
+INCOMPLETE = "The record of this run is incomplete, so nothing in it can confirm a root cause, or that there was no problem."
 NO_PROBLEM = (
     "The run completed, none of its steps failed and no anomaly was raised on it. "
     "Ghostwatch does not check whether the result itself is right."
@@ -55,6 +56,7 @@ def _nothing_wrong(context: InvestigationContext) -> bool:
     return (
         context.execution.status == "completed"
         and not context.anomalies
+        and not context.missing_events
         and all(step.status == "completed" for step in context.steps)
     )
 
@@ -76,16 +78,18 @@ def _summary(context: InvestigationContext, facts: FactSet, root_status: str, si
         "confirmed": f"The root cause is confirmed by the deterministic signature {signature}.",
         "probable": "The root cause given is a hypothesis; it is not confirmed.",
         "insufficient_evidence": "The recorded evidence is not sufficient to determine a root cause.",
-        "no_problem_found": "The recorded evidence shows no problem.",
+        "no_problem_found": "Ghostwatch found no problem in the recorded steps. It does not check the result itself.",
     }[root_status]
     return f"{what} {verdict}"
 
 
-def _from_signature(match: SignatureMatch, number: int) -> tuple[dict[str, Any], dict[str, Any]]:
+def _from_signature(
+    match: SignatureMatch, number: int, confidence: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
     hypothesis = {
         "id": f"H{number}",
         "statement": match.statement,
-        "confidence": "high",
+        "confidence": confidence,
         "reasoning": match.reasoning,
         "supporting_fact_ids": match.supporting_fact_ids,
         "contradicting_fact_ids": [],
@@ -103,7 +107,8 @@ def build_report(
     hypotheses: list[dict[str, Any]] = []
     recommendations: list[dict[str, Any]] = []
     for match in matches:
-        hypothesis, recommendation = _from_signature(match, len(hypotheses) + 1)
+        confidence = "low" if context.missing_events else "high"
+        hypothesis, recommendation = _from_signature(match, len(hypotheses) + 1, confidence)
         hypotheses.append(hypothesis)
         recommendations.append(recommendation)
     step_ids = [step_id for match in matches for step_id in match.step_ids]
@@ -113,7 +118,12 @@ def build_report(
     if unavailable is not None:
         gaps.append(f"No LLM hypotheses: {unavailable}. This report contains deterministic findings only.")
     elif provider.name != "rule_based":
-        confirmed = [{"signature": match.signature, "statement": match.statement} for match in matches]
+        # With events missing, what looks like a signature may only be a hole in the record.
+        confirmed = [
+            {"signature": match.signature, "statement": match.statement}
+            for match in matches
+            if not context.missing_events
+        ]
         try:
             result = provider.investigate(facts.facts, build_digest(context), confirmed)
         except ProviderError as exc:
@@ -141,7 +151,7 @@ def build_report(
                 checked.root_hypothesis_id,
             )
 
-    if matches:
+    if matches and not context.missing_events:
         root_cause = {
             "status": "confirmed",
             "statement": matches[0].statement,
@@ -160,7 +170,7 @@ def build_report(
         fine = not hypotheses and _nothing_wrong(context)
         root_cause = {
             "status": "no_problem_found" if fine else "insufficient_evidence",
-            "statement": NO_PROBLEM if fine else NO_ROOT_CAUSE,
+            "statement": NO_PROBLEM if fine else INCOMPLETE if context.missing_events else NO_ROOT_CAUSE,
             "hypothesis_id": None,
             "signature": None,
         }
