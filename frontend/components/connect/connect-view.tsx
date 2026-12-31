@@ -34,7 +34,7 @@ with gw.execution(input={"items": items}, controllable=True) as run:
         try:
             save_price(item, price)
         except gw.SideEffectBlocked as blocked:
-            ...  # the run was paused and nobody resumed it, so this call did not happen; blocked.reason says more`;
+            ...  # this call did not happen: a pause held it and there was an unread instruction, or nobody resumed; see blocked.reason`;
 
 const NOT_BUILT = [
   { name: "Claude Code hooks", allows: "Watch and control", says: "For agents that run in Claude Code: held before each tool call." },

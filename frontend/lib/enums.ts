@@ -338,6 +338,14 @@ export const CONTROL_STATE: Record<ControlState, EnumMeta> = {
   pause_expired: { label: "Pause expired", icon: TimerOff, tone: "timed-out" },
 };
 
+/** Instead of the state of a run whose agent has gone silent: that state is only the last one it reported. */
+export const NO_CONTACT: EnumMeta = {
+  label: "No contact",
+  icon: Unplug,
+  tone: "timed-out",
+  hint: "The agent has stopped asking Ghostwatch for requests. It may have been killed, or its connection is down.",
+};
+
 export const INTERVENTION_ACTION: Record<InterventionAction, EnumMeta> = {
   pause: { label: "Pause", icon: Pause, tone: "fg" },
   resume: { label: "Resume", icon: Play, tone: "fg" },

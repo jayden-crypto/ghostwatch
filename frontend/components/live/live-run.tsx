@@ -28,7 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 
 import { AuditTimeline } from "@/components/control/audit-timeline";
 import { PersonName } from "@/components/control/person-name";
-import { ControlStateBadge, StatusBadge } from "@/components/data/badges";
+import { ControlStateBadge, NoContactBadge, StatusBadge } from "@/components/data/badges";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorState } from "@/components/data/states";
 import { Duration } from "@/components/data/values";
@@ -206,6 +206,7 @@ export function LiveRun({ session }: { session: ShareSession }) {
     requests ?? NO_REQUESTS,
   );
   const running = trace.data?.execution.status === "running" && mode !== "ended";
+  const silence = heard?.runId === session.execution_id ? silenceOf(heard) : null;
   const checkSilence = running && !signedOut && controlSync.query.data?.controllable === true;
   useEffect(() => {
     if (!checkSilence) return;
@@ -309,7 +310,15 @@ export function LiveRun({ session }: { session: ShareSession }) {
       {/* On a phone the pane's two parts are laid out with the people: the steps, or the people, then the control box. */}
       <div className="max-md:contents md:my-2 md:mr-2 md:flex md:min-w-0 md:flex-1 md:flex-col md:overflow-hidden md:rounded-[14px] md:border md:border-line-subtle md:bg-background">
         {trace.data ? (
-          <RunBody trace={trace.data} control={controlled} badges={badges} notice={notice} view={view} onView={setView} />
+          <RunBody
+            trace={trace.data}
+            control={controlled}
+            silent={checkSilence && silence !== null}
+            badges={badges}
+            notice={notice}
+            view={view}
+            onView={setView}
+          />
         ) : (
           <div className={cn("flex min-h-0 flex-col max-md:order-1 max-md:bg-background md:flex-1", view === "steps" && "flex-1")}>
             <TopBar badges={badges}>
@@ -340,7 +349,7 @@ export function LiveRun({ session }: { session: ShareSession }) {
               ended={over}
               onSent={reloadControlAndInterventions}
               onControl={answered}
-              silence={heard?.runId === session.execution_id ? silenceOf(heard) : null}
+              silence={silence}
               lease={lease}
               present={present}
               onCheckAway={checkAway}
@@ -488,6 +497,7 @@ function RunSkeleton() {
 function RunBody({
   trace,
   control,
+  silent,
   badges,
   notice,
   view,
@@ -496,6 +506,8 @@ function RunBody({
   trace: Trace;
   /** Its control, while the run goes on and can be controlled. */
   control: RunControl | null;
+  /** Its agent has gone silent, so "Running" is only what it last reported. */
+  silent: boolean;
   badges: ReactNode;
   notice: ReactNode;
   view: View;
@@ -559,7 +571,7 @@ function RunBody({
           {execution.agent_name}
         </h1>
         <div className="flex flex-wrap items-center gap-x-3 text-xs">
-          <StatusBadge status={execution.status} />
+          {silent ? <NoContactBadge /> : <StatusBadge status={execution.status} />}
           {controlState !== null && controlState !== "running" && <ControlStateBadge state={controlState} />}
           <span className="text-fg-muted">
             <Duration ms={elapsed} /> · {pluralize(execution.step_count, "step")}

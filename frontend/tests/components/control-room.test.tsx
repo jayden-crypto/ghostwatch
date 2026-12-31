@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -63,6 +63,34 @@ describe("Control room", () => {
     expect(row.getByText("Dana").parentElement).toHaveTextContent("Dana (name not verified) has control");
     expect(row.getAllByRole("link")[0]).toHaveAttribute("href", `/executions/${RUN.id}`);
     expect(screen.getByRole("button", { name: "Needs attention 1" })).toBeInTheDocument();
+  });
+
+  it("counts a pause that was asked for, before the agent has got to it", async () => {
+    api.getControl = async () => ({ ...CONTROL, state: "pause_requested" });
+    show();
+    expect(await (await run()).findByText("Somebody asked for a pause")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Needs attention 1" })).toBeInTheDocument();
+  });
+
+  it("says that there is no contact once an agent has stopped asking for requests", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let lastPollAt = "2026-12-28T12:26:46.736Z";
+      api.getControl = async () => ({ ...CONTROL, sdk_last_poll_at: lastPollAt });
+      show();
+      const row = await run();
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(row.queryByText("No contact")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(12_000));
+      expect(row.getByText("No contact")).toBeInTheDocument();
+      expect(row.getByText(/The agent has stopped answering/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Needs attention 1" })).toBeInTheDocument();
+      lastPollAt = "2026-12-28T12:27:20.000Z";
+      await act(() => vi.advanceTimersByTimeAsync(6_000));
+      expect(row.queryByText("No contact")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names an open anomaly of a live run and links to it", async () => {

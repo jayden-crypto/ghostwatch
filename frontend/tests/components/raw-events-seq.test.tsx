@@ -42,6 +42,12 @@ describe("RawEvents focused by seq", () => {
     expect([1, 200, 201, 1050].map(latestPageOf)).toEqual([0, 0, 200, 1000]);
   });
 
+  it("says which events never arrived, where the numbers skip some", async () => {
+    show(150);
+    expect(await screen.findByText("Events 151 to 999 never arrived.")).toBeVisible();
+    expect(screen.getAllByText(/never arrived/)).toHaveLength(1);
+  });
+
   it("opens an event on page 1", async () => {
     show(12);
     expect(await screen.findByRole("button", { name: "Hide payload of event 12" })).toBeVisible();

@@ -12,6 +12,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 
+import { hear, type Heard } from "@/lib/live/agent-silence";
 import { awaitsLateEvents, isTimeoutAt, lateEventsOf, type LateEvents } from "@/lib/trace/late";
 import { useNow } from "@/lib/use-now";
 
@@ -216,20 +217,35 @@ export const useControl = (executionId: ID, running: boolean) =>
     refetchInterval: running ? TRACE_POLL_MS : false,
   });
 
+export interface WatchedControl {
+  control: RunControl;
+  /** Since when the agent has not asked for requests, as far as this page has seen. */
+  heard: Heard;
+}
+
 /** The control of several runs that are going, by run id. A run whose answer hasn't come, or failed, is left out. */
-export function useRunningControls(ids: readonly ID[]): ReadonlyMap<ID, RunControl> {
+export function useRunningControls(ids: readonly ID[]): ReadonlyMap<ID, WatchedControl> {
+  const queryClient = useQueryClient();
   return useQueries({
-    queries: ids.map((id) => ({
-      queryKey: [...keys.control(id), "live"],
-      queryFn: () => api.getControl(id),
-      refetchInterval: LIST_POLL_MS,
-    })),
+    queries: ids.map((id) => {
+      const queryKey = [...keys.control(id), "watched"];
+      return {
+        queryKey,
+        queryFn: async (): Promise<WatchedControl> => {
+          const sentAt = performance.now();
+          const control = await api.getControl(id);
+          const before = queryClient.getQueryData<WatchedControl>(queryKey)?.heard ?? null;
+          return { control, heard: hear(before, control, sentAt, performance.now()) };
+        },
+        refetchInterval: LIST_POLL_MS,
+      };
+    }),
     combine: controlsById,
   });
 }
 
-const controlsById = (results: { data?: RunControl; isError: boolean }[]): ReadonlyMap<ID, RunControl> =>
-  new Map(results.flatMap(({ data, isError }) => (data && !isError ? [[data.execution_id, data] as const] : [])));
+const controlsById = (results: { data?: WatchedControl; isError: boolean }[]): ReadonlyMap<ID, WatchedControl> =>
+  new Map(results.flatMap(({ data, isError }) => (data && !isError ? [[data.control.execution_id, data] as const] : [])));
 
 export const useInterventions = (executionId: ID, params: PageParams, options: { enabled: boolean; running: boolean }) =>
   useQuery({

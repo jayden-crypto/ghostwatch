@@ -44,7 +44,7 @@ export function CommandPalette() {
       >
         <Search className="size-3.5" aria-hidden="true" />
         <span>Jump to…</span>
-        <kbd className="rounded-sm border border-line px-1 font-mono text-[10px] leading-4 text-fg-subtle">Ctrl K</kbd>
+        <kbd className="max-sm:hidden rounded-sm border border-line px-1 font-mono text-[10px] leading-4 text-fg-subtle">Ctrl K</kbd>
       </button>
       <CommandDialog open={open} onOpenChange={setOpen} title="Jump to" description="Go to a page.">
         {/* CommandDialog is only the dialog; the list state lives in Command. */}

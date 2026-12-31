@@ -423,9 +423,11 @@ describe("an agent that stops asking for requests", () => {
     expect(note()).not.toBeInTheDocument();
     await pass(10_000);
     expect(note()).toHaveTextContent(/for at least (19|20)\.0 s \(last at 12:26:46\.736 UTC\)/);
+    expect(screen.getByText("No contact")).toBeInTheDocument();
     at = "2026-12-28T12:27:20.000Z";
     await pass(10_000);
     expect(note()).not.toBeInTheDocument();
+    expect(screen.queryByText("No contact")).not.toBeInTheDocument();
   });
 
   it("is not said while it goes on asking", async () => {

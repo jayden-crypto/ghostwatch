@@ -72,7 +72,8 @@ export function DataTable<T>({
   const sortField = sort?.replace(/^-/, "");
   const descending = sort?.startsWith("-") ?? false;
   return (
-    <div className="overflow-x-auto">
+    // Relative, so that what is only for screen readers scrolls along and doesn't make the page wider.
+    <div className="relative overflow-x-auto">
       <table className={cn("w-full border-collapse text-left transition-opacity duration-150", stale && "opacity-60")}>
         <caption className="sr-only">{caption}</caption>
         <thead>

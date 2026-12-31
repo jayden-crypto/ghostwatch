@@ -42,6 +42,7 @@ import {
   INTERVENTION_STATUS,
   isBlockedByPause,
   metaOf,
+  NO_CONTACT,
   REPLAY_MODE,
   REPLAY_OUTCOME,
   REPLAY_SOURCE,
@@ -105,6 +106,8 @@ export const StepOutcomeBadge = ({ step, ...props }: BadgeProps & { step: Pick<S
 export const ControlStateBadge = ({ state, ...props }: BadgeProps & { state: ControlState }) => (
   <EnumBadge meta={metaOf(CONTROL_STATE, state, "ControlState")} enumName="ControlState" {...props} />
 );
+
+export const NoContactBadge = (props: BadgeProps) => <EnumBadge meta={NO_CONTACT} enumName="NoContact" {...props} />;
 
 export const InterventionStatusBadge = ({ status, ...props }: BadgeProps & { status: InterventionStatus }) => (
   <EnumBadge meta={metaOf(INTERVENTION_STATUS, status, "InterventionStatus")} enumName="InterventionStatus" {...props} />

@@ -31,9 +31,26 @@ test("a step of a shared run opens over the list and closes again", async ({ pag
   await opensOverTheSteps(page);
 });
 
-// The dashboard itself isn't made for phones: beside its sidebar, one leaves the steps no height. A narrow window does.
+// On a phone the trace page leaves the steps little height. A narrow window does.
 test("so does one on the trace page in a narrow window", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 900 });
   await page.goto("/executions/exe_0000000000000000000000000000000a");
   await opensOverTheSteps(page);
 });
+
+for (const path of ["/", "/control-room", "/executions", "/agents", "/connect", "/settings"]) {
+  test(`${path} uses the phone's width and doesn't scroll sideways`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.locator('main [data-slot="skeleton"]')).toHaveCount(0);
+    const [main, needed] = await page.locator("main").evaluate((element) => [element.clientWidth, element.scrollWidth]);
+    expect(main).toBeGreaterThan(350);
+    expect(needed).toBeLessThanOrEqual(main);
+    const width = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(width).toBeLessThanOrEqual(375);
+    // The menu is a row that scrolls: its last page can be reached.
+    const last = page.getByRole("navigation", { name: "Main" }).getByRole("link").last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 0.99 });
+  });
+}
