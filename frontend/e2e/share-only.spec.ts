@@ -74,6 +74,22 @@ test.describe("share-only mode", () => {
     expect((await request.get(`${SHARE}/live`)).status()).not.toBe(500);
   });
 
+  test("cannot be framed, and may load and call only itself", async ({ request, page }) => {
+    const { "content-security-policy": policy, ...headers } = (await request.get(`${SHARE}/live`)).headers();
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).toContain("default-src 'self'");
+    expect(headers).toMatchObject({ "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
+    expect((await request.get(`${DASHBOARD}/`)).headers()["x-frame-options"]).toBe("DENY");
+
+    const refused: string[] = [];
+    page.on("console", (message) => {
+      if (/Content Security Policy/i.test(message.text())) refused.push(message.text());
+    });
+    await page.goto(`${SHARE}/live`);
+    await expect(page.getByRole("heading").first()).toBeVisible();
+    expect(refused).toEqual([]);
+  });
+
   test("forwards §13 requests with only what the gateway needs, and its own X-Forwarded-Proto", async ({ request }) => {
     const response = await request.post(`${SHARE}/api/v1/share/join`, {
       headers: {
