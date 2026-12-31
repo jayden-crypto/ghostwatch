@@ -225,7 +225,8 @@ def last_execution() -> Execution | None:
 def flush(timeout: float = 5.0) -> bool:
     """Send everything recorded so far, waiting at most `timeout` seconds.
 
-    True if nothing is waiting any more. What Ghostwatch refuses is dropped with a warning, not kept.
+    True if all of it arrived. False if something is still waiting, or was dropped since the last call: what
+    Ghostwatch refuses is not kept.
     """
     deadline = time.monotonic() + timeout
     try:
@@ -236,8 +237,7 @@ def flush(timeout: float = 5.0) -> bool:
 
 
 def _flush_at_exit() -> None:
-    if not flush(timeout=5.0):
-        logger.warning(
-            "Ghostwatch: %d event(s) could not be sent before exit",
-            sum(sender.pending_count() for sender in _sdk.senders()),
-        )
+    flush(timeout=5.0)
+    waiting = sum(sender.pending_count() for sender in _sdk.senders())
+    if waiting:
+        logger.warning("Ghostwatch: %d event(s) could not be sent before exit", waiting)

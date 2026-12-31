@@ -547,28 +547,19 @@ def test_a_recording_that_was_given_up_on_does_not_lift_the_pause(live: StubApi,
 # -- evidence during an outage ---------------------------------------------------------------------
 
 
-def test_a_controllable_run_is_retried_past_the_usual_limit(
-    live: StubApi, tools: Tools, quick_retries: None
+@pytest.mark.parametrize("controllable", [True, False])
+def test_a_run_survives_a_long_outage(
+    live: StubApi, tools: Tools, quick_retries: None, controllable: bool
 ) -> None:
     live.outage = 503
-    with gw.execution(controllable=True) as run:
+    with gw.execution(controllable=controllable) as run:
         tools.refund()  # not paused, so an unreachable Ghostwatch changes nothing for the agent
-        assert wait_for(lambda: gw._sdk.transport._states[0].failed_sends > client.MAX_ATTEMPTS)
+        assert wait_for(lambda: gw._sdk.transport._states[0].failures > 12)
         with run.step("later"):
             pass
     live.outage = None
     assert gw.flush() is True
     assert [event["seq"] for event in live.events()] == [1, 2, 3, 4, 5]
-
-
-def test_an_ordinary_run_is_still_given_up_on(live: StubApi, tools: Tools, quick_retries: None) -> None:
-    live.outage = 503
-    with gw.execution():
-        tools.refund()
-    assert wait_for(lambda: gw._sdk.transport.pending_count() == 0)
-    live.outage = None
-    assert gw.flush() is True
-    assert live.events() == []
 
 
 def test_a_controllable_agent_is_not_slowed_down_by_an_unreachable_ghostwatch(tools: Tools) -> None:
@@ -775,7 +766,9 @@ def test_an_instruction_only_cancels_a_call_that_was_decided_without_it(live: St
     with gw.execution(controllable=True, max_pause_s=FOREVER, unreachable_s=FOREVER) as run:
         live.command("instruct", "Sent before the pause.")
         pause()
-        with pytest.raises(gw.SideEffectBlocked):  # nobody can tell from outside that the agent hasn't read it
+        with pytest.raises(
+            gw.SideEffectBlocked
+        ):  # nobody can tell from outside that the agent hasn't read it
             held(tools.refund, resume)
         pause()
         assert held(tools.lookup, ("instruct", "Be quick."), resume) == "found"  # it changes nothing
