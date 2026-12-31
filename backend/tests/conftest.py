@@ -10,6 +10,7 @@ from pathlib import Path
 DEFAULT_TEST_DATABASE_URL = "postgresql+psycopg://ghostwatch:ghostwatch@localhost:5432/ghostwatch_test"
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
 os.environ.setdefault("GHOSTWATCH_API_KEY", "test-ingest-key")
+os.environ["ALLOWED_HOSTS"] = "testserver"  # what TestClient calls the app
 
 import ghostwatch as gw  # noqa: E402
 import pytest  # noqa: E402
