@@ -45,11 +45,14 @@ async function open(who, options) {
   const page = await (await browser.newContext(options)).newPage();
   page.on("pageerror", (error) => problems.add(`${who}: ${error.message}`));
   page.on("console", (message) => {
-    // Being offline for a moment is part of the story.
-    if (message.type() === "error" && !message.text().includes("ERR_INTERNET_DISCONNECTED")) problems.add(`${who}: ${message.text()}`);
+    // Refused answers are looked at below, and being offline for a moment is part of the story.
+    if (message.type() === "error" && !/^Failed to load resource/.test(message.text())) problems.add(`${who}: ${message.text()}`);
   });
   page.on("response", (response) => {
-    if (response.status() >= 400) problems.add(`${who}: HTTP ${response.status()} for ${new URL(response.url()).pathname}`);
+    const path = new URL(response.url()).pathname;
+    // Somebody new isn't signed in yet: the page asks, and then shows the form.
+    const isNew = response.status() === 401 && path === "/api/v1/share/session" && response.request().method() === "GET";
+    if (response.status() >= 400 && !isNew) problems.add(`${who}: HTTP ${response.status()} for ${path}`);
   });
   return page;
 }
