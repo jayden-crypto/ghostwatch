@@ -649,7 +649,37 @@ def test_the_oldest_ended_run_makes_room(
             run.log("b")
     api.outage = None
     assert gw.flush() is False
-    assert sorted(created["input"] for created in api.posts("/executions")) == [1, 2]
+    # The oldest one goes, unless it is being sent at that moment: then the next one does.
+    kept = sorted(created["input"] for created in api.posts("/executions"))
+    assert kept in ([1, 2], [0, 2])
+
+
+def test_a_run_that_is_being_sent_does_not_make_room(
+    api: StubApi, quick_retries: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dropped right after it was created, it would be in Ghostwatch without an end, like a run that hangs."""
+    monkeypatch.setattr(client, "MAX_PENDING", 7)
+    being_created, go_on = threading.Event(), threading.Event()
+    create = client.Transport._create_execution
+
+    def slow_create(self: client.Transport, run: object, deadline: float | None) -> str:
+        run_id = create(self, run, deadline)
+        being_created.set()
+        assert go_on.wait(5)
+        return run_id
+
+    monkeypatch.setattr(client.Transport, "_create_execution", slow_create)
+    gw.init(agent=AGENT, api_url=api.url, api_key=API_KEY, flush_interval=0.005)
+    for number in range(3):
+        with gw.execution(input=number) as run:
+            run.log("a")
+            run.log("b")
+        assert being_created.wait(5)
+    go_on.set()
+    assert gw.flush() is False
+    assert [created["input"] for created in api.posts("/executions")] == [0, 2]
+    ends = [event for event in api.events() if event["type"] == "execution.completed"]
+    assert len(ends) == 2
 
 
 def test_starting_the_sdk_again_for_every_job_costs_nothing(
