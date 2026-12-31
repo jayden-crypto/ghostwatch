@@ -323,7 +323,8 @@ def test_the_feed_recovers_when_postgres_drops_its_connection(
 def test_open_streams_do_not_use_up_the_database_connections(shared: Shared) -> None:
     """The pool has 15 at most. A stream that kept one would lock everybody else out."""
     _, cookie = shared.join()
-    streams = [shared.watch(cookie) for _ in range(20)]
+    _, other = shared.join()
+    streams = [shared.watch(who) for who in (cookie, other) for _ in range(10)]
     headers = {"Cookie": f"{COOKIE}={cookie}"}
     response = httpx2.get(f"{shared.gateway}/share/trace", headers=headers, timeout=SOON)
     assert response.status_code == 200

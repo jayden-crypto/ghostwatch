@@ -28,6 +28,7 @@ from app.services.control import lock_execution, participant_ref, require_runnin
 from app.timeutil import utcnow
 
 TOKEN_PREFIX = "gws_"
+MAX_PEOPLE = 200  # through one link
 
 
 @dataclass(frozen=True)
@@ -218,6 +219,13 @@ def join(session: Session, link: models.ShareLink, secret: str | None, display_n
         old.last_seen_at = now
         session.commit()
         return Seat(old, link), secret
+    people = select(func.count()).where(
+        models.Participant.share_link_id == link.id, models.Participant.left_at.is_(None)
+    )
+    if session.scalar(people) >= MAX_PEOPLE:
+        raise ApiError(
+            409, "conflict", f"This link is full: {MAX_PEOPLE} people have joined. Ask for a new one."
+        )
     if link.role == "controller":
         lock_execution(session, link.execution_id)  # before any participant: see control.py, lock order
     secret = secrets.token_urlsafe(32)

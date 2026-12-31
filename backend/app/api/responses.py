@@ -9,6 +9,7 @@ _DESCRIPTIONS = {
     401: "`unauthorized`: the `Authorization: Bearer <key>` header is missing or wrong.",
     404: "`not_found`: no resource has this id.",
     422: "`validation_error`: `details` lists each problem as `{loc, msg}`.",
+    503: "`database_unavailable`: the API is up, but it cannot reach its database.",
     500: "`internal_error`: an unexpected failure. The body never contains a stack trace.",
 }
 

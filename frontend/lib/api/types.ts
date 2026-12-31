@@ -125,6 +125,10 @@ export const ERROR_CODES = [
   "invalid_control_transition",
   /** A controller link, but somebody else has control; details.controller is who has it, or null. */
   "not_in_control",
+  /** The share gateway: too many requests or open streams. */
+  "rate_limited",
+  /** GET /health only; `details` is the Health value, with database "error". */
+  "database_unavailable",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

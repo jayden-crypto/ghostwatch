@@ -15,6 +15,7 @@ from fastapi import FastAPI
 
 from app.api.share import router
 from app.errors import UnhandledErrorMiddleware, register_error_handlers
+from app.limits import GatewayLimitsMiddleware
 from app.services.live import ChangeFeed
 
 
@@ -36,6 +37,7 @@ def create_share_app() -> FastAPI:
         redirect_slashes=False,  # a redirect is an answer too, and it repeats the Host header
         lifespan=lifespan,
     )
+    app.add_middleware(GatewayLimitsMiddleware)
     app.add_middleware(UnhandledErrorMiddleware)
     register_error_handlers(app)
     app.include_router(router, prefix="/api/v1")

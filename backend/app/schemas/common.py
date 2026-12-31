@@ -174,6 +174,8 @@ ErrorCode = Literal[
     "side_effect_authorization_required",
     "internal_error",
     "llm_unavailable",
+    "rate_limited",
+    "database_unavailable",
 ]
 
 
