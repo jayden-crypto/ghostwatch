@@ -121,6 +121,16 @@ Every live check below was run by Jayden's Claude session on macOS against a scr
 ## Small fixes on `multiplayer-night`
 - **Refused link labels** (`feature/adit-mp-label-refusal`, follows PR 103): the share dialog says why a label was refused, not only "Request validation failed." `fieldProblem` in `lib/api/errors.ts` reads the reason from a `422`; the join page uses it too. The mock refuses the same characters in names and labels as the API.
 
+## Fixes after an outside review (`feature/jayden-mp-audit-fixes`, by Jayden's side, 2026-12-31)
+- **Framing and CSP:** `next.config.ts` sends `X-Frame-Options: DENY` for every page. The share-only server adds a Content-Security-Policy that lets the page load and call only itself (`scripts/start-share.mjs`, checked in `e2e/share-only.spec.ts`). Something from another origin on `/live` needs an entry there.
+- **New error codes:** `rate_limited` (429, share gateway) and `database_unavailable` (503, `/health`; `lib/api/live.ts` turns it back into the Health value for the Settings page).
+- **Replays and raw events:** "Called with another input", and "Event N never arrived".
+- **Only on `feature/jayden-mp-audit-ui`** (the same fixes on top of the trial of the new look):
+  - A badge "No contact" replaces a run's state in the control room and on the shared run once its agent hasn't asked for requests for 15 s. The page measures it itself (`lib/live/agent-silence.ts`), so it shows about 20 s after the page was opened at the earliest. A pause that was asked for counts under "Needs attention" too.
+  - Below 640 px the menu is a row above the page. `e2e/phone.spec.ts` checks six pages for sideways scrolling.
+  - `scripts/real-story.mjs`: one run with the real agent, gateway and pages, and three browsers. By hand, not in CI.
+- **Packages:** `npm audit fix` on 2026-12-31, lock file only; it reports no known problems.
+
 ## Waiting on backend (endpoint → why)
 Per `backend/PROGRESS.md` on `origin/jayden/backend` (cd7261e) every contract endpoint is implemented, including replays (B12, B13), cost (B14) and `PATCH /anomalies/{id}`.
 - Nothing is missing on the backend side. The live pass needs a running backend: Docker Desktop here, or a URL to Jayden's.

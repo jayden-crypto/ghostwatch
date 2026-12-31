@@ -1,4 +1,4 @@
-# Backend progress — updated 2026-12-29
+# Backend progress — updated 2026-12-31
 
 ## Status (v1, on `main`): every backend issue is done: P0 (B1–B11, B15, B16) and P1 (B12 replay API, B13 SDK sandbox replay and worker, B14 cost, PATCH /anomalies/{anomaly_id}). Every contract endpoint is implemented. 617 backend tests (none skipped: the 145 contract fixtures now validate too) and 39 SDK tests pass locally on docker compose Postgres. PR #36 (`jayden/backend` → `main`) was approved by Adit at 2b3e4ec and squash-merged as 80151dc on 2026-11-16, so the whole backend, the SDK and the demo are on `main`. Adit confirmed contract v1.1 and v1.2 as they are on `main` (2026-11-18).
 
@@ -245,6 +245,18 @@ Everything here goes to `multiplayer` with the one PR from the night branch. Mer
 - **Measured that night** (macOS): 200 runs at once, 4,257 events/s, nothing lost; one hour with 10 viewers without a drop. With 5,000 steps and 30 viewers the live page needs 3.8 s per update, because every viewer loads the whole trace again.
 - **Left as it is, to decide:** a `KeyError` on some other dict than the tool's output is still "confirmed"; a refund decided just before a pause is paid after Resume; no limit on joins or instructions per link; `duration_spike` rates 9 ms against 1 ms as high; (a replay whose run never starts now ends as `failed` after 5 minutes) a run that the sweeper ends gets a wrong `duration_ms` if the agent's clock is wrong, because `ended_at` is the server's time; a hold blocks the whole event loop of an async agent; with several open runs, a thread without a context isn't held (it warns).
 
+## Fixes after an outside review (branch `feature/jayden-mp-audit-fixes`, 2026-12-31, cut from `multiplayer-night` at d034104; not pushed or merged without Jayden's yes)
+Each point was checked against the code first. What people see is described in `docs/API.md` and the README. No migration.
+- **Pausing:** a pause is possible again after one that expired or was resumed. An instruction that the agent hasn't read when it is resumed cancels the held call (from draft #162, stricter: also one that was sent before the pause).
+- **Outages:** the SDK keeps a run's events for as long as the process lives (10,000 per run, 50,000 in all) instead of dropping the run after 13 s. What didn't fit is counted in a log event.
+- **`require_contact=True`** (off by default): tools with side effects stay blocked while Ghostwatch can't be reached, because nobody could pause the run then.
+- **Async agents:** a held `async` tool leaves the event loop free; `async with run.step(...)` does the same.
+- **Secrets:** values under names such as `password` are sent as `[hidden]`; `gw.init(hide=...)` changes the names.
+- **Investigations:** a cause is `confirmed` only if the record links it to the failure, and never when events are missing. The price: an agent that doesn't record its steps' inputs gets "insufficient evidence" more often. A repeated call whose last answer is new is `low`. Replays say when a recorded answer was served to a changed input (`input_changed`).
+- **Security:** the main API refuses foreign host names and writes from foreign web pages (`app/guards.py`, `ALLOWED_HOSTS`). The share gateway limits requests, streams and people per link (`app/limits.py`, in memory, so one process). Compose publishes Postgres on 127.0.0.1 only. `/health` answers 503 without its database.
+- **Demo agent, only on `feature/jayden-mp-audit-ui`:** its cards say "an instruction was sent" instead of "as instructed", its steps name the script "scripted (no model)" and carry no token counts, and a killed one is timed out after 5 minutes instead of an hour (`share_demo.py` logs a sign of life every minute while people join).
+- **Not done, on purpose:** a login with users and roles, isolating replays in a container, deleting old data, a viewer role without inputs and outputs, and a "don't run it" button for a held call. The last two change the API and need a decision.
+
 ## Next up
 - Multiplayer: J8 is done (2026-12-27, above), and M2 has started: `duration_spike.v3` (#77), the slower demo agent (#78), the new rules for who works where (#79) and presence (#80) are merged. On `multiplayer` at 5ab2dcb, 838 backend and 66 SDK tests pass (macOS). Not looked at yet: a stored `.v3` alarm in the dashboard. The rest of M2 is below; Jayden decides when it starts. Each new public tunnel needs Jayden's yes, and WARP off.
 - **The rest of M2:** the rules are in `docs/MULTIPLAYER_PLAN.md`, section 10 (from #66, 396f105, with both sides' types and the forwarder's paths). The backend's parts are all built: presence (J10), handing over control (J11) and interventions in investigations (J12), see above. Left are the page's parts (A10, A11) and the rehearsal (J14).
@@ -359,7 +371,7 @@ Everything here goes to `multiplayer` with the one PR from the night branch. Mer
 ## Known issues / tech debt
 - Contract fixtures show token totals for the running run `exe_…4a`. The backend fills them in when a run ends (contract §5 rule 5), so a live answer has null until then.
 - Multiplayer: a pause can hold the agent right at a tool it has already decided to call. If someone sends an instruction and then resumes, that call runs before the agent reads the instruction. An agent narrows this by opening a step and calling `run.instructions()` right before it decides; the gap between that check and the tool remains.
-- Multiplayer: a controllable run gives up on recording at 10,000 waiting events; events still waiting are lost if the agent's process exits during an outage; a server without v1.3 refuses to record a controllable run (422); a pause holds the calling thread (the SDK has no async support).
+- Multiplayer: events still waiting are lost if the agent's process exits during an outage; a server without v1.3 refuses to record a controllable run (422); a pause holds the calling thread, unless the tool is `async`.
 - Multiplayer: a controller who opens a second link in the same browser loses the controller's seat; the owner has to revoke the link and make a new one.
 - Multiplayer: Ctrl-C on the gateway while a stream is open takes about 3 s and logs a `CancelledError` traceback from uvicorn. The stream does end.
 - Multiplayer: `scripts.share_stack` seeds only an empty `ghostwatch_demo`, so its history drops out of the 7-day window after a week. Drop that database to get fresh history (Jayden's call); it also holds test runs from 2026-12-23.
